@@ -97,6 +97,7 @@ test.
 `--view auto` (the default) draws an inline live view on an interactive terminal: the phase, a
 spinner, the selection and executor, and the steps already completed. `--view map` shows the suite
 as cells — pending, passed, failed, skipped — with counts, the current test and a progress bar.
+The map describes a test run; a checks-only run (`--no-tests`) reads better in `--view console`.
 `console-fullscreen` and `map-fullscreen` use the alternate screen and restore the scrollback on
 exit. It is POSIX-first, written in Crucible itself, and adds no dependency. It never runs under CI,
 in a pipe or with `TERM=dumb`; those keep the plain report. `--view plain` always uses the plain

@@ -177,6 +177,32 @@ where
         .map_err(|_| anyhow!("the live view worker panicked"))?
 }
 
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[test]
+    fn watch_selection_modes_clear_the_narrowing() {
+        let base = Cli::try_parse_from(["cargo-crucible", "--related", "src/lib.rs"])
+            .expect("related selection");
+
+        let all = selection_cli(&base, SelectionMode::All);
+        assert!(all.changed.is_none());
+        assert!(all.related.is_empty());
+        assert!(!all.last_failed);
+
+        let last = selection_cli(&base, SelectionMode::LastFailed);
+        assert!(last.changed.is_none());
+        assert!(last.related.is_empty());
+        assert!(last.last_failed);
+
+        let current = selection_cli(&base, SelectionMode::Current);
+        assert_eq!(vec!["src/lib.rs".to_string()], current.related);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum SelectionMode {
     Current,

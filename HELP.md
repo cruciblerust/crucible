@@ -78,8 +78,9 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 `--view auto` (the default) shows an inline live view on an interactive terminal: the phase,
 a spinner, the selection and executor, and the steps already completed. `--view map` shows the
 suite as cells — pending, passed, failed, skipped — with counts, the current test and a progress
-bar. `console-fullscreen` and `map-fullscreen` draw on the alternate screen and restore the
-scrollback on exit. It never runs under CI, in a pipe or with `TERM=dumb`; those keep the plain
+bar. The map describes a test run; a checks-only run (`--no-tests`) reads better in
+`--view console`. `console-fullscreen` and `map-fullscreen` draw on the alternate screen and
+restore the scrollback on exit. It never runs under CI, in a pipe or with `TERM=dumb`; those keep the plain
 report. `--view plain` always uses the plain report, and any explicit `--view` needs
 `--format human`.
 

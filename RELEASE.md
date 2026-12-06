@@ -12,7 +12,7 @@
   runs the whole workspace, `f` runs the last-failed selection. The Windows backend uses
   `GetConsoleMode`/`SetConsoleMode` and `GetConsoleScreenBufferInfo` directly, including virtual
   terminal output and input. CI, pipes and `TERM=dumb` keep the plain report.
-- Ninety-nine tests, fmt, clippy and the workspace suite are clean.
+- One hundred tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.2` remains the crates.io release.
 
 ## v0.1.2 — 2026-12-06
