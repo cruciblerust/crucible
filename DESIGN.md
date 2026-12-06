@@ -36,7 +36,7 @@ packages. The first version does not guess test-level impact: compile time and
 the package graph are the honest units until a dep-info/test-level measurement
 says otherwise.
 
-✓ Measured on this repository: a change under `crates/crucible-core` selects
+✓ Measured on this repository: a change under `crates/cargo-crucible` selects
 that package only; a change to the workspace `Cargo.toml` selects none and runs
 the workspace.
 
@@ -235,4 +235,15 @@ includes it in the failure text, PDF prints it, and human output keeps it readab
 This is the shared shape for a tool that wants to say more than “this step failed” without
 sharing a Rust type. The process contract at D-018 is still the boundary; the fields are the
 interchange vocabulary.
+
+### D-020: one published package, and it depends on the framework
+
+`cargo-crucible` is the one published crate. The former `crucible-core` crate was merged into
+it, so a package has no path dependency on an unpublished crate. The package depends directly on
+`laravel-rust` 0.2, which is the framework the product targets and the manifest fact the list
+checks. That raises the MSRV to 1.99; the core no longer pretends to be framework-agnostic.
+
+The dependency is used, not declared decoratively: `--doctor` reports the linked
+`laravel::Application` type. A no-dependency product and an awesome-list entry cannot both be
+true; the product chose the framework.
 

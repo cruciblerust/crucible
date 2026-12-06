@@ -36,7 +36,11 @@
 - Configured checks live in `[package.metadata.crucible.checks]` or
   `[workspace.metadata.crucible.checks]`: argv, `exit` / `cpd-json` / `crucible-json`, and an
   optional `changed` flag. The tool reports facts; Crucible owns the verdict.
-- D-007 through D-019 record the decisions.
+- One published package: `cargo-crucible` depends directly on `laravel-rust` 0.2 and requires
+  Rust 1.99. The former `crucible-core` crate is merged into it.
+- `--doctor` reports the linked `laravel::Application` type, so the framework dependency is used.
+- `cargo publish --dry-run` packages and verifies successfully.
+- D-007 through D-020 record the decisions.
 - Thirty-eight tests cover the renderers, structured findings, escaping, PDF pages, exit codes,
   selection, last-failed state, cpd summary parsing, configured checks, nextest arguments,
   doctor checks, watch snapshots, the Laravel index and CLI argument handling; fmt, clippy and

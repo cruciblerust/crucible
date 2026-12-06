@@ -121,7 +121,11 @@ mod tests {
         fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("source");
         let first = snapshot(root).expect("first");
 
-        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 2 }\n").expect("change");
+        fs::write(
+            root.join("src/lib.rs"),
+            "pub fn one() -> i32 { 2 } // changed\n",
+        )
+        .expect("change");
         let second = snapshot(root).expect("second");
 
         assert_ne!(first, second);

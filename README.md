@@ -1,6 +1,6 @@
 # Crucible for Rust
 
-**One agent-first loop over the real Rust test harness.**
+**One agent-first loop for Laravel for Rust.**
 
 Site: [cruciblerust.github.io/crucible](https://cruciblerust.github.io/crucible/) ·
 Docs: [the manual](https://cruciblerust.github.io/crucible/docs.html#/MANUAL) ·
@@ -39,16 +39,15 @@ cargo crucible --format pdf > report.pdf
 cargo crucible --list
 ```
 
-The first milestone is deliberately small: `cargo test` orchestration, package
-selection from `git` + `cargo metadata`, and `cargo cpd` as a check. A custom
-harness or a `#[crucible::test]` dialect comes only if the real harness cannot
-express what a test needs.
+The first milestone is `cargo test` orchestration, package selection from `git` + `cargo
+metadata`, the in-process Laravel pass and the configured-check contract. A custom harness or a
+`#[crucible::test]` dialect comes only if the real harness cannot express what a test needs.
 
 ## The shape
 
 - **Native `#[test]`** — orchestrated through Cargo; never reimplemented.
 - **`#[laravel::test]`** — the framework's macro stays the framework's; the
-  adapter labels app/unit tests and keeps the lifecycle it provides.
+  in-process pass reasons about the project around it.
 - **`rstest`, `proptest`, `insta`, `tokio::test`** — composition inside a test,
   not a Crucible dialect.
 - **`cargo nextest`** — the executor when installed; `--retries` and `--shard` are its options.
@@ -60,8 +59,9 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
 
 ## Status
 
-Prototype. The commands above work against any Cargo project; the Laravel for
-Rust adapter and nextest integration are the next decisions.
+Prototype. One published package, `cargo-crucible`, depends on `laravel-rust` 0.2 and requires
+Rust 1.99. The Laravel pass is the default for a Laravel for Rust project; nextest, configured
+checks and structured findings are in place. More framework rules and the release are next.
 
 ## License
 

@@ -161,24 +161,25 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         let method = node.method.to_string();
 
-        if is_route_receiver(&node.receiver) && is_http_method(&method) {
-            if let Some(Expr::Path(handler)) = node.args.iter().nth(1) {
-                let uri = node.args.first().and_then(|argument| match argument {
-                    Expr::Lit(literal) => match &literal.lit {
-                        Lit::Str(value) => Some(value.value()),
-                        _ => None,
-                    },
+        if is_route_receiver(&node.receiver)
+            && is_http_method(&method)
+            && let Some(Expr::Path(handler)) = node.args.iter().nth(1)
+        {
+            let uri = node.args.first().and_then(|argument| match argument {
+                Expr::Lit(literal) => match &literal.lit {
+                    Lit::Str(value) => Some(value.value()),
                     _ => None,
-                });
+                },
+                _ => None,
+            });
 
-                self.routes.push(Route {
-                    method,
-                    uri,
-                    handler: path_string(&handler.path),
-                    file: self.file.to_path_buf(),
-                    line: node.span().start().line,
-                });
-            }
+            self.routes.push(Route {
+                method,
+                uri,
+                handler: path_string(&handler.path),
+                file: self.file.to_path_buf(),
+                line: node.span().start().line,
+            });
         }
 
         visit::visit_expr_method_call(self, node);
@@ -298,11 +299,11 @@ fn collect_modules(
             continue;
         }
 
-        if let Some(path) = module_path_attribute(module, directory) {
-            if path.is_file() {
-                mark_module_file(&path, root, reachable)?;
-                continue;
-            }
+        if let Some(path) = module_path_attribute(module, directory)
+            && path.is_file()
+        {
+            mark_module_file(&path, root, reachable)?;
+            continue;
         }
 
         let flat = directory.join(format!("{name}.rs"));
@@ -324,12 +325,11 @@ fn module_path_attribute(module: &ItemMod, directory: &Path) -> Option<PathBuf> 
             continue;
         }
 
-        if let syn::Meta::NameValue(value) = &attribute.meta {
-            if let syn::Expr::Lit(literal) = &value.value {
-                if let Lit::Str(path) = &literal.lit {
-                    return Some(directory.join(path.value()));
-                }
-            }
+        if let syn::Meta::NameValue(value) = &attribute.meta
+            && let syn::Expr::Lit(literal) = &value.value
+            && let Lit::Str(path) = &literal.lit
+        {
+            return Some(directory.join(path.value()));
         }
     }
 

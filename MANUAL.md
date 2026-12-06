@@ -21,7 +21,7 @@ when uncertain, run more rather than silently select less.
 
 ## 2. Requirements and install
 
-- Rust 1.85 or newer, with `cargo` on `PATH`.
+- Rust 1.99 or newer, with `cargo` on `PATH`.
 - Git, for `--changed`. Without it, the run selects the whole workspace.
 - `cargo-cpd` (optional), for `--check cpd`.
 
@@ -280,6 +280,7 @@ The decisions live in `DESIGN.md`:
 - **D-017** — the Laravel check is the first in-process syntax pass.
 - **D-018** — tools wire in through Cargo metadata and a process contract.
 - **D-019** — a finding is structured data.
+- **D-020** — one published package, depending on `laravel-rust`.
 
 ## 10. Current limits and next decisions
 
@@ -303,8 +304,7 @@ cargo test --workspace
 The workspace:
 
 ```text
-crates/crucible-core   selection, reports, command runner
-crates/cargo-crucible  the cargo subcommand
+crates/cargo-crucible  the one package: CLI, selection, analyzer, reports
 ```
 
 The tests cover the report formats and exit codes, the changed-file to package mapping, the

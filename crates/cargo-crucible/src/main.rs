@@ -1,16 +1,36 @@
+mod checks;
+mod command;
+mod cpd;
+mod doctor;
+mod framework;
+mod laravel;
+mod pdf;
+mod report;
+mod runner;
+mod selection;
+mod state;
+mod watch;
+
 use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
-use crucible_core::{
-    CheckFormat, CommandOutput, Finding, Format, Report, Step, analyze_laravel, cargo_clippy,
-    cargo_cpd, cargo_fmt, cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test,
-    cargo_test_list, changed_files_since, clear_last_failed, cpd_summary, diagnose, failure_detail,
-    has_laravel_dependency, last_failed_packages, load_checks, nextest_available, packages_for,
-    record_last_failed, run_with_env, snapshot, summarize_crucible_json,
+
+use checks::{CheckFormat, load as load_checks, summarize_crucible_json};
+use command::{CommandOutput, run_with_env};
+use cpd::summarize as cpd_summary;
+use doctor::diagnose;
+use laravel::{analyze as analyze_laravel, has_laravel_dependency};
+use report::{Finding, Format, Report, Step};
+use runner::{
+    cargo_clippy, cargo_cpd, cargo_fmt, cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test,
+    cargo_test_list, failure_detail, nextest_available,
 };
+use selection::{changed_files_since, packages_for};
+use state::{clear_last_failed, last_failed_packages, record_last_failed};
+use watch::snapshot;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -170,6 +190,9 @@ fn run() -> Result<()> {
     if cli.doctor {
         let mut report = Report::new("cargo crucible --doctor");
         report.steps = diagnose(&root);
+        let mut linked = Step::passed("laravel-rust", Some(0), 0);
+        linked.detail = Some(framework::linked());
+        report.steps.push(linked);
         print!("{}", report.render(format));
         std::process::exit(report.exit_code());
     }
@@ -428,10 +451,10 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
     for check in checks {
         let started = Instant::now();
         let mut argv = check.argv;
-        if check.changed {
-            if let Some(reference) = &cli.changed {
-                argv.push(format!("--changed={reference}"));
-            }
+        if check.changed
+            && let Some(reference) = &cli.changed
+        {
+            argv.push(format!("--changed={reference}"));
         }
 
         let Some(program) = argv.first() else {

@@ -9,6 +9,7 @@ use crate::command::run;
 ///
 /// A missing git, or a directory that is not a repository, is not an error:
 /// the caller runs everything.
+#[cfg(test)]
 pub fn changed_files(root: &Path) -> Result<Vec<String>> {
     changed_files_since(root, "HEAD")
 }
