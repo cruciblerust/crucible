@@ -48,7 +48,42 @@ impl InlinePresenter {
         }
 
         self.last_height = 0;
-        "\n".to_string()
+        "\r\n".to_string()
+    }
+}
+
+/// Owns the alternate screen. Every frame starts at home, so a shorter frame
+/// cannot leave the previous frame's rows behind.
+#[derive(Debug, Default)]
+pub struct FullscreenPresenter;
+
+impl FullscreenPresenter {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn begin(&self) -> &'static str {
+        "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H"
+    }
+
+    pub fn present(&self, screen: &Screen, color: bool) -> String {
+        let mut out = String::from("\x1b[H");
+
+        for y in 0..screen.height() {
+            out.push_str("\x1b[2K");
+            out.push_str(&screen.render_row(y, color));
+
+            if y + 1 < screen.height() {
+                out.push_str("\r\n");
+            }
+        }
+
+        out.push_str("\x1b[J");
+        out
+    }
+
+    pub fn finish(&self) -> &'static str {
+        "\x1b[?25h\x1b[?1049l"
     }
 }
 
@@ -98,7 +133,20 @@ mod tests {
         let mut presenter = InlinePresenter::new();
         let _ = presenter.present(&screen(), false);
 
-        assert_eq!("\n", presenter.finish());
+        assert_eq!("\r\n", presenter.finish());
         assert_eq!("", presenter.finish());
+    }
+
+    #[test]
+    fn the_fullscreen_presenter_homes_every_frame() {
+        let presenter = FullscreenPresenter::new();
+        let out = presenter.present(&screen(), false);
+
+        assert!(presenter.begin().contains("\x1b[?1049h"));
+        assert!(out.starts_with("\x1b[H"));
+        assert!(out.contains("\x1b[2Kone"));
+        assert!(out.contains("\r\n\x1b[2Ktwo"));
+        assert!(out.ends_with("\x1b[J"));
+        assert!(presenter.finish().contains("\x1b[?1049l"));
     }
 }

@@ -371,8 +371,8 @@ view finishes, so a machine format and the live view never touch each other. `--
 default on an interactive terminal, `--view plain` always keeps the finished report, and
 `--view console` asks for the view explicitly.
 
-The map, fullscreen presenter, raw mode and watch keys are later slices; the same screen and
-presenter will carry them. The live view is not used with `--watch`, `--doctor` or `--list` yet.
+The map, fullscreen presenter, raw mode and watch keys build on the same screen and presenter.
+The live view is not used with `--doctor` or `--list`.
 
 ### D-029: the map reads the live test stream, not the report
 
@@ -386,3 +386,17 @@ and `test ... ok|FAILED|ignored` on cargo stdout, and takes the total from
 A known total is reserved before the work; an unknown or growing total appends cells. The map
 pages when the cells exceed the window, shows the current test and a bar, and keeps the final
 report unchanged. No experimental nextest flag is set and no JSON schema is required.
+
+### D-030: fullscreen owns the alternate screen, raw mode owns the keys
+
+`console-fullscreen` and `map-fullscreen` draw on the alternate screen: enter it, hide the
+cursor, home every frame, and restore both on exit. POSIX raw mode is enabled for the live view so
+`q`, `r`, `a`, `f` and Ctrl-C are bytes rather than signals; `Ctrl-C` is handled as an interrupt
+and restores the terminal before exiting 130. A panic hook writes the restore sequence before the
+default hook, and the session's `Drop` is the backstop.
+
+The inline view uses the same raw mode and keys, so `--watch` can keep one session across runs.
+`--watch` with the live view holds the frame open, waits for a file change or a key, and prints
+the last report after `q`. `a` and `f` are one-shot selection overrides; `r` reruns the current
+selection. Fullscreen is POSIX-only for now; other platforms use the inline view and keep their
+default signal handling until the Windows backend exists.

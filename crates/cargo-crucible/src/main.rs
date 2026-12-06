@@ -178,6 +178,8 @@ enum ViewChoice {
     Plain,
     Console,
     Map,
+    ConsoleFullscreen,
+    MapFullscreen,
 }
 
 impl From<OutputFormat> for Format {
@@ -279,30 +281,54 @@ fn run() -> Result<()> {
         return run_list(&root, format);
     }
 
-    if cli.watch {
-        return watch_loop(&cli, &root, format);
-    }
+    let explicit = matches!(
+        cli.view,
+        ViewChoice::Console
+            | ViewChoice::Map
+            | ViewChoice::ConsoleFullscreen
+            | ViewChoice::MapFullscreen
+    );
 
-    if matches!(cli.view, ViewChoice::Console | ViewChoice::Map) && format != Format::Human {
-        anyhow::bail!("`--view console` and `--view map` need `--format human`");
+    if explicit && format != Format::Human {
+        anyhow::bail!("`--view` needs `--format human`");
     }
 
     let capabilities = Capabilities::detect();
 
-    if matches!(cli.view, ViewChoice::Console | ViewChoice::Map) && !capabilities.animation {
+    if explicit && !capabilities.animation {
         eprintln!("crucible: the live view needs an interactive terminal; using the plain report");
     }
 
     let live = cli.view != ViewChoice::Plain && format == Format::Human && capabilities.animation;
+    let kind = match cli.view {
+        ViewChoice::Map | ViewChoice::MapFullscreen => tui::ViewKind::Map,
+        _ => tui::ViewKind::Console,
+    };
+    let requested_fullscreen = matches!(
+        cli.view,
+        ViewChoice::ConsoleFullscreen | ViewChoice::MapFullscreen
+    );
+    let fullscreen = if requested_fullscreen && !cfg!(unix) {
+        eprintln!("crucible: fullscreen is POSIX-only for now; using the inline view");
+        false
+    } else {
+        requested_fullscreen
+    };
+
+    if cli.watch {
+        if live {
+            let report = tui::watch(&cli, &root, capabilities, kind, fullscreen)?;
+            emit(&report, format, &cli.reports)?;
+            std::process::exit(report.exit_code());
+        }
+
+        return watch_loop(&cli, &root, format);
+    }
 
     let report = if live {
-        let kind = match cli.view {
-            ViewChoice::Map => tui::ViewKind::Map,
-            _ => tui::ViewKind::Console,
-        };
         let worker_cli = cli.clone();
         let worker_root = root.clone();
-        tui::run(capabilities, kind, move |progress| {
+        tui::run(capabilities, kind, fullscreen, move |progress| {
             run_report(&worker_cli, &worker_root, &progress)
         })?
     } else {

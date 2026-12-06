@@ -8,6 +8,7 @@ pub enum Phase {
     Selecting,
     Testing,
     Checking,
+    Watching,
 }
 
 impl Phase {
@@ -16,6 +17,7 @@ impl Phase {
             Self::Selecting => "selecting",
             Self::Testing => "testing",
             Self::Checking => "checking",
+            Self::Watching => "watching",
         }
     }
 }

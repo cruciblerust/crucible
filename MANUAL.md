@@ -97,13 +97,19 @@ test.
 `--view auto` (the default) draws an inline live view on an interactive terminal: the phase, a
 spinner, the selection and executor, and the steps already completed. `--view map` shows the suite
 as cells — pending, passed, failed, skipped — with counts, the current test and a progress bar.
-It is POSIX-first, written in Crucible itself, and adds no dependency. It never runs under CI, in a
-pipe or with `TERM=dumb`; those keep the plain report. `--view plain` always uses the plain report,
-and `--view console`/`--view map` ask for the live view explicitly and need `--format human`.
+`console-fullscreen` and `map-fullscreen` use the alternate screen and restore the scrollback on
+exit. It is POSIX-first, written in Crucible itself, and adds no dependency. It never runs under CI,
+in a pipe or with `TERM=dumb`; those keep the plain report. `--view plain` always uses the plain
+report, and any explicit `--view` needs `--format human`.
 
-The frame is inline, not an alternate screen: it redraws the same rows and leaves the final report
-below. The live view is not used with `--watch`, `--doctor` or `--list` yet. `--report` files are
-written after the view finishes.
+With `--watch`, the live view stays open across runs. `q` quits and prints the last report, `r`
+reruns now, `a` runs the whole workspace and `f` runs the last-failed selection. Fullscreen is
+POSIX-only for now; other platforms use the inline view and the terminal's default signal
+handling.
+
+The inline frame redraws the same rows and leaves the final report below; the fullscreen variants
+own the alternate screen and restore the scrollback on exit. The view is not used with `--doctor`
+or `--list`. `--report` files are written after the view finishes (after `q` in watch mode).
 
 `--no-tests` is the analysis-only mode: it runs the `--check` steps and the configured checks,
 and skips the test suite and doctests. It is meant for an agent or a pre-commit hook that needs

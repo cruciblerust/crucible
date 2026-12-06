@@ -39,6 +39,8 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml
 # Use the finished report instead of the live view
 cargo crucible --view plain
 cargo crucible --view map
+# The same map, owning the alternate screen
+cargo crucible --view map-fullscreen
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent
 cargo crucible --format junit > junit.xml
