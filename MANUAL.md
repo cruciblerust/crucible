@@ -59,6 +59,7 @@ cargo crucible --changed --executor nextest --retries 2 --check cpd,fmt,clippy
 cargo crucible --changed --executor nextest --shard 1/4
 cargo crucible --check laravel
 cargo crucible --no-tests --check laravel
+cargo crucible --format agent --report junit=target/crucible-junit.xml
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent
 cargo crucible --list
@@ -165,6 +166,16 @@ replace Clippy, and it needs the project to depend on `laravel-rust`. It current
 - two `#[command("name")]` functions with the same command name;
 - an `extends`, `include`, `import` or `from` template target with no matching file.
 
+Rules can be ignored in Cargo metadata. The step still reports how many findings it suppressed:
+
+```toml
+[package.metadata.crucible.laravel]
+ignore = ["view-missing"]
+```
+
+`[workspace.metadata.crucible.laravel]` works too; the two lists are combined. An unknown rule is
+an error, not a silent no-op.
+
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.
 
@@ -246,7 +257,7 @@ SUMMARY status=failed steps=2 failed=1 errored=0
 The JSON form carries the command, the selected files and packages, and the steps with their
 outcome, exit code, duration and optional detail.
 
-The file writers are a redirection away:
+A single format can be redirected:
 
 ```bash
 cargo crucible --format markdown > report.md
@@ -255,6 +266,16 @@ cargo crucible --format sarif > report.sarif
 cargo crucible --format ndjson > events.ndjson
 cargo crucible --format pdf > report.pdf
 ```
+
+`--report <format=path>` writes an extra report to a file while the console keeps `--format`.
+It is repeatable and creates the parent directory:
+
+```bash
+cargo crucible --format agent --report junit=target/crucible-junit.xml \
+  --report sarif=target/crucible.sarif
+```
+
+`--report` conflicts with `--list`; a listing is not a report.
 
 `--list` is a listing, not a run, so it supports `human`, `agent` and `json`; the file writers
 are for a completed report. The PDF is plain Courier text on A4 pages, with no timestamps and no

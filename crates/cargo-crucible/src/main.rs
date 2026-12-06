@@ -11,11 +11,11 @@ mod selection;
 mod state;
 mod watch;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 
 use checks::{CheckFormat, load as load_checks, summarize_crucible_json};
@@ -76,6 +76,15 @@ struct Cli {
         conflicts_with_all = ["doctor", "list", "retries", "shard", "filter", "executor"]
     )]
     no_tests: bool,
+
+    /// Write an extra report to a file, as FORMAT=PATH; repeatable.
+    #[arg(
+        long = "report",
+        value_name = "FORMAT=PATH",
+        value_parser = parse_report_target,
+        conflicts_with = "list"
+    )]
+    reports: Vec<ReportTarget>,
 
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
@@ -152,6 +161,33 @@ impl From<OutputFormat> for Format {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ReportTarget {
+    format: Format,
+    path: PathBuf,
+}
+
+fn parse_report_target(value: &str) -> std::result::Result<ReportTarget, String> {
+    let Some((format, path)) = value.split_once('=') else {
+        return Err("expected FORMAT=PATH, for example junit=target/junit.xml".to_string());
+    };
+
+    if path.is_empty() {
+        return Err("the report path is empty".to_string());
+    }
+
+    let format = OutputFormat::from_str(format, true).map_err(|_| {
+        format!(
+            "unknown report format `{format}`; supported: human, agent, json, markdown, junit, sarif, ndjson, pdf"
+        )
+    })?;
+
+    Ok(ReportTarget {
+        format: format.into(),
+        path: PathBuf::from(path),
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum ExecutorChoice {
     Auto,
@@ -201,7 +237,7 @@ fn run() -> Result<()> {
         let mut linked = Step::passed("laravel-rust", Some(0), 0);
         linked.detail = Some(framework::linked());
         report.steps.push(linked);
-        print!("{}", report.render(format));
+        emit(&report, format, &cli.reports)?;
         std::process::exit(report.exit_code());
     }
 
@@ -214,8 +250,29 @@ fn run() -> Result<()> {
     }
 
     let report = run_report(&cli, &root)?;
-    print!("{}", report.render(format));
+    emit(&report, format, &cli.reports)?;
     std::process::exit(report.exit_code());
+}
+
+fn emit(report: &Report, format: Format, reports: &[ReportTarget]) -> Result<()> {
+    print!("{}", report.render(format));
+    write_reports(report, reports)
+}
+
+fn write_reports(report: &Report, reports: &[ReportTarget]) -> Result<()> {
+    for target in reports {
+        if let Some(parent) = target.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("could not create {}", parent.display()))?;
+        }
+
+        std::fs::write(&target.path, report.render(target.format))
+            .with_context(|| format!("could not write {}", target.path.display()))?;
+    }
+
+    Ok(())
 }
 
 fn run_list(root: &Path, format: Format) -> Result<()> {
@@ -318,13 +375,18 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
                 let duration = started.elapsed().as_millis();
 
                 match analyze_laravel(root) {
-                    Ok(findings) if findings.is_empty() => {
+                    Ok(analysis) if analysis.findings.is_empty() => {
                         let mut step = Step::passed("laravel", Some(0), duration);
-                        step.detail = Some("no findings".to_string());
+                        step.detail = Some(match analysis.ignored {
+                            0 => "no findings".to_string(),
+                            ignored => format!("no findings; {ignored} ignored"),
+                        });
                         report.steps.push(step);
                     }
-                    Ok(findings) => {
-                        let findings = findings
+                    Ok(analysis) => {
+                        let ignored = analysis.ignored;
+                        let findings = analysis
+                            .findings
                             .into_iter()
                             .map(|finding| Finding {
                                 rule: finding.rule.to_string(),
@@ -335,12 +397,14 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
                             })
                             .collect::<Vec<_>>();
 
-                        let mut step = Step::failed(
-                            "laravel",
-                            Some(1),
-                            format!("{} finding(s)", findings.len()),
-                            duration,
-                        );
+                        let detail = if ignored == 0 {
+                            format!("{} finding(s)", findings.len())
+                        } else {
+                            format!("{} finding(s); {ignored} ignored", findings.len())
+                        };
+
+                        let mut step =
+                            Step::failed("laravel", Some(1), detail, duration);
                         step.findings = findings;
                         report.steps.push(step);
                     }
@@ -641,6 +705,9 @@ fn watch_loop(cli: &Cli, root: &Path, format: Format) -> Result<()> {
                 if !rendered.ends_with('\n') {
                     println!();
                 }
+                if let Err(error) = write_reports(&report, &cli.reports) {
+                    eprintln!("crucible: {error:#}");
+                }
             }
             Err(error) => eprintln!("crucible: {error:#}"),
         }
@@ -853,6 +920,50 @@ tests::agent_escapes_a_test_name: test
         );
         assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--doctor"]).is_err());
         assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--watch"]).is_ok());
+    }
+
+    #[test]
+    fn report_targets_parse() {
+        let cli = Cli::try_parse_from([
+            "cargo-crucible",
+            "--report",
+            "junit=target/junit.xml",
+            "--report",
+            "sarif=out.sarif",
+        ])
+        .expect("reports");
+
+        assert_eq!(2, cli.reports.len());
+        assert_eq!(Format::Junit, cli.reports[0].format);
+        assert_eq!(PathBuf::from("target/junit.xml"), cli.reports[0].path);
+        assert_eq!(Format::Sarif, cli.reports[1].format);
+
+        assert!(Cli::try_parse_from(["cargo-crucible", "--report", "junit"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--report", "nope=x"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--report", "junit="]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--report", "junit=x", "--list"]).is_err());
+    }
+
+    #[test]
+    fn extra_reports_are_written_and_parents_created() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("nested/junit.xml");
+        let mut report = crate::report::Report::new("cargo crucible");
+        report
+            .steps
+            .push(crate::report::Step::passed("tests", Some(0), 1));
+
+        write_reports(
+            &report,
+            &[ReportTarget {
+                format: Format::Junit,
+                path: path.clone(),
+            }],
+        )
+        .expect("write");
+
+        let written = std::fs::read_to_string(&path).expect("read");
+        assert!(written.contains("<testsuite"));
     }
 
     #[test]

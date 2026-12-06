@@ -16,6 +16,7 @@ cargo crucible [OPTIONS] [FILTER]
 | Option | Meaning |
 |---|---|
 | `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson\|pdf>` | Output format. Default: `human`. |
+| `--report <format=path>` | Write an extra report to a file; `--format` still goes to the console. Repeatable. |
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
@@ -47,8 +48,7 @@ Findings are structured data: `rule`, `file`, `line`, `message`, `severity`. The
 adds one `FINDING` line per finding; JSON carries the array; SARIF maps each finding to a physical
 location; JUnit includes it in the failure text; PDF prints it.
 
-All formats carry the same facts and the same exit code. The file writers are meant for
-redirection:
+All formats carry the same facts and the same exit code. A single format can be redirected:
 
 ```bash
 cargo crucible --format markdown > report.md
@@ -57,6 +57,16 @@ cargo crucible --format sarif > report.sarif
 cargo crucible --format ndjson > events.ndjson
 cargo crucible --format pdf > report.pdf
 ```
+
+To keep the console stream and also write machine reports, use `--report` once per file. The
+parent directory is created:
+
+```bash
+cargo crucible --format agent --report junit=target/crucible-junit.xml \
+  --report sarif=target/crucible.sarif
+```
+
+`--report` conflicts with `--list`; a listing is not a report.
 
 `--list` supports only `human`, `agent` and `json`; a listing is not a run.
 
@@ -97,6 +107,9 @@ cargo crucible --check mutants
 
 # The first framework-aware pass
 cargo crucible --check laravel
+
+# Keep the agent stream and write JUnit for CI
+cargo crucible --format agent --report junit=target/crucible-junit.xml
 
 # Only the framework pass, without the test suite
 cargo crucible --no-tests --check laravel
@@ -198,6 +211,16 @@ replace Clippy, and it needs the project to depend on `laravel-rust`. It current
 - a `view("name")` string with no matching file under `resources/views`;
 - two `#[command("name")]` functions with the same command name;
 - an `extends`, `include`, `import` or `from` template target with no matching file.
+
+Rules can be ignored in Cargo metadata; the step still reports how many findings it suppressed:
+
+```toml
+[package.metadata.crucible.laravel]
+ignore = ["view-missing"]
+```
+
+`[workspace.metadata.crucible.laravel]` works too; the two lists are combined. An unknown rule is
+an error, not a silent no-op.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's

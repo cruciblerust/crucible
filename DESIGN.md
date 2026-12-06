@@ -322,3 +322,24 @@ configured check), and it does not update the last-failed test state, which belo
 
 Rejected: making `--check` imply no tests (surprising for the common `--check` on a full run) and
 a second binary (a split install for the same loop).
+
+### D-025: a rule ignore is explicit and counted
+
+`[package.metadata.crucible.laravel] ignore = ["view-missing"]` and the workspace equivalent
+remove named rules from the Laravel step. The two lists are combined, and the step reports how
+many findings it suppressed (`no findings; 2 ignored`) instead of pretending the pass was clean.
+An unknown rule name is an error; a typo must not look like a suppression. Ignoring is rule-level,
+not file-level: the rules are deliberately coarse, and a file glob would make the suppression
+harder to audit. A baseline of hashes was rejected for 0.1.2 because it needs a state file and a
+freshness policy that the check surface does not yet have.
+
+### D-026: extra report files are written next to the console stream
+
+`--report <format=path>` renders the same `Report` into a file in addition to the `--format`
+stream. It is repeatable, creates the parent directory, and conflicts with `--list`. The console
+keeps its format, so an agent can read `--format agent` while CI gets JUnit or SARIF. A failure to
+write a file is an invocation error (exit 2), not a silent skip. `--watch` rewrites the files on
+each iteration.
+
+Rejected: a single `--output` that replaces stdout (loses the human/agent view) and a config
+table for report paths (the command line already names the one run).

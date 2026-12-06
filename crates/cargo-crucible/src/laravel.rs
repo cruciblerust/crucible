@@ -34,11 +34,21 @@ impl Finding {
     }
 }
 
-pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
-    if !has_laravel_dependency(root)? {
+#[derive(Debug, Default)]
+pub struct Analysis {
+    pub findings: Vec<Finding>,
+    /// Findings suppressed by `crucible.laravel.ignore`.
+    pub ignored: usize,
+}
+
+pub fn analyze(root: &Path) -> Result<Analysis> {
+    let metadata = load_metadata(root)?;
+
+    if !has_laravel_dependency_in(&metadata) {
         bail!("no `laravel-rust` dependency; `--check laravel` is for Laravel for Rust projects");
     }
 
+    let ignored = ignored_rules(&metadata)?;
     let mut index = Index::default();
 
     for file in source_files(root)? {
@@ -57,6 +67,9 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
     findings.extend(missing_views(root, &index.views)?);
     findings.extend(orphan_modules(root)?);
 
+    let before = findings.len();
+    findings.retain(|finding| !ignored.contains(finding.rule));
+
     findings.sort_by(|left, right| {
         left.file
             .cmp(&right.file)
@@ -64,7 +77,9 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
             .then(left.rule.cmp(right.rule))
     });
 
-    Ok(findings)
+    let ignored = before - findings.len();
+
+    Ok(Analysis { findings, ignored })
 }
 
 /// The default pass is for an application, not for this repository itself:
@@ -79,17 +94,92 @@ pub fn is_laravel_app(root: &Path) -> Result<bool> {
 }
 
 pub fn has_laravel_dependency(root: &Path) -> Result<bool> {
-    let metadata = MetadataCommand::new()
+    Ok(has_laravel_dependency_in(&load_metadata(root)?))
+}
+
+fn load_metadata(root: &Path) -> Result<cargo_metadata::Metadata> {
+    Ok(MetadataCommand::new()
         .current_dir(root.to_path_buf())
         .no_deps()
-        .exec()?;
+        .exec()?)
+}
 
-    Ok(metadata.packages.iter().any(|package| {
+fn has_laravel_dependency_in(metadata: &cargo_metadata::Metadata) -> bool {
+    metadata.packages.iter().any(|package| {
         package
             .dependencies
             .iter()
             .any(|dependency| dependency.name == "laravel-rust")
-    }))
+    })
+}
+
+const RULES: &[&str] = &[
+    "duplicate-command",
+    "duplicate-route",
+    "orphan-module",
+    "route-handler",
+    "template-route",
+    "template-target",
+    "unregistered-handler",
+    "unregistered-route-file",
+    "view-missing",
+];
+
+/// The union of the workspace and root-package `crucible.laravel.ignore` arrays.
+/// An unknown rule is an error: a typo must not look like a suppression.
+fn ignored_rules(metadata: &cargo_metadata::Metadata) -> Result<BTreeSet<String>> {
+    let mut rules = BTreeSet::new();
+    collect_ignored(&metadata.workspace_metadata, &mut rules)?;
+
+    if let Some(package) = metadata.root_package() {
+        collect_ignored(&package.metadata, &mut rules)?;
+    }
+
+    for rule in &rules {
+        if !RULES.contains(&rule.as_str()) {
+            bail!(
+                "unknown Laravel rule `{rule}` in `crucible.laravel.ignore`; known rules: {}",
+                RULES.join(", ")
+            );
+        }
+    }
+
+    Ok(rules)
+}
+
+fn collect_ignored(metadata: &serde_json::Value, rules: &mut BTreeSet<String>) -> Result<()> {
+    let Some(crucible) = metadata.get("crucible") else {
+        return Ok(());
+    };
+
+    let Some(crucible) = crucible.as_object() else {
+        bail!("`crucible` metadata must be a table");
+    };
+
+    let Some(laravel) = crucible.get("laravel") else {
+        return Ok(());
+    };
+
+    let Some(laravel) = laravel.as_object() else {
+        bail!("`crucible.laravel` must be a table");
+    };
+
+    let Some(ignore) = laravel.get("ignore") else {
+        return Ok(());
+    };
+
+    let Some(ignore) = ignore.as_array() else {
+        bail!("`crucible.laravel.ignore` must be an array of rule names");
+    };
+
+    for rule in ignore {
+        let Some(rule) = rule.as_str() else {
+            bail!("`crucible.laravel.ignore` entries must be strings");
+        };
+        rules.insert(rule.to_string());
+    }
+
+    Ok(())
 }
 
 #[derive(Default)]
@@ -1635,6 +1725,90 @@ laravel-rust = "0.2"
                 .iter()
                 .any(|finding| finding.rule == "unregistered-handler")
         );
+    }
+
+    fn laravel_fixture(ignore: Option<&[&str]>) -> tempfile::TempDir {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::create_dir_all(root.join("resources/views")).expect("views");
+        fs::write(
+            root.join("src/lib.rs"),
+            "pub fn helper() { view(\"missing\", ()); }\n",
+        )
+        .expect("source");
+        fs::write(root.join("resources/views/other.html"), "").expect("view");
+
+        let ignore = ignore
+            .map(|rules| {
+                let rules = rules
+                    .iter()
+                    .map(|rule| format!("\"{rule}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("\n[package.metadata.crucible.laravel]\nignore = [{rules}]\n")
+            })
+            .unwrap_or_default();
+
+        fs::write(
+            root.join("Cargo.toml"),
+            format!(
+                r#"[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+laravel-rust = "0.2"
+{ignore}"#
+            ),
+        )
+        .expect("manifest");
+
+        directory
+    }
+
+    #[test]
+    fn the_ignore_setting_must_be_an_array_of_strings() {
+        let mut rules = BTreeSet::new();
+        let not_an_array = serde_json::json!({
+            "crucible": { "laravel": { "ignore": "view-missing" } }
+        });
+        assert!(collect_ignored(&not_an_array, &mut rules).is_err());
+
+        let not_a_string = serde_json::json!({
+            "crucible": { "laravel": { "ignore": ["view-missing", 1] } }
+        });
+        assert!(collect_ignored(&not_a_string, &mut rules).is_err());
+    }
+
+    #[test]
+    fn an_ignored_rule_is_not_a_finding() {
+        let directory = laravel_fixture(Some(&["view-missing"]));
+        let analysis = analyze(directory.path()).expect("analysis");
+
+        assert!(analysis.findings.is_empty(), "{:?}", analysis.findings);
+        assert_eq!(1, analysis.ignored);
+    }
+
+    #[test]
+    fn a_finding_without_an_ignore_is_reported() {
+        let directory = laravel_fixture(None);
+        let analysis = analyze(directory.path()).expect("analysis");
+
+        assert_eq!(1, analysis.findings.len());
+        assert_eq!("view-missing", analysis.findings[0].rule);
+        assert_eq!(0, analysis.ignored);
+    }
+
+    #[test]
+    fn an_unknown_ignored_rule_is_an_error() {
+        let directory = laravel_fixture(Some(&["view-mising"]));
+        let error = analyze(directory.path())
+            .expect_err("unknown rule")
+            .to_string();
+
+        assert!(error.contains("unknown Laravel rule `view-mising`"));
     }
 
     fn indexed(files: &[(&str, &str, &[&str])]) -> Vec<Finding> {

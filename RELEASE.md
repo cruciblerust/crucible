@@ -6,7 +6,11 @@
   route under a dynamic prefix is not compared, because the effective URI is unknown.
 - `--no-tests` runs the check steps without the test suite or doctests; it needs a check and
   leaves the last-failed test state alone.
-- Seventy-one tests, fmt, clippy and the workspace suite are clean.
+- `crucible.laravel.ignore` suppresses named rules; the step reports how many findings it
+  suppressed, and an unknown rule is an error.
+- `--report <format=path>` writes an extra report to a file while the console keeps `--format`;
+  it is repeatable and creates parent directories.
+- Seventy-seven tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.1` remains the crates.io release.
 
 ## v0.1.1 — 2026-12-06
