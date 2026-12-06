@@ -1,6 +1,8 @@
 # Crucible for Rust — Released
 
-## v0.1.2 — unreleased
+## v0.1.2 — 2026-12-06
+
+Published on crates.io as `cargo-crucible` 0.1.2.
 
 - Duplicate detection composes literal `.prefix(...)` groups and compares the effective URI. A
   route under a dynamic prefix is not compared, because the effective URI is unknown.
@@ -11,7 +13,6 @@
 - `--report <format=path>` writes an extra report to a file while the console keeps `--format`;
   it is repeatable and creates parent directories.
 - Seventy-seven tests, fmt, clippy and the workspace suite are clean.
-- Not published yet; `0.1.1` remains the crates.io release.
 
 ## v0.1.1 — 2026-12-06
 
