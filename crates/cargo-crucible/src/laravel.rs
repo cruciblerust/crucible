@@ -39,7 +39,7 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
         bail!("no `laravel-rust` dependency; `--check laravel` is for Laravel for Rust projects");
     }
 
-    let mut findings = Vec::new();
+    let mut index = Index::default();
 
     for file in source_files(root)? {
         let source = fs::read_to_string(&file)
@@ -47,9 +47,11 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
         let parsed = syn::parse_file(&source)
             .with_context(|| format!("could not parse {}", file.display()))?;
         let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
-        findings.extend(analyze_parsed(&parsed, &relative));
+        let module = module_for(root, &file);
+        index.collect(&parsed, &relative, &module);
     }
 
+    let mut findings = index.check();
     findings.extend(orphan_modules(root)?);
 
     findings.sort_by(|left, right| {
@@ -87,69 +89,19 @@ pub fn has_laravel_dependency(root: &Path) -> Result<bool> {
     }))
 }
 
-fn analyze_parsed(file: &syn::File, path: &Path) -> Vec<Finding> {
-    let mut collector = Collector {
-        file: path,
-        functions: Vec::new(),
-        routes: Vec::new(),
-    };
-    collector.visit_file(file);
-
-    let mut findings = Vec::new();
-    let mut seen_routes: BTreeMap<(String, String), (PathBuf, usize)> = BTreeMap::new();
-
-    for route in &collector.routes {
-        if let Some(uri) = &route.uri {
-            let key = (route.method.clone(), uri.clone());
-
-            if let Some((first_file, first_line)) = seen_routes.get(&key) {
-                findings.push(Finding {
-                    rule: "duplicate-route",
-                    file: route.file.clone(),
-                    line: route.line,
-                    message: format!(
-                        "duplicate route `{} {}`; first at {}:{}",
-                        route.method.to_uppercase(),
-                        uri,
-                        first_file.display(),
-                        first_line
-                    ),
-                });
-            } else {
-                seen_routes.insert(key, (route.file.clone(), route.line));
-            }
-        }
-
-        let handler = route.handler.rsplit("::").next().unwrap_or(&route.handler);
-
-        if !collector
-            .functions
-            .iter()
-            .any(|function| function.name == handler)
-        {
-            findings.push(Finding {
-                rule: "route-handler",
-                file: route.file.clone(),
-                line: route.line,
-                message: format!(
-                    "route handler `{}` is not a function in this project",
-                    route.handler
-                ),
-            });
-        }
-    }
-
-    findings
-}
-
-struct Collector<'a> {
-    file: &'a Path,
+#[derive(Default)]
+struct Index {
     functions: Vec<Function>,
     routes: Vec<Route>,
+    resources: Vec<Resource>,
 }
 
 struct Function {
     name: String,
+    module: Vec<String>,
+    public: bool,
+    file: PathBuf,
+    line: usize,
 }
 
 struct Route {
@@ -160,13 +112,150 @@ struct Route {
     line: usize,
 }
 
+struct Resource {
+    module: Vec<String>,
+    actions: Option<BTreeSet<String>>,
+}
+
+impl Index {
+    fn collect(&mut self, file: &syn::File, path: &Path, module: &[String]) {
+        let mut collector = Collector {
+            file: path,
+            module: module.to_vec(),
+            functions: Vec::new(),
+            routes: Vec::new(),
+            resources: Vec::new(),
+        };
+        collector.visit_file(file);
+
+        self.functions.extend(collector.functions);
+        self.routes.extend(collector.routes);
+        self.resources.extend(collector.resources);
+    }
+
+    fn check(&self) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        let mut seen_routes: BTreeMap<(String, String), (PathBuf, usize)> = BTreeMap::new();
+
+        for route in &self.routes {
+            if let Some(uri) = &route.uri {
+                let key = (route.method.clone(), uri.clone());
+
+                if let Some((first_file, first_line)) = seen_routes.get(&key) {
+                    findings.push(Finding {
+                        rule: "duplicate-route",
+                        file: route.file.clone(),
+                        line: route.line,
+                        message: format!(
+                            "duplicate route `{} {}`; first at {}:{}",
+                            route.method.to_uppercase(),
+                            uri,
+                            first_file.display(),
+                            first_line
+                        ),
+                    });
+                } else {
+                    seen_routes.insert(key, (route.file.clone(), route.line));
+                }
+            }
+
+            if !self
+                .functions
+                .iter()
+                .any(|function| handler_matches(&route.handler, function))
+            {
+                findings.push(Finding {
+                    rule: "route-handler",
+                    file: route.file.clone(),
+                    line: route.line,
+                    message: format!(
+                        "route handler `{}` is not a function in this project",
+                        route.handler
+                    ),
+                });
+            }
+        }
+
+        for function in &self.functions {
+            if !function.public
+                || !is_handler_module(&function.module)
+                || !is_standard_action(&function.name)
+            {
+                continue;
+            }
+
+            let route_registered = self
+                .routes
+                .iter()
+                .any(|route| handler_matches(&route.handler, function));
+            let resource_registered = self.resources.iter().any(|resource| {
+                function.module.ends_with(&resource.module)
+                    && resource
+                        .actions
+                        .as_ref()
+                        .is_none_or(|actions| actions.contains(&function.name))
+            });
+
+            if !route_registered && !resource_registered {
+                findings.push(Finding {
+                    rule: "unregistered-handler",
+                    file: function.file.clone(),
+                    line: function.line,
+                    message: format!(
+                        "public handler `{}::{}` is not registered by a route or resource",
+                        function.module.join("::"),
+                        function.name
+                    ),
+                });
+            }
+        }
+
+        findings
+    }
+}
+
+struct Collector<'a> {
+    file: &'a Path,
+    module: Vec<String>,
+    functions: Vec<Function>,
+    routes: Vec<Route>,
+    resources: Vec<Resource>,
+}
+
 impl<'ast> Visit<'ast> for Collector<'_> {
+    fn visit_item_mod(&mut self, node: &'ast ItemMod) {
+        if let Some((_, items)) = &node.content {
+            self.module.push(node.ident.to_string());
+            for item in items {
+                self.visit_item(item);
+            }
+            self.module.pop();
+        }
+    }
+
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         self.functions.push(Function {
             name: node.sig.ident.to_string(),
+            module: self.module.clone(),
+            public: matches!(node.vis, syn::Visibility::Public(_)),
+            file: self.file.to_path_buf(),
+            line: node.sig.ident.span().start().line,
         });
 
         visit::visit_item_fn(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if node
+            .path
+            .segments
+            .last()
+            .map(|segment| segment.ident == "resource")
+            .unwrap_or(false)
+        {
+            let (module, actions) = parse_resource(node.tokens.clone());
+            self.resources.push(Resource { module, actions });
+        }
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
@@ -197,6 +286,59 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 }
 
+fn parse_resource(tokens: proc_macro2::TokenStream) -> (Vec<String>, Option<BTreeSet<String>>) {
+    let mut module = Vec::new();
+    let mut actions = None;
+    let mut in_actions = false;
+    let mut action_set = BTreeSet::new();
+
+    for token in tokens {
+        match token {
+            proc_macro2::TokenTree::Ident(ident) => {
+                if in_actions {
+                    action_set.insert(ident.to_string());
+                } else {
+                    module.push(ident.to_string());
+                }
+            }
+            proc_macro2::TokenTree::Group(group)
+                if group.delimiter() == proc_macro2::Delimiter::Brace =>
+            {
+                in_actions = true;
+                for token in group.stream() {
+                    if let proc_macro2::TokenTree::Ident(ident) = token {
+                        action_set.insert(ident.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if in_actions {
+        actions = Some(action_set);
+    }
+
+    (module, actions)
+}
+
+fn handler_matches(handler: &str, function: &Function) -> bool {
+    let segments = handler.split("::").map(str::to_string).collect::<Vec<_>>();
+    let Some(name) = segments.last() else {
+        return false;
+    };
+
+    if function.name != *name {
+        return false;
+    }
+
+    if segments.len() == 1 {
+        return true;
+    }
+
+    function.module.ends_with(&segments[..segments.len() - 1])
+}
+
 fn is_route_receiver(expression: &Expr) -> bool {
     match expression {
         Expr::Path(path) => path
@@ -222,6 +364,41 @@ fn path_string(path: &syn::Path) -> String {
         .map(|segment| segment.ident.to_string())
         .collect::<Vec<_>>()
         .join("::")
+}
+
+fn is_handler_module(module: &[String]) -> bool {
+    module
+        .windows(2)
+        .any(|window| window == ["http", "handlers"])
+}
+
+fn is_standard_action(name: &str) -> bool {
+    matches!(
+        name,
+        "index" | "create" | "store" | "show" | "edit" | "update" | "destroy"
+    )
+}
+
+fn module_for(root: &Path, file: &Path) -> Vec<String> {
+    let relative = file.strip_prefix(root).unwrap_or(file);
+    let mut parts = relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+
+    if parts.first().map(String::as_str) == Some("src") {
+        parts.remove(0);
+    }
+
+    if let Some(last) = parts.last_mut() {
+        if matches!(last.as_str(), "lib.rs" | "main.rs" | "mod.rs") {
+            parts.pop();
+        } else if let Some(stem) = last.strip_suffix(".rs") {
+            *last = stem.to_string();
+        }
+    }
+
+    parts
 }
 
 /// A `.rs` file under `src/` that no `mod` declaration reaches. Rust skips it
@@ -408,7 +585,9 @@ mod tests {
 
     fn findings(source: &str) -> Vec<Finding> {
         let parsed = syn::parse_file(source).expect("fixture parses");
-        analyze_parsed(&parsed, Path::new("src/routes.rs"))
+        let mut index = Index::default();
+        index.collect(&parsed, Path::new("src/routes.rs"), &["routes".to_string()]);
+        index.check()
     }
 
     #[test]
@@ -478,6 +657,68 @@ laravel-rust = "0.2"
 
         fs::write(root.join("src/app.rs"), "pub fn app() {}\n").expect("app");
         assert!(is_laravel_app(root).expect("app"));
+    }
+
+    #[test]
+    fn a_public_crud_handler_must_be_registered() {
+        let findings = findings(
+            r#"
+            mod http {
+                pub mod handlers {
+                    pub mod posts {
+                        pub async fn show() {}
+                        pub async fn create() {}
+                    }
+                }
+            }
+
+            fn routes(route: &mut Router) {
+                route.get("/posts", posts::show);
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "unregistered-handler"
+                    && finding.message.contains("create"))
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.message.contains("posts::show"))
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "route-handler")
+        );
+    }
+
+    #[test]
+    fn a_resource_registers_the_standard_actions() {
+        let findings = findings(
+            r#"
+            mod http {
+                pub mod handlers {
+                    pub mod posts {
+                        pub async fn create() {}
+                    }
+                }
+            }
+
+            fn routes(_route: &mut Router) {
+                resource!(posts);
+            }
+            "#,
+        );
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "unregistered-handler")
+        );
     }
 
     #[test]

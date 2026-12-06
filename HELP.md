@@ -176,9 +176,10 @@ opt-in. Checks run after the tests and add a step to the same report.
 and `cargo mutants` as checks. They are opt-in and can be much slower than the tests themselves.
 
 `laravel` is the first framework-aware check. It currently finds a route handler that is not a
-function in the project, a `METHOD /uri` registered twice, and a `.rs` file under `src/` that no
-`mod` line reaches. It is syntax-level and experimental: it does not replace Clippy, and it needs
-the project to depend on `laravel-rust`.
+function in the project, a `METHOD /uri` registered twice, a `.rs` file under `src/` that no
+`mod` line reaches, and a public CRUD handler in `http::handlers` that no route or `resource!`
+registers. It is syntax-level and experimental: it does not replace Clippy, and it needs the
+project to depend on `laravel-rust`.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's

@@ -60,7 +60,8 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
 
 ## Status
 
-Published on crates.io as `cargo-crucible` 0.1.0. One package, depending on
+Published on crates.io as `cargo-crucible` 0.1.0; `main` adds the 0.1.1 analyzer rules. One
+package, depending on
 `laravel-rust` 0.2 and requiring Rust 1.99. The Laravel pass is the default for a Laravel for Rust project; nextest,
 configured checks and structured findings are in place. More framework rules are next.
 

@@ -1,5 +1,14 @@
 # Crucible for Rust — Released
 
+## v0.1.1 — unreleased
+
+- The Laravel pass resolves handlers by module suffix, not just the last path segment.
+- `resource!(module)` and `resource!(module::{actions})` register the module's standard actions.
+- A public CRUD handler under `http::handlers` that no route or resource registers is reported as
+  `unregistered-handler`.
+- Forty-two tests, fmt, clippy and the workspace suite are clean.
+- Not published yet; `0.1.0` remains the crates.io release.
+
 ## v0.1.0 — 2026-12-06
 
 The first release, published on crates.io as `cargo-crucible` 0.1.0.

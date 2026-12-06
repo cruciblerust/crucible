@@ -1,7 +1,7 @@
 # Crucible for Rust — Manual
 
-**Status:** prototype, `0.1.0`. This manual describes what the binary does today, and marks
-the next decisions separately. It is the document the website renders.
+**Status:** `0.1.1` in `main`; `0.1.0` is the crates.io release. This manual describes what the
+binary does today, and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is
 
@@ -144,9 +144,10 @@ duplicate its rules. The same `--changed` ref is passed to cpd, so both tools fi
 change while cpd still matches against the whole project.
 
 `laravel` is the first framework-aware check. It currently finds a route handler that is not a
-function in the project, a `METHOD /uri` registered twice, and a `.rs` file under `src/` that no
-`mod` line reaches. It is syntax-level and experimental: it does not replace Clippy, and it needs
-the project to depend on `laravel-rust`.
+function in the project, a `METHOD /uri` registered twice, a `.rs` file under `src/` that no
+`mod` line reaches, and a public CRUD handler in `http::handlers` that no route or `resource!`
+registers. It is syntax-level and experimental: it does not replace Clippy, and it needs the
+project to depend on `laravel-rust`.
 
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.
