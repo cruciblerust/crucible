@@ -24,7 +24,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
-| `--check <checks>` | Checks to run after the tests, comma-separated. Supported: `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `laravel`. |
+| `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `-h`, `--help` | Print this help. |
 | `-V`, `--version` | Print the version. |
@@ -151,6 +151,9 @@ refuses `pdf`, because the PDF is a file, not a stream.
 
 ## Checks
 
+The Laravel pass is the default when the project depends on `laravel-rust`; the rest are
+opt-in. Checks run after the tests and add a step to the same report.
+
 | Check | Command |
 |---|---|
 | `cpd` | `cargo cpd --format json` (plus the same `--changed=<ref>` when one was selected) |
@@ -164,8 +167,8 @@ refuses `pdf`, because the PDF is a file, not a stream.
 and `cargo mutants` as checks. They are opt-in and can be much slower than the tests themselves.
 
 `laravel` is the first framework-aware check. It currently finds a route handler that is not a
-function in the project. It is syntax-level and experimental: it does not replace Clippy, and it
-needs the project to depend on `laravel-rust`.
+function in the project, and a `METHOD /uri` registered twice. It is syntax-level and
+experimental: it does not replace Clippy, and it needs the project to depend on `laravel-rust`.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's

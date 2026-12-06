@@ -1,6 +1,7 @@
 [package]
 name = "crucible-core"
 description = "The engine behind cargo-crucible: selection, reports and checks over the real Rust test harness."
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

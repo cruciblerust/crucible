@@ -8,20 +8,20 @@ document.documentElement.classList.add('js');
 setTimeout(function () { document.body && document.body.classList.add('loaded'); }, 1500);
 </script>
 <meta name="color-scheme" content="light dark" />
-<title>Crucible for Rust — one agent-first loop over the real test harness</title>
+<title>Crucible — tests and framework analysis for Laravel for Rust</title>
 <meta name="author" content="Luciano Federico Pereira" />
-<meta name="description" content="An agent-first loop over the real Rust test harness: run the packages a change touches, fold cargo cpd into the same report, and get one verdict. Laravel for Rust's #[laravel::test] stays the framework's." />
+<meta name="description" content="An agent-first loop for Laravel for Rust: run the packages a change touches, add the in-process Laravel pass, and get one report. No external analysis tool is required for the default flow." />
 <link rel="canonical" href="https://cruciblerust.github.io/crucible/" />
 <meta name="robots" content="index, follow" />
 <meta property="og:type" content="website" />
-<meta property="og:site_name" content="Crucible for Rust" />
+<meta property="og:site_name" content="Crucible for Laravel for Rust" />
 <meta property="og:url" content="https://cruciblerust.github.io/crucible/" />
 <meta property="og:locale" content="en_US" />
-<meta property="og:title" content="Crucible for Rust" />
-<meta property="og:description" content="Run what changed, fold in the checks, one report and one exit code over cargo test and Laravel for Rust's own test shape." />
+<meta property="og:title" content="Crucible — tests and framework analysis for Laravel for Rust" />
+<meta property="og:description" content="Run what changed, add the in-process Laravel pass, one report and one exit code. No external analysis tool is required for the default flow." />
 <meta name="twitter:card" content="summary" />
-<meta name="twitter:title" content="Crucible for Rust" />
-<meta name="twitter:description" content="Run what changed, fold in the checks, one report and one exit code over cargo test and Laravel for Rust's own test shape." />
+<meta name="twitter:title" content="Crucible — tests and framework analysis for Laravel for Rust" />
+<meta name="twitter:description" content="Run what changed, add the in-process Laravel pass, one report and one exit code. No external analysis tool is required for the default flow." />
 <meta name="theme-color" content="#faf8f1" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)" />
 <link rel="icon" href="assets/crucible.svg" type="image/svg+xml" />
@@ -34,11 +34,11 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
   "@type": "SoftwareApplication",
   "name": "cargo-crucible",
   "url": "https://cruciblerust.github.io/crucible/",
-  "description": "An agent-first loop over the real Rust test harness: changed packages, checks in the same report, one verdict.",
+  "description": "An agent-first loop for Laravel for Rust: changed packages, an in-process framework pass, one report and one verdict.",
   "applicationCategory": "DeveloperApplication",
   "applicationSubCategory": "Testing",
   "operatingSystem": "Linux, macOS, Windows",
-  "softwareRequirements": "Rust 1.85 or newer, cargo",
+  "softwareRequirements": "Rust 1.99 or newer, cargo, a Laravel for Rust project",
   "license": "https://opensource.org/license/mit",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -121,15 +121,16 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
     <div class="hero-inner">
       <div class="hero-text">
         <div class="logo"><svg class="logo-mark" aria-hidden="true"><use href="#icon-crucible"/></svg></div>
-        <h1 class="notranslate">Crucible <span class="accent">for Rust</span></h1>
+        <h1 class="notranslate">Crucible <span class="accent">for Laravel</span></h1>
         <p class="tagline">
-          One agent-first loop over the real Rust test harness. Crucible runs the packages a
-          change touches, folds the checks into the same report, and answers with one verdict.
-          Laravel for Rust's <code class="inline">#[laravel::test]</code> stays the framework's.
+          An agent-first loop for Laravel for Rust. Crucible runs the packages a change touches,
+          adds the in-process Laravel pass, and answers with one report. Laravel for Rust's
+          <code class="inline">#[laravel::test]</code> stays the framework's.
         </p>
         <div class="badges notranslate">
-          <span class="badge">Rust 1.85+</span>
-          <span class="badge">cargo subcommand</span>
+          <span class="badge">Laravel for Rust</span>
+          <span class="badge">Rust 1.99+</span>
+          <span class="badge">no external tools</span>
           <span class="badge">code: MIT</span>
         </div>
         <div class="cta">
@@ -392,7 +393,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
   <div class="wrap">
     <div class="eyebrow reveal">Three commands</div>
     <h2 class="reveal">Quick start</h2>
-    <p class="section-lead reveal"><strong>Rust 1.85 or newer, and Cargo.</strong> No runtime services; git is needed only for <code class="inline">--changed</code>.</p>
+    <p class="section-lead reveal"><strong>Rust 1.99 or newer, Cargo, and a Laravel for Rust project.</strong> No external analysis tool is required for the default flow; git is needed only for <code class="inline">--changed</code>.</p>
 <pre class="notranslate">cargo install --path crates/cargo-crucible
 cargo crucible
 cargo crucible --changed --format agent

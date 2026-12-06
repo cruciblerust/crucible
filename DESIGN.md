@@ -197,8 +197,10 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 ### D-017: the Laravel check is the first in-process syntax pass
 
 `--check laravel` is the seed of the framework-aware engine. It uses `syn` to index the project
-and requires a `laravel-rust` dependency. Today it checks one thing: a route handler that is not
-a function in the project. Findings fail the step and go into the same report.
+and requires a `laravel-rust` dependency. Today it checks two things: a route handler that is not
+a function in the project, and a `METHOD /uri` registered twice. Findings fail the step and go
+into the same report. For a project with `laravel-rust`, the pass is the default when `--check`
+is omitted; no external tool is required.
 
 This is deliberately syntax-level. It is not a Clippy replacement, does not compile or expand
 macros, and does not claim type-aware framework analysis. The next rules — route registration,

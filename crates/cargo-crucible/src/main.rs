@@ -7,8 +7,8 @@ use clap::{Parser, ValueEnum};
 use crucible_core::{
     CommandOutput, Format, Report, Step, analyze_laravel, cargo_clippy, cargo_cpd, cargo_fmt,
     cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test, cargo_test_list, changed_files_since,
-    clear_last_failed, cpd_summary, diagnose, failure_detail, last_failed_packages,
-    nextest_available, packages_for, record_last_failed, snapshot,
+    clear_last_failed, cpd_summary, diagnose, failure_detail, has_laravel_dependency,
+    last_failed_packages, nextest_available, packages_for, record_last_failed, snapshot,
 };
 
 #[derive(Debug, Parser)]
@@ -299,7 +299,13 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
         }
     }
 
-    for check in &cli.checks {
+    let checks = if cli.checks.is_empty() && has_laravel_dependency(root).unwrap_or(false) {
+        vec!["laravel".to_string()]
+    } else {
+        cli.checks.clone()
+    };
+
+    for check in &checks {
         let started = Instant::now();
 
         match check.as_str() {

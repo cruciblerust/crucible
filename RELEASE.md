@@ -29,9 +29,10 @@
 - `--check coverage` invokes `cargo llvm-cov --workspace --summary-only`; `--check mutants` invokes
   `cargo mutants --workspace`. Both are opt-in external checks, not reimplementations.
 - `--check laravel` is the first in-process framework pass: it requires a `laravel-rust`
-  dependency and reports route handlers that are not functions.
+  dependency, runs by default when `--check` is omitted, reports route handlers that are not
+  functions, and reports a `METHOD /uri` registered twice.
 - D-007 through D-017 record the decisions.
-- Thirty-two tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
+- Thirty-three tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
   last-failed state, cpd summary parsing, nextest arguments, doctor checks, watch snapshots,
   the Laravel route index and CLI argument handling; fmt, clippy and the workspace tests are
   clean.

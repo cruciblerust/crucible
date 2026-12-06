@@ -62,7 +62,8 @@ files changed since `HEAD` (staged, unstaged and untracked, with `target/` left 
 `--dirty` is the same working-tree spelling; `--changed=<ref>` compares with a branch or commit
 instead. `--related` maps named files to packages; `--last-failed` reuses the packages of the
 last non-zero run. The report names the selection source, files, packages and executor before the
-steps.
+steps. When the project depends on `laravel-rust`, the default also runs the `laravel` check; it
+needs no external tool.
 
 ### Execution
 
@@ -113,7 +114,8 @@ which is the false green this project exists to avoid.
 
 ## 5. Checks
 
-Checks run after the tests and add a step to the same report. They are opt-in:
+Checks run after the tests and add a step to the same report. The Laravel pass is the default
+when the project depends on `laravel-rust`; the rest are opt-in:
 
 | Check | Command |
 |---|---|
@@ -131,8 +133,8 @@ duplicate its rules. The same `--changed` ref is passed to cpd, so both tools fi
 change while cpd still matches against the whole project.
 
 `laravel` is the first framework-aware check. It currently finds a route handler that is not a
-function in the project. It is syntax-level and experimental: it does not replace Clippy, and it
-needs the project to depend on `laravel-rust`.
+function in the project, and a `METHOD /uri` registered twice. It is syntax-level and
+experimental: it does not replace Clippy, and it needs the project to depend on `laravel-rust`.
 
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.

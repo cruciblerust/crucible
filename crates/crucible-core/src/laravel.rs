@@ -4,6 +4,7 @@
 //! are enough to catch a missing handler and an invalid `#[laravel::test]`
 //! shape without reimplementing the compiler or Clippy.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use cargo_metadata::MetadataCommand;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprMethodCall, ItemFn};
+use syn::{Expr, ExprMethodCall, ItemFn, Lit};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
@@ -82,8 +83,30 @@ fn analyze_parsed(file: &syn::File, path: &Path) -> Vec<Finding> {
     collector.visit_file(file);
 
     let mut findings = Vec::new();
+    let mut seen_routes: BTreeMap<(String, String), (PathBuf, usize)> = BTreeMap::new();
 
     for route in &collector.routes {
+        if let Some(uri) = &route.uri {
+            let key = (route.method.clone(), uri.clone());
+
+            if let Some((first_file, first_line)) = seen_routes.get(&key) {
+                findings.push(Finding {
+                    rule: "duplicate-route",
+                    file: route.file.clone(),
+                    line: route.line,
+                    message: format!(
+                        "duplicate route `{} {}`; first at {}:{}",
+                        route.method.to_uppercase(),
+                        uri,
+                        first_file.display(),
+                        first_line
+                    ),
+                });
+            } else {
+                seen_routes.insert(key, (route.file.clone(), route.line));
+            }
+        }
+
         let handler = route.handler.rsplit("::").next().unwrap_or(&route.handler);
 
         if !collector
@@ -117,6 +140,8 @@ struct Function {
 }
 
 struct Route {
+    method: String,
+    uri: Option<String>,
     handler: String,
     file: PathBuf,
     line: usize,
@@ -132,9 +157,21 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
-        if is_route_receiver(&node.receiver) && is_http_method(&node.method.to_string()) {
+        let method = node.method.to_string();
+
+        if is_route_receiver(&node.receiver) && is_http_method(&method) {
             if let Some(Expr::Path(handler)) = node.args.iter().nth(1) {
+                let uri = node.args.first().and_then(|argument| match argument {
+                    Expr::Lit(literal) => match &literal.lit {
+                        Lit::Str(value) => Some(value.value()),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+
                 self.routes.push(Route {
+                    method,
+                    uri,
                     handler: path_string(&handler.path),
                     file: self.file.to_path_buf(),
                     line: node.span().start().line,
@@ -248,6 +285,25 @@ mod tests {
             !findings
                 .iter()
                 .any(|finding| finding.message.contains("`show`"))
+        );
+    }
+
+    #[test]
+    fn two_routes_with_the_same_method_and_uri_are_a_finding() {
+        let findings = findings(
+            r#"
+            async fn show() {}
+            fn routes(route: &mut Router) {
+                route.get("/users", show);
+                route.get("/users", show);
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
         );
     }
 }
