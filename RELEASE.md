@@ -25,7 +25,7 @@ The first release: one agent-first loop for Laravel for Rust.
   linked `laravel::Application`; missing optional tools are `SKIP`.
 - `--watch` re-runs when tracked or untracked files change; `target/` and `.git/` are ignored.
 - Exit codes: `0` all steps passed, `1` a step failed, `2` the run could not proceed.
-- Thirty-nine tests, fmt, clippy and the workspace suite are clean. `cargo publish --dry-run`
+- Forty tests, fmt, clippy and the workspace suite are clean. `cargo publish --dry-run`
   packages and verifies the crate.
 
 Not in this release:

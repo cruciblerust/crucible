@@ -35,6 +35,19 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+  package:
+    name: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Package and dry-run the upload
+        run: cargo publish -p cargo-crucible --dry-run
+
   nextest:
     name: nextest executor
     runs-on: ubuntu-latest

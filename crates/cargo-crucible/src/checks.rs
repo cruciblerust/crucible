@@ -195,6 +195,34 @@ changed = true
     }
 
     #[test]
+    fn workspace_metadata_configures_a_check() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("app/src")).expect("app");
+        fs::write(
+            root.join("Cargo.toml"),
+            r#"[workspace]
+members = ["app"]
+resolver = "3"
+
+[workspace.metadata.crucible.checks.sample]
+argv = ["cargo", "--version"]
+format = "exit"
+"#,
+        )
+        .expect("workspace manifest");
+        fs::write(
+            root.join("app/Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("package manifest");
+        fs::write(root.join("app/src/lib.rs"), "pub fn one() {}\n").expect("source");
+
+        let checks = load(root).expect("configured checks");
+        assert_eq!("sample", checks[0].name);
+    }
+
+    #[test]
     fn a_crucible_json_document_becomes_findings() {
         let stdout = r#"{
             "schema_version": 1,
