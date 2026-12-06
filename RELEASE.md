@@ -5,8 +5,9 @@
 - The Laravel pass resolves handlers by module suffix, not just the last path segment.
 - `resource!(module)` and `resource!(module::{actions})` register the module's standard actions.
 - A public CRUD handler under `http::handlers` that no route or resource registers is reported as
-  `unregistered-handler`.
-- Forty-two tests, fmt, clippy and the workspace suite are clean.
+  `unregistered-handler`. Template `route("module::handler")` strings are checked the same way.
+- Template route strings under `resources/views` are checked against the handler index.
+- Forty-four tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06

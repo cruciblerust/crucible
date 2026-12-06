@@ -200,7 +200,8 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 and requires a `laravel-rust` dependency. Today it checks four things: a route handler that is
 not a function in the project, a `METHOD /uri` registered twice, a `.rs` file under `src/` that no
 `mod` line reaches, and a public CRUD handler in `http::handlers` that no route or `resource!`
-registers. Handler references are matched by module suffix, not just the last path segment.
+registers, plus a template route string (`route("module::handler")`) that does not resolve to a
+function. Handler references are matched by module suffix, not just the last path segment.
 Findings fail the step and go into the same report. For a project with `laravel-rust` and the
 standard `src/app.rs`, the pass is the default when `--check` is omitted; no external tool is
 required. The entry point is what keeps this repository from being

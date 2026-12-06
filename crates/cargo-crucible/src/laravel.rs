@@ -52,6 +52,7 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
     }
 
     let mut findings = index.check();
+    findings.extend(template_route_findings(root, &index.functions)?);
     findings.extend(orphan_modules(root)?);
 
     findings.sort_by(|left, right| {
@@ -339,6 +340,124 @@ fn handler_matches(handler: &str, function: &Function) -> bool {
     function.module.ends_with(&segments[..segments.len() - 1])
 }
 
+fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Finding>> {
+    let views = root.join("resources/views");
+    if !views.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let mut findings = Vec::new();
+
+    for file in template_files(&views)? {
+        let text = fs::read_to_string(&file)
+            .with_context(|| format!("could not read {}", file.display()))?;
+        let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
+
+        for (index, line) in text.lines().enumerate() {
+            for name in route_names(line) {
+                if !functions
+                    .iter()
+                    .any(|function| handler_matches(&name, function))
+                {
+                    findings.push(Finding {
+                        rule: "template-route",
+                        file: relative.clone(),
+                        line: index + 1,
+                        message: format!(
+                            "template route `{name}` is not a function in this project"
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(findings)
+}
+
+fn template_files(directory: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    walk(directory, directory, &mut files)?;
+    files.retain(|path| {
+        matches!(
+            path.extension().and_then(|extension| extension.to_str()),
+            Some("html" | "jinja" | "md")
+        )
+    });
+    Ok(files)
+}
+
+fn route_names(line: &str) -> Vec<String> {
+    let bytes = line.as_bytes();
+    let mut names = Vec::new();
+    let mut index = 0;
+
+    while index + 5 <= bytes.len() {
+        let Some(relative) = line[index..].find("route") else {
+            break;
+        };
+        let start = index + relative;
+        let before = start
+            .checked_sub(1)
+            .and_then(|before| bytes.get(before))
+            .copied();
+
+        if before.is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+            index = start + 5;
+            continue;
+        }
+
+        let mut cursor = start + 5;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+
+        if bytes.get(cursor) == Some(&b'!') {
+            index = cursor + 1;
+            continue;
+        }
+
+        if bytes.get(cursor) != Some(&b'(') {
+            index = start + 5;
+            continue;
+        }
+
+        cursor += 1;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+
+        let Some(quote) = bytes
+            .get(cursor)
+            .copied()
+            .filter(|byte| matches!(byte, b'"' | b'\''))
+        else {
+            index = cursor;
+            continue;
+        };
+
+        cursor += 1;
+        let value_start = cursor;
+
+        while let Some(byte) = bytes.get(cursor).copied() {
+            if byte == quote {
+                names.push(line[value_start..cursor].to_string());
+                cursor += 1;
+                break;
+            }
+            if byte == b'\\' {
+                cursor += 2;
+            } else {
+                cursor += 1;
+            }
+        }
+
+        index = cursor;
+    }
+
+    names
+}
+
 fn is_route_receiver(expression: &Expr) -> bool {
     match expression {
         Expr::Path(path) => path
@@ -541,6 +660,7 @@ fn source_files(root: &Path) -> Result<Vec<PathBuf>> {
         }
     }
 
+    files.retain(|path| path.extension().and_then(|extension| extension.to_str()) == Some("rs"));
     files.sort();
     Ok(files)
 }
@@ -561,7 +681,7 @@ fn walk(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
         let metadata = entry.metadata()?;
         if metadata.is_dir() {
             walk(root, &path, files)?;
-        } else if path.extension().and_then(|extension| extension.to_str()) == Some("rs") {
+        } else {
             files.push(path);
         }
     }
@@ -719,6 +839,43 @@ laravel-rust = "0.2"
                 .iter()
                 .any(|finding| finding.rule == "unregistered-handler")
         );
+    }
+
+    #[test]
+    fn route_names_reads_template_calls() {
+        assert_eq!(
+            vec!["posts::show".to_string()],
+            route_names("{{ route(\"posts::show\") }}")
+        );
+    }
+
+    #[test]
+    fn a_template_route_name_must_resolve() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("resources/views")).expect("views");
+        fs::write(
+            root.join("resources/views/page.html"),
+            "{{ route(\"posts::show\") }}\n{{ route(\"posts::missing\") }}\n",
+        )
+        .expect("template");
+
+        let functions = vec![Function {
+            name: "show".to_string(),
+            module: vec![
+                "http".to_string(),
+                "handlers".to_string(),
+                "posts".to_string(),
+            ],
+            public: true,
+            file: PathBuf::from("src/http/handlers/posts.rs"),
+            line: 1,
+        }];
+
+        let findings = template_route_findings(root, &functions).expect("template routes");
+        assert_eq!(1, findings.len());
+        assert_eq!("template-route", findings[0].rule);
+        assert_eq!(2, findings[0].line);
     }
 
     #[test]
