@@ -1,0 +1,171 @@
+use std::path::Path;
+
+use anyhow::Result;
+use cargo_metadata::MetadataCommand;
+
+use crate::command::run;
+
+/// Files changed since `HEAD`, staged or not, plus untracked files.
+///
+/// A missing git, or a directory that is not a repository, is not an error:
+/// the caller runs everything.
+pub fn changed_files(root: &Path) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+
+    for args in [
+        vec!["diff", "--name-only", "-z", "HEAD"],
+        vec!["ls-files", "--others", "--exclude-standard", "-z"],
+    ] {
+        let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
+
+        let Ok(output) = run(root, "git", &args) else {
+            return Ok(files);
+        };
+
+        if !output.success() {
+            return Ok(files);
+        }
+
+        for name in output.stdout.split('\0').filter(|name| !name.is_empty()) {
+            if name.starts_with("target/") || name.contains("/target/") {
+                continue;
+            }
+
+            files.push(name.to_string());
+        }
+    }
+
+    files.sort();
+    files.dedup();
+
+    Ok(files)
+}
+
+/// The Cargo packages whose directories contain a changed file.
+///
+/// A change outside every package — the workspace manifest, the lockfile —
+/// returns none, and the caller runs the whole workspace.
+pub fn packages_for(root: &Path, files: &[String]) -> Result<Vec<String>> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let metadata = MetadataCommand::new()
+        .current_dir(root.to_path_buf())
+        .no_deps()
+        .exec()?;
+
+    let mut packages = Vec::new();
+
+    for package in metadata.packages {
+        let Some(directory) = package.manifest_path.parent() else {
+            continue;
+        };
+
+        let directory = directory.as_std_path();
+
+        if files
+            .iter()
+            .any(|file| root.join(file).starts_with(directory))
+        {
+            packages.push(package.name.to_string());
+        }
+    }
+
+    packages.sort();
+    packages.dedup();
+
+    Ok(packages)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::process::Command;
+
+    use tempfile::tempdir;
+
+    use super::*;
+
+    fn git(root: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.com",
+            ])
+            .args(args)
+            .status()
+            .expect("git runs");
+
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn a_changed_file_selects_its_package() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("manifest");
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("source");
+
+        git(root, &["init", "-q"]);
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "fixture"]);
+
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 2 }\n").expect("change");
+
+        let files = changed_files(root).expect("changed files");
+        assert_eq!(vec!["src/lib.rs".to_string()], files);
+
+        let packages = packages_for(root, &files).expect("packages");
+        assert_eq!(vec!["fixture".to_string()], packages);
+    }
+
+    #[test]
+    fn a_workspace_file_selects_no_package() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+
+        fs::create_dir_all(root.join("crates/foo/src")).expect("member");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/foo\"]\nresolver = \"3\"\n",
+        )
+        .expect("workspace");
+        fs::write(
+            root.join("crates/foo/Cargo.toml"),
+            "[package]\nname = \"foo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("manifest");
+        fs::write(
+            root.join("crates/foo/src/lib.rs"),
+            "pub fn one() -> i32 { 1 }\n",
+        )
+        .expect("source");
+
+        git(root, &["init", "-q"]);
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "fixture"]);
+
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/foo\"]\nresolver = \"3\"\n# changed\n",
+        )
+        .expect("change");
+
+        let files = changed_files(root).expect("changed files");
+        let packages = packages_for(root, &files).expect("packages");
+
+        assert_eq!(vec!["Cargo.toml".to_string()], files);
+        assert!(packages.is_empty());
+    }
+}

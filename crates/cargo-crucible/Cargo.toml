@@ -1,0 +1,22 @@
+[package]
+name = "cargo-crucible"
+description = "One agent-first loop over the real Rust test harness: affected tests, checks, one report."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["cargo-subcommand", "testing", "test-runner", "laravel", "agents"]
+categories = ["development-tools", "development-tools::cargo-plugins", "development-tools::testing"]
+
+[[bin]]
+name = "cargo-crucible"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+crucible-core = { path = "../crucible-core" }

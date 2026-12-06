@@ -1,0 +1,64 @@
+# Crucible for Rust — Design Record
+
+> One decision per entry, written before the code. The PHP Crucible's method
+> applies unchanged: orchestrate the real thing, never reimplement it; declare a
+> foreign name or harness, never infer it; when uncertain, run more, never
+> silently select less.
+
+### D-001: the engine is the loop, not a second Rust test harness
+
+Rust already has a test harness: `#[test]` and Cargo/libtest, plus `cargo
+nextest`, doctests, `rstest`, `proptest`, `insta` and Laravel for Rust's
+`#[laravel::test]`. Reimplementing that harness would fight the compiler,
+lose native discovery, and compete with the tools the ecosystem already uses.
+
+- **Crucible orchestrates.** It runs `cargo test` (and, when available,
+  `cargo nextest`) and folds the outcomes into one report, one schedule and one
+  exit code.
+- **The framework keeps its macro.** `#[laravel::test]` stays Laravel's. The
+  adapter recognises it and labels its tests; it does not shadow it.
+- **A dialect is an adapter, not a reimplementation.** Native, Laravel, an
+  orchestrated external binary; `rstest`/`proptest`/`insta`/`tokio::test` are
+  composition inside a test, not separate dialects.
+- **A custom harness is a later decision.** It is justified only when the real
+  harness cannot express a lifecycle a framework test needs.
+
+Rejected: a Rust Pest/PHPUnit clone. Rust tests are functions; a functional DSL
+would be a new vocabulary on top of a macro system that already has one, and it
+would not be drop-in with `#[test]`.
+
+### D-002: selection starts at the package, then narrows
+
+A changed file maps to the Cargo package whose directory contains it, using
+`cargo metadata`; the runner passes `-p <package>` to `cargo test`. A change
+outside every package (the workspace manifest, a shared lockfile) runs all
+packages. The first version does not guess test-level impact: compile time and
+the package graph are the honest units until a dep-info/test-level measurement
+says otherwise.
+
+✓ Measured on this repository: a change under `crates/crucible-core` selects
+that package only; a change to the workspace `Cargo.toml` selects none and runs
+the workspace.
+
+Rejected: selecting by source filename inside Cargo. `cargo test` takes a test
+name filter, not a file, and passing the file as a filter silently selects
+nothing — the false green this project exists to avoid.
+
+### D-003: checks are steps in the same report
+
+`--check cpd` runs `cargo cpd --format json` after the tests and adds a step to
+the same report. A missing `cargo-cpd` is a failed check, not a silent pass.
+Checks will grow (clippy, fmt, a future Laravel check) without changing the
+report shape.
+
+### D-004: three formats, one report
+
+`--format human` is for a person; `--format agent` is one line per step and a
+summary, with escaped detail; `--format json` is the machine format, with the
+same data. Exit codes: `0` all steps passed, `1` a step failed, `2` the run
+could not proceed (metadata, git, or a broken invocation).
+
+### D-005: the first scope is a Cargo project, not a framework fork
+
+The binary works against any Cargo project. The Laravel for Rust adapter is a
+separate crate and a separate decision; the core never depends on the framework.

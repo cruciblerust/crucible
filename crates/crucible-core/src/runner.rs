@@ -1,0 +1,60 @@
+use std::path::Path;
+
+use anyhow::Result;
+
+use crate::command::{CommandOutput, run};
+
+pub fn cargo_test_list(root: &Path) -> Result<CommandOutput> {
+    run(
+        root,
+        "cargo",
+        &["test".to_string(), "--".to_string(), "--list".to_string()],
+    )
+}
+
+pub fn cargo_test(root: &Path, packages: &[String], filter: Option<&str>) -> Result<CommandOutput> {
+    let mut args = vec!["test".to_string(), "--no-fail-fast".to_string()];
+
+    for package in packages {
+        args.push("-p".to_string());
+        args.push(package.clone());
+    }
+
+    if let Some(filter) = filter {
+        args.push(filter.to_string());
+    }
+
+    run(root, "cargo", &args)
+}
+
+pub fn cargo_cpd(root: &Path) -> Result<CommandOutput> {
+    run(
+        root,
+        "cargo",
+        &[
+            "cpd".to_string(),
+            "--format".to_string(),
+            "json".to_string(),
+        ],
+    )
+}
+
+/// The tail of a failed command's output, capped so a report stays readable.
+pub fn failure_detail(output: &CommandOutput) -> String {
+    let text = output.output();
+    let lines = text.lines().collect::<Vec<_>>();
+    let start = lines.len().saturating_sub(20);
+    let tail = lines[start..].join("\n");
+
+    if tail.trim().is_empty() {
+        format!(
+            "exit {}",
+            output
+                .exit_code
+                .map(|code| code.to_string())
+                .unwrap_or_else(|| "n/a".to_string())
+        )
+    } else {
+        tail
+    }
+}

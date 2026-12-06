@@ -1,0 +1,242 @@
+use std::time::Instant;
+
+use anyhow::Result;
+use clap::{Parser, ValueEnum};
+use crucible_core::{
+    Format, Report, Step, cargo_cpd, cargo_test, cargo_test_list, changed_files, failure_detail,
+    packages_for,
+};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "cargo-crucible",
+    bin_name = "cargo crucible",
+    version,
+    about = "One agent-first loop over the real Rust test harness"
+)]
+struct Cli {
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
+    format: OutputFormat,
+
+    /// Select the packages touched by the files changed since HEAD.
+    #[arg(long)]
+    changed: bool,
+
+    /// Run a check after the tests; repeat or comma-separate. Supported: cpd.
+    #[arg(long = "check", value_delimiter = ',')]
+    checks: Vec<String>,
+
+    /// List tests instead of running them.
+    #[arg(long)]
+    list: bool,
+
+    /// A test-name filter, passed to cargo test.
+    #[arg(value_name = "FILTER")]
+    filter: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum OutputFormat {
+    Human,
+    Agent,
+    Json,
+}
+
+impl From<OutputFormat> for Format {
+    fn from(format: OutputFormat) -> Self {
+        match format {
+            OutputFormat::Human => Format::Human,
+            OutputFormat::Agent => Format::Agent,
+            OutputFormat::Json => Format::Json,
+        }
+    }
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("crucible: {error:#}");
+        std::process::exit(2);
+    }
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse_from(normalize_args(std::env::args().collect()));
+    let root = std::env::current_dir()?;
+    let format = Format::from(cli.format);
+
+    let mut report = Report::new("cargo crucible");
+
+    if cli.changed {
+        let files = changed_files(&root)?;
+        report.packages = packages_for(&root, &files)?;
+        report.changed = files;
+    }
+
+    if cli.list {
+        let output = cargo_test_list(&root)?;
+
+        if !output.success() {
+            let step = Step::failed("list", output.exit_code, failure_detail(&output), 0);
+            let mut report = Report::new("cargo crucible --list");
+            report.steps.push(step);
+            print!("{}", report.render(format));
+            std::process::exit(report.exit_code());
+        }
+
+        let tests = test_names(&output.stdout);
+
+        match format {
+            Format::Human => {
+                for test in &tests {
+                    println!("{test}");
+                }
+            }
+            Format::Agent => {
+                for test in &tests {
+                    println!("TEST name={}", escape(test));
+                }
+                println!("SUMMARY status=passed tests={}", tests.len());
+            }
+            Format::Json => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({ "tests": tests }))?
+                );
+            }
+        }
+
+        return Ok(());
+    }
+
+    let started = Instant::now();
+    match cargo_test(&root, &report.packages, cli.filter.as_deref()) {
+        Ok(output) => {
+            let duration = started.elapsed().as_millis();
+            report.steps.push(if output.success() {
+                Step::passed("tests", output.exit_code, duration)
+            } else {
+                Step::failed("tests", output.exit_code, failure_detail(&output), duration)
+            });
+        }
+        Err(error) => {
+            report.steps.push(Step::error(
+                "tests",
+                error.to_string(),
+                started.elapsed().as_millis(),
+            ));
+        }
+    }
+
+    for check in &cli.checks {
+        let started = Instant::now();
+
+        match check.as_str() {
+            "cpd" => match cargo_cpd(&root) {
+                Ok(output) => {
+                    let duration = started.elapsed().as_millis();
+                    report.steps.push(if output.success() {
+                        Step::passed("cpd", output.exit_code, duration)
+                    } else {
+                        Step::failed("cpd", output.exit_code, failure_detail(&output), duration)
+                    });
+                }
+                Err(error) => report.steps.push(Step::error(
+                    "cpd",
+                    error.to_string(),
+                    started.elapsed().as_millis(),
+                )),
+            },
+            other => report.steps.push(Step::error(
+                format!("check:{other}"),
+                format!("unknown check `{other}`; supported: cpd"),
+                started.elapsed().as_millis(),
+            )),
+        }
+    }
+
+    print!("{}", report.render(format));
+    std::process::exit(report.exit_code());
+}
+
+/// Cargo invokes `cargo-crucible crucible ...`; a direct invocation does not.
+fn normalize_args(mut args: Vec<String>) -> Vec<String> {
+    if args.get(1).map(String::as_str) == Some("crucible") {
+        args.remove(1);
+    }
+
+    args
+}
+
+/// `path: test_name: test` and `module::test_name: test` lines from
+/// `cargo test -- --list`.
+fn test_names(listing: &str) -> Vec<String> {
+    let mut tests = Vec::new();
+
+    for line in listing.lines() {
+        let Some(rest) = line.strip_suffix(": test") else {
+            continue;
+        };
+
+        let name = rest.rsplit_once(": ").map(|(_, name)| name).unwrap_or(rest);
+
+        tests.push(name.to_string());
+    }
+
+    tests
+}
+
+fn escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('"', "\\\"")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_strips_the_subcommand_name_once() {
+        let args = vec![
+            "cargo-crucible".to_string(),
+            "crucible".to_string(),
+            "crucible".to_string(),
+            "--changed".to_string(),
+        ];
+
+        assert_eq!(
+            vec!["cargo-crucible", "crucible", "--changed"],
+            normalize_args(args)
+        );
+    }
+
+    #[test]
+    fn test_names_reads_the_cargo_listing() {
+        let listing = "\
+tests/cart.rs: cart::adds: test
+tests/cart.rs: cart::removes: test
+src/lib.rs: unit::works: test
+tests::agent_escapes_a_test_name: test
+
+2 tests, 0 benchmarks
+";
+
+        assert_eq!(
+            vec![
+                "cart::adds",
+                "cart::removes",
+                "unit::works",
+                "tests::agent_escapes_a_test_name"
+            ],
+            test_names(listing)
+        );
+    }
+
+    #[test]
+    fn agent_escapes_a_test_name() {
+        assert_eq!("a\\\"b", escape("a\"b"));
+    }
+}

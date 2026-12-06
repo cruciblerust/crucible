@@ -1,0 +1,50 @@
+# Crucible for Rust
+
+**One agent-first loop over the real Rust test harness.**
+
+Laravel for Rust already has its own test shape: `#[laravel::test]`, an optional
+`Application`, `app = factory`, the testing prelude, HTTP assertions, database
+refresh, fakes and time travel. It runs under `cargo test` and `cargo nextest`,
+and Cargo already compiles, discovers and runs it.
+
+Crucible does not replace that. It gives the loop around it:
+
+- run the affected tests, not the whole suite;
+- run the checks that belong to the change (`cargo cpd`, later clippy/fmt);
+- fold everything into one deterministic report and one exit code;
+- speak JSON and an agent format that costs little context.
+
+```sh
+cargo install --path crates/cargo-crucible
+cargo crucible
+cargo crucible --changed
+cargo crucible --format agent --changed --check cpd
+cargo crucible --list
+```
+
+The first milestone is deliberately small: `cargo test` orchestration, package
+selection from `git` + `cargo metadata`, and `cargo cpd` as a check. A custom
+harness or a `#[crucible::test]` dialect comes only if the real harness cannot
+express what a test needs.
+
+## The shape
+
+- **Native `#[test]`** — orchestrated through Cargo; never reimplemented.
+- **`#[laravel::test]`** — the framework's macro stays the framework's; the
+  adapter labels app/unit tests and keeps the lifecycle it provides.
+- **`rstest`, `proptest`, `insta`, `tokio::test`** — composition inside a test,
+  not a Crucible dialect.
+- **`cargo nextest`** — the machine-readable execution contract when available.
+- **`cargo cpd`** — a check, not a dependency.
+
+See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
+
+## Status
+
+Prototype. The commands above work against any Cargo project; the Laravel for
+Rust adapter and nextest integration are the next decisions.
+
+## License
+
+MIT. The Crucible name and logo are trademarks of Luciano Federico Pereira and
+are not covered by the licence.
