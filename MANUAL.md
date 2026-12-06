@@ -51,6 +51,7 @@ cargo crucible --last-failed
 cargo crucible --changed --format agent
 cargo crucible --changed --executor nextest --retries 2 --check cpd,fmt,clippy
 cargo crucible --changed --executor nextest --shard 1/4
+cargo crucible --check laravel
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent
 cargo crucible --list
@@ -121,6 +122,7 @@ Checks run after the tests and add a step to the same report. They are opt-in:
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `coverage` | `cargo llvm-cov --workspace --summary-only` |
 | `mutants` | `cargo mutants --workspace` |
+| `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
 
 `coverage` and `mutants` are integrations, not reimplementations, and are opt-in; both can be
 much slower than the tests themselves. cpd stays the detector. Crucible reads the `schema_version: 1` JSON summary for the step detail
@@ -128,8 +130,12 @@ and falls back to the raw tail when the schema is unknown; it does not import cp
 duplicate its rules. The same `--changed` ref is passed to cpd, so both tools filter the same
 change while cpd still matches against the whole project.
 
+`laravel` is the first framework-aware check. It currently finds a route handler that is not a
+function in the project. It is syntax-level and experimental: it does not replace Clippy, and it
+needs the project to depend on `laravel-rust`.
+
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
-checks later (a Laravel check, a policy check) without changing the report shape.
+framework checks later without changing the report shape.
 
 ## 6. Reports
 
@@ -237,6 +243,7 @@ The decisions live in `DESIGN.md`:
 - **D-014** — the doctor is a report of required and optional tools.
 - **D-015** — watch is a polling loop over the same selection and report.
 - **D-016** — coverage and mutation are external checks, not engines.
+- **D-017** — the Laravel check is the first in-process syntax pass.
 
 ## 10. Current limits and next decisions
 

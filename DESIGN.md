@@ -194,3 +194,15 @@ Crucible does not instrument coverage, generate mutants, or interpret a coverage
 tools own those measurements; the step owns the command, the duration and the verdict. This is
 the same boundary as cpd: the integration is a command and a report, not a second engine.
 
+### D-017: the Laravel check is the first in-process syntax pass
+
+`--check laravel` is the seed of the framework-aware engine. It uses `syn` to index the project
+and requires a `laravel-rust` dependency. Today it checks one thing: a route handler that is not
+a function in the project. Findings fail the step and go into the same report.
+
+This is deliberately syntax-level. It is not a Clippy replacement, does not compile or expand
+macros, and does not claim type-aware framework analysis. The next rules — route registration,
+resource actions, commands/listeners/jobs/policies, test lifecycle — build on the same project
+index. A Clippy lint or a rustc plugin is rejected for this layer: stable Clippy has no plugin
+API, and the framework graph is the product.
+

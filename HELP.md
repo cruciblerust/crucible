@@ -24,7 +24,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
-| `--check <checks>` | Checks to run after the tests, comma-separated. Supported: `cpd`, `fmt`, `clippy`, `coverage`, `mutants`. |
+| `--check <checks>` | Checks to run after the tests, comma-separated. Supported: `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `laravel`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `-h`, `--help` | Print this help. |
 | `-V`, `--version` | Print the version. |
@@ -89,6 +89,9 @@ cargo crucible --changed --format agent --executor nextest --retries 2 --check c
 # The opt-in coverage and mutation integrations
 cargo crucible --check coverage
 cargo crucible --check mutants
+
+# The first framework-aware pass
+cargo crucible --check laravel
 
 # One hash-stable shard of the selected packages
 cargo crucible --changed --executor nextest --shard 1/4
@@ -155,9 +158,14 @@ refuses `pdf`, because the PDF is a file, not a stream.
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `coverage` | `cargo llvm-cov --workspace --summary-only` |
 | `mutants` | `cargo mutants --workspace` |
+| `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
 
 `coverage` and `mutants` are integrations, not reimplementations: they invoke `cargo llvm-cov`
 and `cargo mutants` as checks. They are opt-in and can be much slower than the tests themselves.
+
+`laravel` is the first framework-aware check. It currently finds a route handler that is not a
+function in the project. It is syntax-level and experimental: it does not replace Clippy, and it
+needs the project to depend on `laravel-rust`.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's

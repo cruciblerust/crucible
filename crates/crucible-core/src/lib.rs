@@ -1,6 +1,7 @@
 pub mod command;
 pub mod cpd;
 pub mod doctor;
+pub mod laravel;
 pub mod pdf;
 pub mod report;
 pub mod runner;
@@ -11,6 +12,7 @@ pub mod watch;
 pub use command::{CommandOutput, run};
 pub use cpd::summarize as cpd_summary;
 pub use doctor::diagnose;
+pub use laravel::{Finding, analyze as analyze_laravel, has_laravel_dependency};
 pub use report::{Format, Outcome, Report, Step};
 pub use runner::{
     cargo_clippy, cargo_cpd, cargo_fmt, cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test,

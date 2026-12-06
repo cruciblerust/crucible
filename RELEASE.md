@@ -28,10 +28,13 @@
   `target/` and `.git/` are ignored, and PDF is refused because it is a file, not a stream.
 - `--check coverage` invokes `cargo llvm-cov --workspace --summary-only`; `--check mutants` invokes
   `cargo mutants --workspace`. Both are opt-in external checks, not reimplementations.
-- D-007 through D-016 record the decisions.
-- Thirty-one tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
-  last-failed state, cpd summary parsing, nextest arguments, doctor checks, watch snapshots and
-  CLI argument handling; fmt, clippy and the workspace tests are clean.
+- `--check laravel` is the first in-process framework pass: it requires a `laravel-rust`
+  dependency and reports route handlers that are not functions.
+- D-007 through D-017 record the decisions.
+- Thirty-two tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
+  last-failed state, cpd summary parsing, nextest arguments, doctor checks, watch snapshots,
+  the Laravel route index and CLI argument handling; fmt, clippy and the workspace tests are
+  clean.
 
 ## v0.1.0 — 2026-12-06
 

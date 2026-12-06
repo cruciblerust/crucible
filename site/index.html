@@ -172,7 +172,7 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
           <tr><td>One report and one exit code for tests and checks</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-partial" data-label="cargo nextest">partial</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>Human, agent and JSON from one report</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-partial" data-label="cargo nextest">partial</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>No second test harness or shadowed macro</td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
-          <tr><td>Laravel for Rust's <code class="inline">#[laravel::test]</code></td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-partial" data-label="Crucible">today; adapter next</td></tr>
+          <tr><td>Laravel for Rust's <code class="inline">#[laravel::test]</code></td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-partial" data-label="Crucible">tests today; analyzer next</td></tr>
         </tbody>
       </table>
     </div>
@@ -337,7 +337,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
         </div>
         <div class="carousel-card">
           <div class="cc-eyebrow">Checks</div>
-          <p><code class="inline">--check cpd,fmt,clippy</code> folds the copy/paste and static checks into the run; <code class="inline">coverage</code> and <code class="inline">mutants</code> add the opt-in integrations. A missing check is a failed step, not a green one.</p>
+          <p><code class="inline">--check cpd,fmt,clippy</code> folds the copy/paste and static checks into the run; <code class="inline">coverage</code> and <code class="inline">mutants</code> add the opt-in integrations, and <code class="inline">laravel</code> adds the first framework-aware analysis. A missing check is a failed step, not a green one.</p>
         </div>
       </div>
       <div class="carousel-nav">
@@ -376,7 +376,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
       <div class="step reveal" style="transition-delay:.21s">
         <div class="step-number">4</div>
         <h3>Verify</h3>
-        <p><code class="inline">--check cpd,fmt,clippy</code> folds the checks into the same report and verdict; coverage and mutation are the same step shape.</p>
+        <p><code class="inline">--check cpd,fmt,clippy</code> folds the checks into the same report and verdict; <code class="inline">laravel</code> adds the framework-aware pass.</p>
       </div>
     </div>
     <div class="callout reveal">
@@ -398,6 +398,7 @@ cargo crucible
 cargo crucible --changed --format agent
 cargo crucible --last-failed
 cargo crucible --executor nextest --retries 2 --shard 1/4
+cargo crucible --check laravel
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent</pre>
     <p class="section-lead reveal" style="margin-top:24px">
@@ -434,7 +435,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
           <tr><td><code>--changed</code></td><td>Packages touched since <code>HEAD</code>, or since a ref with <code>--changed=main</code>; run all when the change is outside them. <code>--dirty</code> is the working-tree spelling.</td></tr>
           <tr><td><code>--related</code></td><td>Packages containing the named files, for example <code>--related src/lib.rs</code>. A file outside every package runs the whole workspace.</td></tr>
           <tr><td><code>--last-failed</code></td><td>Packages from the last non-zero run; with no record, the whole workspace.</td></tr>
-          <tr><td><code>--check</code></td><td>Run checks in the same report. Today: <code>cpd</code>, <code>fmt</code>, <code>clippy</code>, plus the opt-in <code>coverage</code> and <code>mutants</code>, as in <code>--check cpd,fmt,clippy</code>. cpd receives the same changed ref and its versioned JSON becomes the step detail.</td></tr>
+          <tr><td><code>--check</code></td><td>Run checks in the same report: <code>cpd</code>, <code>fmt</code>, <code>clippy</code>, the opt-in <code>coverage</code> and <code>mutants</code>, and the framework-aware <code>laravel</code>. cpd receives the same changed ref and its versioned JSON becomes the step detail.</td></tr>
           <tr><td><code>--list</code></td><td>List tests through <code>cargo test -- --list</code> instead of running. Formats: human, agent or JSON.</td></tr>
           <tr><td><code>FILTER</code></td><td>Test-name filter passed to <code>cargo test</code>, for example <code>cart::adds</code>.</td></tr>
           <tr><td><code>--help</code></td><td>Print the options.</td></tr>
@@ -530,7 +531,7 @@ a clone at src/cart.rs:41
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" pathLength="1"/><circle cx="15" cy="12" r="6.5" pathLength="1"/></svg>
-        <div><h3>Checks are steps</h3><p><code class="inline">cpd</code>, <code class="inline">fmt</code>, <code class="inline">clippy</code>, <code class="inline">coverage</code> and <code class="inline">mutants</code> are steps in the same report, not five more commands with five more verdicts. cpd stays the detector; Crucible passes the same ref and reads its versioned JSON.</p></div>
+        <div><h3>Checks are steps</h3><p><code class="inline">cpd</code>, <code class="inline">fmt</code>, <code class="inline">clippy</code>, <code class="inline">coverage</code>, <code class="inline">mutants</code> and the framework-aware <code class="inline">laravel</code> pass are steps in the same report. cpd stays the detector; the Laravel pass owns the framework graph.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11A8 8 0 1 0 18.5 16" pathLength="1"/><path d="M20 5v6h-6" pathLength="1"/></svg>
@@ -542,7 +543,7 @@ a clone at src/cart.rs:41
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8" pathLength="1"/><circle cx="12" cy="12" r="4" pathLength="1"/></svg>
-        <div><h3>Laravel for Rust first</h3><p>The framework's <code class="inline">#[laravel::test]</code>, <code class="inline">Application</code> and prelude stay the framework's; the adapter is next.</p></div>
+        <div><h3>Laravel for Rust first</h3><p>The framework's <code class="inline">#[laravel::test]</code>, <code class="inline">Application</code> and prelude stay the framework's; the in-process Laravel pass is the start of the framework-aware layer.</p></div>
       </div>
     </div>
   </div>
@@ -555,11 +556,11 @@ a clone at src/cart.rs:41
     <div class="features" style="margin-top:24px">
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy,coverage,mutants</code>, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
+        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy,coverage,mutants,laravel</code>, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>
-        <div><h3>Next</h3><p>The <code class="inline">crucible-laravel</code> adapter and test-level impact selection.</p></div>
+        <div><h3>Next</h3><p>More Laravel rules (registration, resources, lifecycle) and test-level impact selection.</p></div>
       </div>
     </div>
   </div>

@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use crucible_core::{
-    CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_llvm_cov,
-    cargo_mutants, cargo_nextest, cargo_test, cargo_test_list, changed_files_since,
+    CommandOutput, Format, Report, Step, analyze_laravel, cargo_clippy, cargo_cpd, cargo_fmt,
+    cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test, cargo_test_list, changed_files_since,
     clear_last_failed, cpd_summary, diagnose, failure_detail, last_failed_packages,
     nextest_available, packages_for, record_last_failed, snapshot,
 };
@@ -83,7 +83,7 @@ struct Cli {
     last_failed: bool,
 
     /// Run checks after the tests; repeat or comma-separate.
-    /// Supported: cpd, fmt, clippy, coverage, mutants.
+    /// Supported: cpd, fmt, clippy, coverage, mutants, laravel.
     #[arg(long = "check", value_delimiter = ',')]
     checks: Vec<String>,
 
@@ -303,6 +303,41 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
         let started = Instant::now();
 
         match check.as_str() {
+            "laravel" => {
+                let duration = started.elapsed().as_millis();
+
+                match analyze_laravel(root) {
+                    Ok(findings) if findings.is_empty() => {
+                        let mut step = Step::passed("laravel", Some(0), duration);
+                        step.detail = Some("no findings".to_string());
+                        report.steps.push(step);
+                    }
+                    Ok(findings) => {
+                        let mut detail = findings
+                            .iter()
+                            .take(20)
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("\n");
+
+                        if findings.len() > 20 {
+                            detail.push_str("\n...");
+                        }
+
+                        report.steps.push(Step::failed(
+                            "laravel",
+                            Some(1),
+                            format!("{} finding(s)\n{detail}", findings.len()),
+                            duration,
+                        ));
+                    }
+                    Err(error) => report.steps.push(Step::error(
+                        "laravel",
+                        error.to_string(),
+                        duration,
+                    )),
+                }
+            }
             "cpd" | "fmt" | "clippy" | "coverage" | "mutants" => {
                 match run_check(root, check, cli.changed.as_deref()) {
                     Ok(output) => {
@@ -335,7 +370,7 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
             }
             other => report.steps.push(Step::error(
                 format!("check:{other}"),
-                format!("unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants"),
+                format!("unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants, laravel"),
                 started.elapsed().as_millis(),
             )),
         }
