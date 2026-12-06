@@ -21,16 +21,16 @@ use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 
 use checks::{CheckFormat, load as load_checks, summarize_crucible_json};
-use command::{CommandOutput, run_with_env_timeout};
+use command::{CommandOutput, Stream, run_streaming, run_with_env_timeout};
 use cpd::summarize as cpd_summary;
 use doctor::diagnose;
 use laravel::{analyze as analyze_laravel, is_laravel_app};
-use progress::{Event, Phase, Progress};
+use progress::{Event, Phase, Progress, cargo_event, nextest_event};
 use report::{Finding, Format, Report, Step};
 use runner::{
     TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov,
-    cargo_mutants, cargo_nextest, cargo_test, cargo_test_list, failure_detail, has_doctest_target,
-    nextest_available,
+    cargo_mutants, cargo_nextest, cargo_test, cargo_test_args, cargo_test_list, failure_detail,
+    has_doctest_target, nextest_args, nextest_available,
 };
 use selection::{changed_files_since, packages_for};
 use state::{clear_last_failed, last_failed_packages, record_last_failed};
@@ -177,6 +177,7 @@ enum ViewChoice {
     Auto,
     Plain,
     Console,
+    Map,
 }
 
 impl From<OutputFormat> for Format {
@@ -282,22 +283,26 @@ fn run() -> Result<()> {
         return watch_loop(&cli, &root, format);
     }
 
-    if cli.view == ViewChoice::Console && format != Format::Human {
-        anyhow::bail!("`--view console` needs `--format human`");
+    if matches!(cli.view, ViewChoice::Console | ViewChoice::Map) && format != Format::Human {
+        anyhow::bail!("`--view console` and `--view map` need `--format human`");
     }
 
     let capabilities = Capabilities::detect();
 
-    if cli.view == ViewChoice::Console && !capabilities.animation {
+    if matches!(cli.view, ViewChoice::Console | ViewChoice::Map) && !capabilities.animation {
         eprintln!("crucible: the live view needs an interactive terminal; using the plain report");
     }
 
     let live = cli.view != ViewChoice::Plain && format == Format::Human && capabilities.animation;
 
     let report = if live {
+        let kind = match cli.view {
+            ViewChoice::Map => tui::ViewKind::Map,
+            _ => tui::ViewKind::Console,
+        };
         let worker_cli = cli.clone();
         let worker_root = root.clone();
-        tui::run(capabilities, move |progress| {
+        tui::run(capabilities, kind, move |progress| {
             run_report(&worker_cli, &worker_root, &progress)
         })?
     } else {
@@ -557,6 +562,7 @@ fn record(report: &mut Report, progress: &Progress, step: Step) {
 }
 
 fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, executor: Executor) {
+    let live = progress.is_live();
     let options = TestOptions {
         filter: cli.filter.as_deref(),
         retries: cli.retries,
@@ -566,9 +572,38 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     };
 
     let started = Instant::now();
-    let test_output = match executor {
-        Executor::Cargo => cargo_test(root, &report.packages, options),
-        Executor::Nextest => cargo_nextest(root, &report.packages, options),
+    struct LiveSource {
+        args: Vec<String>,
+        stream: Stream,
+        parser: fn(&str) -> Option<Event>,
+    }
+
+    let test_output = if live {
+        let source = match executor {
+            Executor::Cargo => LiveSource {
+                args: cargo_test_args(&report.packages, options),
+                stream: Stream::Stdout,
+                parser: cargo_event,
+            },
+            Executor::Nextest => LiveSource {
+                args: nextest_args(&report.packages, options),
+                stream: Stream::Stderr,
+                parser: nextest_event,
+            },
+        };
+
+        run_streaming(root, "cargo", &source.args, &[], |stream, line| {
+            if stream == source.stream
+                && let Some(event) = (source.parser)(line)
+            {
+                progress.send(event);
+            }
+        })
+    } else {
+        match executor {
+            Executor::Cargo => cargo_test(root, &report.packages, options),
+            Executor::Nextest => cargo_nextest(root, &report.packages, options),
+        }
     };
 
     match test_output {

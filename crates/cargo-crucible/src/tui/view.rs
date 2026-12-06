@@ -33,6 +33,41 @@ impl State {
             Event::Selection(selection) => self.selection = Some(selection),
             Event::Executor(executor) => self.executor = Some(executor),
             Event::Step(step) => self.steps.push(step),
+            Event::SuiteStarted { .. } | Event::TestFinished { .. } => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewKind {
+    Console,
+    Map,
+}
+
+pub enum ActiveView {
+    Console(ConsoleView),
+    Map(MapView),
+}
+
+impl ActiveView {
+    pub fn new(kind: ViewKind) -> Self {
+        match kind {
+            ViewKind::Console => Self::Console(ConsoleView::new()),
+            ViewKind::Map => Self::Map(MapView::new()),
+        }
+    }
+
+    pub fn apply(&mut self, event: Event) {
+        match self {
+            Self::Console(view) => view.apply(event),
+            Self::Map(view) => view.apply(event),
+        }
+    }
+
+    pub fn draw(&self, columns: usize, rows: usize, color: bool) -> Screen {
+        match self {
+            Self::Console(view) => view.draw(columns, rows, color),
+            Self::Map(view) => view.draw(columns, rows, color),
         }
     }
 }
@@ -91,6 +126,147 @@ impl ConsoleView {
                 }
             }
         }
+
+        screen
+    }
+}
+
+pub struct MapView {
+    state: State,
+    total: usize,
+    cells: Vec<Outcome>,
+    current: Option<String>,
+}
+
+impl MapView {
+    pub fn new() -> Self {
+        Self {
+            state: State::new(),
+            total: 0,
+            cells: Vec::new(),
+            current: None,
+        }
+    }
+
+    pub fn apply(&mut self, event: Event) {
+        match event {
+            Event::SuiteStarted { total } => {
+                self.total = self.cells.len().max(self.total) + total;
+            }
+            Event::TestFinished { name, outcome } => {
+                self.cells.push(outcome);
+                self.current = Some(name);
+            }
+            other => self.state.apply(other),
+        }
+    }
+
+    pub fn draw(&self, columns: usize, rows: usize, color: bool) -> Screen {
+        let height = rows.clamp(5, 18);
+        let mut screen = Screen::new(columns, height);
+
+        let header = match &self.state.selection {
+            Some(selection) => format!("crucible  {selection}"),
+            None => "crucible".to_string(),
+        };
+        screen.put(0, 0, &header, Style::bold());
+
+        let total = self.total.max(self.cells.len()).max(1);
+        let passed = self
+            .cells
+            .iter()
+            .filter(|outcome| **outcome == Outcome::Passed)
+            .count();
+        let failed = self
+            .cells
+            .iter()
+            .filter(|outcome| **outcome == Outcome::Failed)
+            .count();
+        let skipped = self
+            .cells
+            .iter()
+            .filter(|outcome| **outcome == Outcome::Skipped)
+            .count();
+
+        let phase = format!(
+            "{}  {}  {}  {} passed  {} failed  {} skipped",
+            self.state.phase.label(),
+            spinner(self.state.started),
+            elapsed(self.state.started),
+            passed,
+            failed,
+            skipped
+        );
+        screen.put(0, 1, &phase, Style::fg(Color::Cyan));
+
+        let map_rows = height.saturating_sub(4);
+        let capacity = map_rows * columns;
+        let pages = total.div_ceil(capacity);
+        let page = if total > capacity && !self.cells.is_empty() {
+            ((self.cells.len() - 1) / capacity).min(pages - 1)
+        } else {
+            0
+        };
+        let start = page * capacity;
+
+        for row in 0..map_rows {
+            let y = 2 + row;
+
+            for column in 0..columns {
+                let index = start + row * columns + column;
+                if index >= total {
+                    break;
+                }
+
+                let (mark, style) = if index < self.cells.len() {
+                    match self.cells[index] {
+                        Outcome::Passed => ('#', Style::fg(Color::Green)),
+                        Outcome::Failed => ('x', Style::fg(Color::Red)),
+                        Outcome::Skipped => ('-', Style::fg(Color::Yellow)),
+                        Outcome::Error => ('!', Style::fg(Color::Magenta)),
+                    }
+                } else {
+                    ('.', Style::fg(Color::DarkGray))
+                };
+
+                screen.put(
+                    column,
+                    y,
+                    &mark.to_string(),
+                    if color { style } else { Style::default() },
+                );
+            }
+        }
+
+        let end = (start + capacity).min(total);
+        let current = self.current.as_deref().unwrap_or("waiting for a test");
+        let prefix = if pages > 1 {
+            format!("{}-{} of {total}  ", start + 1, end)
+        } else {
+            String::new()
+        };
+        screen.put(
+            0,
+            height - 2,
+            &format!("{prefix}{current}"),
+            Style::default(),
+        );
+
+        let done = self.cells.len().min(total);
+        let percent = done * 100 / total;
+        let bar_width = columns.saturating_sub(8);
+        let filled = if bar_width > 0 {
+            done * bar_width / total
+        } else {
+            0
+        };
+        let bar = format!(
+            "[{}{}] {:>3}%",
+            "#".repeat(filled),
+            "-".repeat(bar_width - filled),
+            percent
+        );
+        screen.put(0, height - 1, &bar, Style::fg(Color::Cyan));
 
         screen
     }
@@ -185,5 +361,30 @@ mod tests {
 
         assert_eq!(2, screen.height());
         assert_eq!(20, screen.width());
+    }
+
+    #[test]
+    fn the_map_view_shows_cells_and_counts() {
+        let mut view = MapView::new();
+        view.apply(Event::SuiteStarted { total: 4 });
+        view.apply(Event::TestFinished {
+            name: "a".to_string(),
+            outcome: Outcome::Passed,
+        });
+        view.apply(Event::TestFinished {
+            name: "b".to_string(),
+            outcome: Outcome::Failed,
+        });
+
+        let screen = view.draw(80, 10, false);
+        let frame = (0..screen.height())
+            .map(|row| screen.render_row(row, false))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(frame.contains("#x.."));
+        assert!(frame.contains("1 passed"));
+        assert!(frame.contains("1 failed"));
+        assert!(frame.contains("50%"));
     }
 }

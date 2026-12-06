@@ -16,7 +16,7 @@ cargo crucible [OPTIONS] [FILTER]
 | Option | Meaning |
 |---|---|
 | `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson\|pdf>` | Output format. Default: `human`. |
-| `--view <auto\|plain\|console>` | Live progress view. `auto` uses the inline console view on a terminal; `plain` keeps the finished report only. |
+| `--view <auto\|plain\|console\|map>` | Live progress view. `auto` uses the inline console view on a terminal; `map` shows one cell per test; `plain` keeps the finished report only. |
 | `--report <format=path>` | Write an extra report to a file; `--format` still goes to the console. Repeatable. |
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
@@ -76,9 +76,11 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 ## Live view
 
 `--view auto` (the default) shows an inline live view on an interactive terminal: the phase,
-a spinner, the selection and executor, and the steps already completed. It never runs under CI,
-in a pipe or with `TERM=dumb`; those keep the plain report. `--view plain` always uses the plain
-report, and `--view console` asks for the live view explicitly and needs `--format human`.
+a spinner, the selection and executor, and the steps already completed. `--view map` shows the
+suite as cells — pending, passed, failed, skipped — with counts, the current test and a progress
+bar. It never runs under CI, in a pipe or with `TERM=dumb`; those keep the plain report.
+`--view plain` always uses the plain report, and `--view console`/`--view map` ask for the live
+view explicitly and need `--format human`.
 
 The frame is inline: it redraws the same rows and leaves the final report below. It is not used
 with `--watch`, `--doctor` or `--list` yet. `--report` files are written after the view finishes,

@@ -17,12 +17,14 @@ use crate::report::Report;
 
 use presenter::InlinePresenter;
 use terminal::SystemTerminal;
-use view::ConsoleView;
+use view::ActiveView;
 
-/// Run `work` on a worker thread while the inline console view redraws the
-/// current phase and the steps already completed. The returned report is the
-/// real one; the view only observed it.
-pub fn run<F>(capabilities: Capabilities, work: F) -> Result<Report>
+pub use view::ViewKind;
+
+/// Run `work` on a worker thread while the inline view redraws the current
+/// phase and the events already completed. The returned report is the real
+/// one; the view only observed it.
+pub fn run<F>(capabilities: Capabilities, kind: ViewKind, work: F) -> Result<Report>
 where
     F: FnOnce(Progress) -> Result<Report> + Send + 'static,
 {
@@ -32,7 +34,7 @@ where
 
     let mut terminal = SystemTerminal::open()?;
     let mut presenter = InlinePresenter::new();
-    let mut view = ConsoleView::new();
+    let mut view = ActiveView::new(kind);
 
     draw(&mut terminal, &mut presenter, &view, capabilities.color)?;
 
@@ -56,7 +58,7 @@ where
 fn draw(
     terminal: &mut SystemTerminal,
     presenter: &mut InlinePresenter,
-    view: &ConsoleView,
+    view: &ActiveView,
     color: bool,
 ) -> Result<()> {
     let (rows, columns) = SystemTerminal::size();

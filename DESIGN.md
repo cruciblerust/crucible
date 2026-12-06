@@ -373,3 +373,16 @@ default on an interactive terminal, `--view plain` always keeps the finished rep
 
 The map, fullscreen presenter, raw mode and watch keys are later slices; the same screen and
 presenter will carry them. The live view is not used with `--watch`, `--doctor` or `--list` yet.
+
+### D-029: the map reads the live test stream, not the report
+
+The map fills one cell per test from the executor's own progress output. Nextest's human stderr
+is line-buffered and live; its libtest JSON is block-buffered when stdout is a pipe, so the JSON
+arrives as one burst at the end and cannot drive a live frame. Cargo's pretty stdout is already
+line-oriented. Crucible therefore parses `PASS`/`FAIL`/`TIMEOUT`/`SKIP` lines on nextest stderr
+and `test ... ok|FAILED|ignored` on cargo stdout, and takes the total from
+`Starting N tests` / `running N tests`.
+
+A known total is reserved before the work; an unknown or growing total appends cells. The map
+pages when the cells exceed the window, shows the current test and a bar, and keeps the final
+report unchanged. No experimental nextest flag is set and no JSON schema is required.

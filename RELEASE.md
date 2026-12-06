@@ -5,10 +5,10 @@
 - `--test-threads N` and `--jobs N` are forwarded to the executor: cargo gets
   `-- --test-threads=N` and `--jobs N`, nextest gets `--test-threads N` and `--build-jobs N`,
   and the doctest step follows both.
-- A dependency-free inline live view (`--view auto|plain|console`) shows the phase, spinner,
-  selection/executor and completed steps on an interactive terminal; CI, pipes and `TERM=dumb`
-  keep the plain report.
-- Ninety-three tests, fmt, clippy and the workspace suite are clean.
+- A dependency-free inline live view (`--view auto|plain|console|map`) shows the phase, spinner,
+  selection/executor and completed steps on an interactive terminal; `map` adds one cell per
+  test, counts and a progress bar. CI, pipes and `TERM=dumb` keep the plain report.
+- Ninety-seven tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.2` remains the crates.io release.
 
 ## v0.1.2 — 2026-12-06

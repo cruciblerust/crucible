@@ -95,10 +95,11 @@ test.
 ### Live view
 
 `--view auto` (the default) draws an inline live view on an interactive terminal: the phase, a
-spinner, the selection and executor, and the steps already completed. It is POSIX-first, written
-in Crucible itself, and adds no dependency. It never runs under CI, in a pipe or with `TERM=dumb`;
-those keep the plain report. `--view plain` always uses the plain report, and `--view console`
-asks for the live view explicitly and needs `--format human`.
+spinner, the selection and executor, and the steps already completed. `--view map` shows the suite
+as cells — pending, passed, failed, skipped — with counts, the current test and a progress bar.
+It is POSIX-first, written in Crucible itself, and adds no dependency. It never runs under CI, in a
+pipe or with `TERM=dumb`; those keep the plain report. `--view plain` always uses the plain report,
+and `--view console`/`--view map` ask for the live view explicitly and need `--format human`.
 
 The frame is inline, not an alternate screen: it redraws the same rows and leaves the final report
 below. The live view is not used with `--watch`, `--doctor` or `--list` yet. `--report` files are
