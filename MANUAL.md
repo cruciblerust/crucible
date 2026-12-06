@@ -151,15 +151,24 @@ the project to depend on `laravel-rust`.
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.
 
-### Configured checks
+### Check plugins
 
-A tool can wire itself in through Cargo metadata; no separate config file is needed.
+A tool can wire itself in through Cargo metadata; no separate config file is needed. This is the
+check-plugin surface: any tool that can be invoked as an argv and speak one of the formats below
+is compatible. cpd is the reference plugin; it stays a separate crates.io tool and Crucible reads
+its `schema_version: 1` JSON. The built-in `--check cpd` is the same contract without config.
 
 ```toml
 [package.metadata.crucible.checks.cpd]
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
 changed = true
+```
+
+cpd is not a dependency. Install it where you want the check:
+
+```bash
+cargo install cargo-cpd
 ```
 
 Use `[workspace.metadata.crucible.checks.<name>]` for a workspace; a root-package entry with the

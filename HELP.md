@@ -187,15 +187,24 @@ scanner or duplicate its rules.
 A missing tool or a non-zero exit is a failed step, never a silent pass. Unknown check names are
 reported as an `Error` step naming the supported set.
 
-## Configured checks
+## Check plugins (configured checks)
 
-No separate config file: checks live in Cargo metadata.
+No separate config file: checks live in Cargo metadata. This is the check-plugin surface; any
+tool that can be invoked as an argv and speak one of the formats below is compatible. cpd is the
+reference plugin: it stays a separate crates.io tool, is declared in Cargo metadata, and Crucible
+reads its `schema_version: 1` JSON. The built-in `--check cpd` is the same contract with no config.
 
 ```toml
 [package.metadata.crucible.checks.cpd]
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
 changed = true
+```
+
+cpd is not a dependency. Install it where you want the check:
+
+```bash
+cargo install cargo-cpd
 ```
 
 For a workspace, use `[workspace.metadata.crucible.checks.<name>]`. A root-package entry wins

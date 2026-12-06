@@ -18,7 +18,9 @@ The first release, published on crates.io as `cargo-crucible` 0.1.0.
   Laravel project, the rest are opt-in.
 - Configured checks in `[package.metadata.crucible.checks]` or
   `[workspace.metadata.crucible.checks]`: argv, `exit` / `cpd-json` / `crucible-json`, and an
-  optional `changed` flag. The tool reports facts; Crucible owns the verdict.
+  optional `changed` flag. This is the check-plugin surface; cpd is the reference plugin and is
+  installed separately with `cargo install cargo-cpd`. The tool reports facts; Crucible owns the
+  verdict.
 - With the nextest executor, a `doctests` step runs `cargo test --doc`; nextest alone would skip
   them. `--check typecheck` adds `cargo check --workspace --all-targets`.
 - Structured findings (`rule`, `file`, `line`, `message`, `severity`) in every report writer:

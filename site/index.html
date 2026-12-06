@@ -521,23 +521,26 @@ a clone at src/cart.rs:41
 
 <section id="integrations">
   <div class="wrap">
-    <div class="eyebrow reveal">Integrations</div>
-    <h2 class="reveal">Tools wire in through Cargo, not a dependency</h2>
+    <div class="eyebrow reveal">Plugins</div>
+    <h2 class="reveal">Check plugins, not dependencies</h2>
     <p class="section-lead reveal">
       A check can be any command. Declare it in Cargo metadata; Crucible runs it, reads the exit
-      code or structured findings, and owns the verdict. No shared crate, dylib or dependency in
+      code or structured findings, and owns the verdict. This is the check-plugin surface: cpd is
+      the reference plugin and stays a separate tool. No shared crate, dylib or dependency in
       either direction.
     </p>
 <pre class="notranslate">[package.metadata.crucible.checks.cpd]
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
 changed = true</pre>
+    <p class="section-lead reveal"><code class="inline">cpd</code> is not a dependency. Install it where you want the check:
+    <code class="inline">cargo install cargo-cpd</code>.</p>
     <div class="two-col">
       <div>
         <h3>The tool reports facts</h3>
         <p><code class="inline">exit</code> is the floor; <code class="inline">cpd-json</code> and
-        <code class="inline">crucible-json</code> add findings. No shared crate, no dylib, no
-        dependency in either direction.</p>
+        <code class="inline">crucible-json</code> add findings. A plugin only needs an argv and one
+        of these formats; no shared crate or dylib.</p>
       </div>
       <div>
         <h3>Crucible owns the verdict</h3>
@@ -675,7 +678,7 @@ changed = true</pre>
       <a href="https://github.com/cruciblerust/crucible">GitHub</a><span class="no-print"> ·</span>
       <a href="docs.html#/MANUAL">Docs</a><span class="no-print"> ·</span>
       <a href="#reports">Reports</a><span class="no-print"> ·</span>
-      <a href="#integrations">Integrations</a><span class="no-print"> ·</span>
+      <a href="#integrations">Plugins</a><span class="no-print"> ·</span>
       <a href="docs.html#/DESIGN">Design</a><span class="no-print"> ·</span>
       <a href="docs.html#/RELEASE">Released</a><span class="no-print"> ·</span>
       <a href="https://opencollective.com/crucible-free-software">Support</a><span class="no-print"> ·</span>
