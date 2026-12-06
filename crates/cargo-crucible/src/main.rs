@@ -19,7 +19,7 @@ use anyhow::Result;
 use clap::{Parser, ValueEnum};
 
 use checks::{CheckFormat, load as load_checks, summarize_crucible_json};
-use command::{CommandOutput, run_with_env};
+use command::{CommandOutput, run_with_env_timeout};
 use cpd::summarize as cpd_summary;
 use doctor::diagnose;
 use laravel::{analyze as analyze_laravel, is_laravel_app};
@@ -484,6 +484,7 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
 
     for check in checks {
         let started = Instant::now();
+        let timeout = check.timeout.map(Duration::from_secs);
         let mut argv = check.argv;
         if check.changed
             && let Some(reference) = &cli.changed
@@ -500,7 +501,7 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
             continue;
         };
 
-        let output = match run_with_env(root, program, &argv[1..], &env) {
+        let output = match run_with_env_timeout(root, program, &argv[1..], &env, timeout) {
             Ok(output) => output,
             Err(error) => {
                 report.steps.push(Step::error(

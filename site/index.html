@@ -532,7 +532,8 @@ a clone at src/cart.rs:41
 <pre class="notranslate">[package.metadata.crucible.checks.cpd]
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
-changed = true</pre>
+changed = true
+timeout = 300</pre>
     <p class="section-lead reveal"><code class="inline">cpd</code> is not a dependency. Install it where you want the check:
     <code class="inline">cargo install cargo-cpd</code>.</p>
     <div class="two-col">

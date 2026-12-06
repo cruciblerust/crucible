@@ -11,7 +11,9 @@
 - Template route strings under `resources/views` are checked against the handler index.
 - A `view("name")` string with no matching file under `resources/views` is reported as
   `view-missing`; package-namespaced names are left alone.
-- Forty-eight tests, fmt, clippy and the workspace suite are clean.
+- A configured check may set `timeout = <seconds>`; on expiry the process group is stopped and
+  the step fails with `timed out after Ns`.
+- Fifty-two tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06

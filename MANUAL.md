@@ -169,6 +169,7 @@ its `schema_version: 1` JSON. The built-in `--check cpd` is the same contract wi
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
 changed = true
+timeout = 300
 ```
 
 cpd is not a dependency. Install it where you want the check:
@@ -186,7 +187,9 @@ The formats are `exit` (exit code only), `cpd-json` (cpd schema 1) and `crucible
 {"schema_version":1,"findings":[{"rule":"route-handler","file":"src/routes.rs","line":12,"message":"missing"}]}
 ```
 
-`changed = true` appends `--changed=<ref>` when one was selected. Crucible also sets
+`changed = true` appends `--changed=<ref>` when one was selected. `timeout = <seconds>` stops a
+check that runs past its deadline; the step fails with `timed out after Ns`, and the whole process
+group is stopped so a hung build cannot outlive the run. Omit it for no limit. Crucible also sets
 `CRUCIBLE_ROOT`, `CRUCIBLE_CHANGED_REF`, `CRUCIBLE_PACKAGES`, `CRUCIBLE_CHANGED_FILES` and
 `CRUCIBLE_RELATED_FILES`; the arrays are JSON.
 

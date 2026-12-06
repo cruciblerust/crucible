@@ -356,6 +356,7 @@ dependencies = [
  "cargo_metadata",
  "clap",
  "laravel-rust",
+ "libc",
  "proc-macro2",
  "serde",
  "serde_json",

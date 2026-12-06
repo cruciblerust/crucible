@@ -268,3 +268,15 @@ cargo executor, `cargo test` already runs the doctests, so no extra step is adde
 `--check typecheck` is the other side of the type pass: `cargo check --workspace --all-targets`
 compiles targets that the test run may not. It is opt-in because it is a second compile.
 
+### D-022: a configured check can have a deadline
+
+A configured check may set `timeout = <seconds>`. When it expires, Crucible stops the process
+group and reports `timed out after Ns` as a step error; the run cannot hang on a plugin. `timeout
+= 0` is rejected so that "stop immediately" is never a silent default. No timeout means no limit,
+matching the pre-existing behavior.
+
+The process group matters: a check like `cargo clippy` spawns children, and killing only the
+direct child leaves the build running and the captured pipes open. On Unix the child is started
+in its own group and the group is signalled; on other platforms the direct child is stopped. The
+deadline is a safety floor, not a performance feature.
+

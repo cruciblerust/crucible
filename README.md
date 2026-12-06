@@ -53,8 +53,8 @@ metadata`, the in-process Laravel pass and the configured-check contract. A cust
 - **`cargo nextest`** — the executor when installed; `--retries` and `--shard` are its options.
 - **`cargo cpd`** — a check, not a dependency.
 - **Check plugins** — a tool wires in through Cargo metadata as an argv +
-  `exit`/`cpd-json`/`crucible-json` contract. cpd is the reference plugin; no shared crate, no
-  dylib, no dependency in either direction.
+  `exit`/`cpd-json`/`crucible-json` contract, with an optional `timeout`. cpd is the reference
+  plugin; no shared crate, no dylib, no dependency in either direction.
 
 See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
 

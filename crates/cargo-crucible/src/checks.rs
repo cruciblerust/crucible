@@ -36,6 +36,8 @@ pub struct ExternalCheck {
     pub argv: Vec<String>,
     pub format: CheckFormat,
     pub changed: bool,
+    /// Seconds before the check is stopped; `None` means no limit.
+    pub timeout: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,6 +47,8 @@ struct CheckSpec {
     format: Option<String>,
     #[serde(default)]
     changed: bool,
+    #[serde(default)]
+    timeout: Option<u64>,
 }
 
 /// Checks configured in Cargo metadata. Workspace metadata first, then the
@@ -92,6 +96,10 @@ fn collect(
             bail!("configured check `{name}` has an empty argv");
         }
 
+        if spec.timeout == Some(0) {
+            bail!("configured check `{name}` has a timeout of 0; omit it for no limit");
+        }
+
         let format = CheckFormat::parse(spec.format.as_deref().unwrap_or("exit"))
             .with_context(|| format!("configured check `{name}`"))?;
 
@@ -102,6 +110,7 @@ fn collect(
                 argv: spec.argv,
                 format,
                 changed: spec.changed,
+                timeout: spec.timeout,
             },
         );
     }
@@ -189,9 +198,57 @@ changed = true
                 argv: vec!["cargo".to_string(), "--version".to_string()],
                 format: CheckFormat::Exit,
                 changed: true,
+                timeout: None,
             }],
             checks
         );
+    }
+
+    #[test]
+    fn a_configured_check_can_have_a_timeout() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::write(
+            root.join("Cargo.toml"),
+            r#"[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.crucible.checks.sample]
+argv = ["cargo", "--version"]
+timeout = 30
+"#,
+        )
+        .expect("manifest");
+        fs::write(root.join("src/lib.rs"), "pub fn one() {}\n").expect("source");
+
+        let checks = load(root).expect("configured checks");
+        assert_eq!(Some(30), checks[0].timeout);
+    }
+
+    #[test]
+    fn a_zero_timeout_is_rejected() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::write(
+            root.join("Cargo.toml"),
+            r#"[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.crucible.checks.sample]
+argv = ["cargo", "--version"]
+timeout = 0
+"#,
+        )
+        .expect("manifest");
+        fs::write(root.join("src/lib.rs"), "pub fn one() {}\n").expect("source");
+
+        assert!(load(root).is_err());
     }
 
     #[test]

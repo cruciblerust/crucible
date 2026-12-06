@@ -205,6 +205,7 @@ reads its `schema_version: 1` JSON. The built-in `--check cpd` is the same contr
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
 changed = true
+timeout = 300
 ```
 
 cpd is not a dependency. Install it where you want the check:
@@ -223,7 +224,9 @@ any `--check` names.
 | `cpd-json` | A `cargo cpd --format json` document, `schema_version: 1` |
 | `crucible-json` | `{"schema_version":1,"findings":[{"rule","file","line","message"}]}` |
 
-`changed = true` appends `--changed=<ref>` when a ref was selected. Crucible also sets:
+`changed = true` appends `--changed=<ref>` when a ref was selected. `timeout = <seconds>` stops
+a check that runs past its deadline and fails the step with `timed out after Ns`; omit it for no
+limit. Crucible also sets:
 
 ```text
 CRUCIBLE_ROOT

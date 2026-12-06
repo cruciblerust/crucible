@@ -27,5 +27,8 @@ serde_json.workspace = true
 syn.workspace = true
 laravel-rust = { version = "0.2", default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
