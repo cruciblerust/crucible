@@ -128,7 +128,8 @@ shards.
 `--list` always uses `cargo test -- --list`; a listing is not a run.
 
 nextest does not run doctests. When the nextest executor is used, Crucible adds a `doctests`
-step through `cargo test --doc`, so documentation examples are not silently skipped.
+step through `cargo test --doc`; a binary-only package gets a `SKIP` because Rustdoc has no
+library target to test.
 
 ## Doctor
 

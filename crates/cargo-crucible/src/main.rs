@@ -26,7 +26,8 @@ use laravel::{analyze as analyze_laravel, is_laravel_app};
 use report::{Finding, Format, Report, Step};
 use runner::{
     cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov, cargo_mutants,
-    cargo_nextest, cargo_test, cargo_test_list, failure_detail, nextest_available,
+    cargo_nextest, cargo_test, cargo_test_list, failure_detail, has_doctest_target,
+    nextest_available,
 };
 use selection::{changed_files_since, packages_for};
 use state::{clear_last_failed, last_failed_packages, record_last_failed};
@@ -326,25 +327,33 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
     if executor == Executor::Nextest {
         let started = Instant::now();
 
-        match cargo_doctest(root, &report.packages) {
-            Ok(output) => {
-                let duration = started.elapsed().as_millis();
-                report.steps.push(if output.success() {
-                    Step::passed("doctests", output.exit_code, duration)
-                } else {
-                    Step::failed(
-                        "doctests",
-                        output.exit_code,
-                        failure_detail(&output),
-                        duration,
-                    )
-                });
-            }
-            Err(error) => report.steps.push(Step::error(
+        if !has_doctest_target(root, &report.packages) {
+            report.steps.push(Step::skipped(
                 "doctests",
-                error.to_string(),
-                started.elapsed().as_millis(),
-            )),
+                "no library target to run Rustdoc against",
+                0,
+            ));
+        } else {
+            match cargo_doctest(root, &report.packages) {
+                Ok(output) => {
+                    let duration = started.elapsed().as_millis();
+                    report.steps.push(if output.success() {
+                        Step::passed("doctests", output.exit_code, duration)
+                    } else {
+                        Step::failed(
+                            "doctests",
+                            output.exit_code,
+                            failure_detail(&output),
+                            duration,
+                        )
+                    });
+                }
+                Err(error) => report.steps.push(Step::error(
+                    "doctests",
+                    error.to_string(),
+                    started.elapsed().as_millis(),
+                )),
+            }
         }
     }
 

@@ -113,6 +113,35 @@ pub fn cargo_fmt(root: &Path) -> Result<CommandOutput> {
     )
 }
 
+/// Whether the selected packages have a target Rustdoc can test. A binary-only
+/// package has no doctests, and `cargo test --doc` errors instead of skipping.
+pub fn has_doctest_target(root: &Path, packages: &[String]) -> bool {
+    let Ok(metadata) = cargo_metadata::MetadataCommand::new()
+        .current_dir(root.to_path_buf())
+        .no_deps()
+        .exec()
+    else {
+        return false;
+    };
+
+    metadata.packages.iter().any(|package| {
+        (packages.is_empty() || packages.iter().any(|name| name == &package.name))
+            && package.targets.iter().any(|target| {
+                target.kind.iter().any(|kind| {
+                    matches!(
+                        kind,
+                        cargo_metadata::TargetKind::Lib
+                            | cargo_metadata::TargetKind::RLib
+                            | cargo_metadata::TargetKind::DyLib
+                            | cargo_metadata::TargetKind::ProcMacro
+                            | cargo_metadata::TargetKind::CDyLib
+                            | cargo_metadata::TargetKind::StaticLib
+                    )
+                })
+            })
+    })
+}
+
 pub fn cargo_doctest(root: &Path, packages: &[String]) -> Result<CommandOutput> {
     let mut args = vec![
         "test".to_string(),

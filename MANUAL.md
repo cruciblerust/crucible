@@ -76,7 +76,8 @@ uses nextest's `hash:M/N` partition, so adding tests does not move the existing 
 shards. `--list` always uses `cargo test -- --list`; a listing is not a run.
 
 nextest does not run doctests. With the nextest executor, Crucible adds a `doctests` step through
-`cargo test --doc`, so documentation examples are not silently skipped.
+`cargo test --doc`; a binary-only package gets a `SKIP` because Rustdoc has no library target to
+test.
 
 ### Diagnostics
 

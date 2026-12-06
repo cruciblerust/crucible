@@ -252,7 +252,8 @@ true; the product chose the framework.
 
 `cargo nextest` does not run doctests. When the executor is nextest, Crucible adds a `doctests`
 step through `cargo test --doc` after the tests, so documentation examples are not silently
-skipped. With the cargo executor, `cargo test` already runs them, so no extra step is added.
+skipped. A binary-only package gets a `SKIP`: Rustdoc has no library target to test. With the
+cargo executor, `cargo test` already runs the doctests, so no extra step is added.
 
 `--check typecheck` is the other side of the type pass: `cargo check --workspace --all-targets`
 compiles targets that the test run may not. It is opt-in because it is a second compile.
