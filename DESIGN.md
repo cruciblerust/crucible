@@ -310,3 +310,15 @@ recorded with `unknown_scope` and are not compared for duplicates: a guess would
 collision or hide one. Handler resolution and the other rules still run. The alternative — a
 raw-URI comparison — was rejected because it reports false duplicates across `/admin` and
 `/api` groups, which is the case that made the rule untrustworthy on real applications.
+
+### D-024: an analysis-only run is a first-class mode
+
+`--no-tests` runs the check steps and the configured checks without the test suite or doctests.
+It exists because an agent or a pre-commit hook often wants the wiring pass before (or instead
+of) a full test run; on the official skeleton it returns in tens of milliseconds. The flag
+conflicts with the test-only options (`--list`, `--retries`, `--shard`, `--filter`, `--executor`)
+and with `--doctor`, so the mode is explicit. It needs at least one check (`--check` or a
+configured check), and it does not update the last-failed test state, which belongs to test runs.
+
+Rejected: making `--check` imply no tests (surprising for the common `--check` on a full run) and
+a second binary (a split install for the same loop).

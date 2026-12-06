@@ -70,6 +70,13 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["list", "doctor"])]
     watch: bool,
 
+    /// Run checks without running tests; needs --check or a configured check.
+    #[arg(
+        long,
+        conflicts_with_all = ["doctor", "list", "retries", "shard", "filter", "executor"]
+    )]
+    no_tests: bool,
+
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
     retries: Option<u32>,
@@ -284,77 +291,17 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
         report.packages = packages;
     }
 
-    let executor = resolve_executor(root, cli.executor)?;
+    if !cli.no_tests {
+        let executor = resolve_executor(root, cli.executor)?;
 
-    if executor == Executor::Cargo && (cli.retries.is_some() || cli.shard.is_some()) {
-        anyhow::bail!(
-            "--retries and --shard need cargo nextest; install it or use --executor cargo without them"
-        );
-    }
-
-    report.executor = Some(executor.label(cli.retries, cli.shard));
-
-    let started = Instant::now();
-    let test_output = match executor {
-        Executor::Cargo => cargo_test(root, &report.packages, cli.filter.as_deref()),
-        Executor::Nextest => cargo_nextest(
-            root,
-            &report.packages,
-            cli.filter.as_deref(),
-            cli.retries,
-            cli.shard,
-        ),
-    };
-
-    match test_output {
-        Ok(output) => {
-            let duration = started.elapsed().as_millis();
-            report.steps.push(if output.success() {
-                Step::passed("tests", output.exit_code, duration)
-            } else {
-                Step::failed("tests", output.exit_code, failure_detail(&output), duration)
-            });
+        if executor == Executor::Cargo && (cli.retries.is_some() || cli.shard.is_some()) {
+            anyhow::bail!(
+                "--retries and --shard need cargo nextest; install it or use --executor cargo without them"
+            );
         }
-        Err(error) => {
-            report.steps.push(Step::error(
-                "tests",
-                error.to_string(),
-                started.elapsed().as_millis(),
-            ));
-        }
-    }
 
-    if executor == Executor::Nextest {
-        let started = Instant::now();
-
-        if !has_doctest_target(root, &report.packages) {
-            report.steps.push(Step::skipped(
-                "doctests",
-                "no library target to run Rustdoc against",
-                0,
-            ));
-        } else {
-            match cargo_doctest(root, &report.packages) {
-                Ok(output) => {
-                    let duration = started.elapsed().as_millis();
-                    report.steps.push(if output.success() {
-                        Step::passed("doctests", output.exit_code, duration)
-                    } else {
-                        Step::failed(
-                            "doctests",
-                            output.exit_code,
-                            failure_detail(&output),
-                            duration,
-                        )
-                    });
-                }
-                Err(error) => report.steps.push(Step::error(
-                    "doctests",
-                    error.to_string(),
-                    started.elapsed().as_millis(),
-                )),
-            }
-        }
+        report.executor = Some(executor.label(cli.retries, cli.shard));
+        run_tests(cli, root, &mut report, executor);
     }
 
     let checks = if cli.checks.is_empty() && is_laravel_app(root).unwrap_or(false) {
@@ -444,11 +391,84 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
 
     run_configured_checks(cli, root, &mut report);
 
-    if let Err(error) = update_last_failed(root, &report) {
+    if cli.no_tests && report.steps.is_empty() {
+        anyhow::bail!(
+            "`--no-tests` runs checks only; pass --check <name> or configure a check in Cargo metadata"
+        );
+    }
+
+    if !cli.no_tests
+        && let Err(error) = update_last_failed(root, &report)
+    {
         eprintln!("crucible: could not record last-failed state: {error}");
     }
 
     Ok(report)
+}
+
+fn run_tests(cli: &Cli, root: &Path, report: &mut Report, executor: Executor) {
+    let started = Instant::now();
+    let test_output = match executor {
+        Executor::Cargo => cargo_test(root, &report.packages, cli.filter.as_deref()),
+        Executor::Nextest => cargo_nextest(
+            root,
+            &report.packages,
+            cli.filter.as_deref(),
+            cli.retries,
+            cli.shard,
+        ),
+    };
+
+    match test_output {
+        Ok(output) => {
+            let duration = started.elapsed().as_millis();
+            report.steps.push(if output.success() {
+                Step::passed("tests", output.exit_code, duration)
+            } else {
+                Step::failed("tests", output.exit_code, failure_detail(&output), duration)
+            });
+        }
+        Err(error) => {
+            report.steps.push(Step::error(
+                "tests",
+                error.to_string(),
+                started.elapsed().as_millis(),
+            ));
+        }
+    }
+
+    if executor == Executor::Nextest {
+        let started = Instant::now();
+
+        if !has_doctest_target(root, &report.packages) {
+            report.steps.push(Step::skipped(
+                "doctests",
+                "no library target to run Rustdoc against",
+                0,
+            ));
+        } else {
+            match cargo_doctest(root, &report.packages) {
+                Ok(output) => {
+                    let duration = started.elapsed().as_millis();
+                    report.steps.push(if output.success() {
+                        Step::passed("doctests", output.exit_code, duration)
+                    } else {
+                        Step::failed(
+                            "doctests",
+                            output.exit_code,
+                            failure_detail(&output),
+                            duration,
+                        )
+                    });
+                }
+                Err(error) => report.steps.push(Step::error(
+                    "doctests",
+                    error.to_string(),
+                    started.elapsed().as_millis(),
+                )),
+            }
+        }
+    }
 }
 
 fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
@@ -817,6 +837,22 @@ tests::agent_escapes_a_test_name: test
         assert!(watch.watch);
         assert!(Cli::try_parse_from(["cargo-crucible", "--watch", "--list"]).is_err());
         assert!(Cli::try_parse_from(["cargo-crucible", "--watch", "--doctor"]).is_err());
+    }
+
+    #[test]
+    fn no_tests_is_a_check_only_mode() {
+        let cli = Cli::try_parse_from(["cargo-crucible", "--no-tests", "--check", "laravel"])
+            .expect("no tests");
+        assert!(cli.no_tests);
+
+        assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--list"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--retries", "2"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--filter", "x"]).is_err());
+        assert!(
+            Cli::try_parse_from(["cargo-crucible", "--no-tests", "--executor", "cargo"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--doctor"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--watch"]).is_ok());
     }
 
     #[test]

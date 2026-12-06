@@ -4,7 +4,9 @@
 
 - Duplicate detection composes literal `.prefix(...)` groups and compares the effective URI. A
   route under a dynamic prefix is not compared, because the effective URI is unknown.
-- Seventy tests, fmt, clippy and the workspace suite are clean.
+- `--no-tests` runs the check steps without the test suite or doctests; it needs a check and
+  leaves the last-failed test state alone.
+- Seventy-one tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.1` remains the crates.io release.
 
 ## v0.1.1 — 2026-12-06

@@ -32,6 +32,7 @@ cargo crucible --executor nextest --shard 1/4
 cargo crucible --check coverage
 cargo crucible --check mutants
 cargo crucible --check laravel
+cargo crucible --no-tests --check laravel
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent
 cargo crucible --format junit > junit.xml

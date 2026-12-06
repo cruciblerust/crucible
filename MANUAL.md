@@ -58,6 +58,7 @@ cargo crucible --changed --format agent
 cargo crucible --changed --executor nextest --retries 2 --check cpd,fmt,clippy
 cargo crucible --changed --executor nextest --shard 1/4
 cargo crucible --check laravel
+cargo crucible --no-tests --check laravel
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent
 cargo crucible --list
@@ -85,6 +86,12 @@ nextest does not run doctests. With the nextest executor, Crucible adds a `docte
 `cargo test --doc`; a binary-only package gets a `SKIP` because Rustdoc has no library target to
 test.
 
+`--no-tests` is the analysis-only mode: it runs the `--check` steps and the configured checks,
+and skips the test suite and doctests. It is meant for an agent or a pre-commit hook that needs
+the wiring pass in milliseconds. It needs at least one check, conflicts with `--list`,
+`--retries`, `--shard`, `--filter`, `--executor` and `--doctor`, and does not overwrite the
+last-failed test state.
+
 ### Diagnostics
 
 `--doctor` checks the project instead of running it. `cargo`, `git` and `cargo metadata` are
@@ -102,7 +109,7 @@ a stream, and supports the other formats.
 
 ## 4. Selection
 
-Selection is deliberately coarse in `0.1.1`: a changed file maps to the Cargo package whose
+Selection is deliberately coarse today: a changed file maps to the Cargo package whose
 directory contains it, using `cargo metadata`. The runner passes `-p <package>` to the executor.
 
 - `--changed` and `--dirty` compare the working tree with `HEAD`, including untracked files.
