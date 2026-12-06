@@ -1,7 +1,7 @@
 # Crucible for Rust — Manual
 
-**Status:** `0.1.1`, published on crates.io. This manual describes what the binary does today,
-and marks the next decisions separately. It is the document the website renders.
+**Status:** `0.1.1` is published; `main` is the `0.1.2` candidate. This manual describes what the
+binary does today, and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is
 
@@ -147,8 +147,8 @@ change while cpd still matches against the whole project.
 replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
 
 - a route handler that is not a function in the project;
-- a `METHOD /uri` registered twice (parameter names are normalized, and `any`
-  conflicts with every method);
+- a `METHOD /uri` registered twice (parameter names are normalized, `any` conflicts with
+  every method, and literal `.prefix(...)` groups are composed; a dynamic prefix skips the check);
 - a `.rs` file under `src/` that no `mod` line reaches;
 - a public CRUD handler in `http::handlers` that no route or `resource!` registers;
 - a route file whose `routes` function no builder registration (`routes`, `web`, `api`,

@@ -127,6 +127,8 @@ struct Route {
     uri: Option<String>,
     /// `None` for a route that renders a view or an Inertia page.
     handler: Option<String>,
+    /// A group prefix was not a literal, so the effective URI is unknown.
+    unknown_scope: bool,
     module: Vec<String>,
     file: PathBuf,
     line: usize,
@@ -148,6 +150,8 @@ impl Index {
             registered_route_paths: Vec::new(),
             views: Vec::new(),
             commands: Vec::new(),
+            prefixes: Vec::new(),
+            unknown_prefixes: 0,
         };
         collector.visit_file(file);
 
@@ -165,7 +169,9 @@ impl Index {
         let mut seen_routes: BTreeMap<String, Vec<(String, PathBuf, usize)>> = BTreeMap::new();
 
         for route in &self.routes {
-            if let Some(uri) = &route.uri {
+            if let Some(uri) = &route.uri
+                && !route.unknown_scope
+            {
                 let methods = seen_routes.entry(normalize_uri(uri)).or_default();
                 let conflict = methods
                     .iter()
@@ -300,6 +306,8 @@ struct Collector<'a> {
     registered_route_paths: Vec<String>,
     views: Vec<ViewRef>,
     commands: Vec<Command>,
+    prefixes: Vec<String>,
+    unknown_prefixes: usize,
 }
 
 impl<'ast> Visit<'ast> for Collector<'_> {
@@ -362,12 +370,13 @@ impl<'ast> Visit<'ast> for Collector<'_> {
                 Expr::Path(handler) => Some(path_string(&handler.path)),
                 _ => None,
             };
-            let uri = node.args.first().and_then(string_literal);
+            let (uri, unknown_scope) = self.scoped(node.args.first().and_then(string_literal));
 
             self.routes.push(Route {
                 method: method.clone(),
                 uri,
                 handler,
+                unknown_scope,
                 module: self.module.clone(),
                 file: self.file.to_path_buf(),
                 line: node.span().start().line,
@@ -378,10 +387,13 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             && matches!(method.as_str(), "view" | "inertia")
             && let Some(uri) = node.args.first().and_then(string_literal)
         {
+            let (uri, unknown_scope) = self.scoped(Some(uri));
+
             self.routes.push(Route {
                 method: "get".to_string(),
-                uri: Some(uri),
+                uri,
                 handler: None,
+                unknown_scope,
                 module: self.module.clone(),
                 file: self.file.to_path_buf(),
                 line: node.span().start().line,
@@ -424,7 +436,31 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             }
         }
 
+        let mut pushed_prefix = false;
+        let mut unknown_prefix = false;
+
+        if method == "group" {
+            match prefix_of(&node.receiver) {
+                Prefix::Known(prefix) => {
+                    self.prefixes.push(prefix);
+                    pushed_prefix = true;
+                }
+                Prefix::Unknown => {
+                    self.unknown_prefixes += 1;
+                    unknown_prefix = true;
+                }
+                Prefix::None => {}
+            }
+        }
+
         visit::visit_expr_method_call(self, node);
+
+        if pushed_prefix {
+            self.prefixes.pop();
+        }
+        if unknown_prefix {
+            self.unknown_prefixes -= 1;
+        }
     }
 
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
@@ -447,6 +483,19 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         }
 
         visit::visit_expr_call(self, node);
+    }
+}
+
+impl Collector<'_> {
+    /// The effective URI and whether a dynamic prefix makes it unknowable.
+    fn scoped(&self, uri: Option<String>) -> (Option<String>, bool) {
+        let unknown = self.unknown_prefixes > 0;
+
+        match uri {
+            Some(uri) if !unknown => (Some(join_uri(&self.prefixes, &uri)), false),
+            Some(uri) => (Some(uri), true),
+            None => (None, unknown),
+        }
     }
 }
 
@@ -517,6 +566,55 @@ fn parse_resource(tokens: proc_macro2::TokenStream) -> (Vec<String>, Option<BTre
     }
 
     (module, actions)
+}
+
+enum Prefix {
+    None,
+    Known(String),
+    Unknown,
+}
+
+/// The literal prefix in a `.prefix("...")` chain, if the group has one.
+fn prefix_of(expression: &Expr) -> Prefix {
+    match expression {
+        Expr::MethodCall(call) => {
+            if call.method == "prefix" {
+                match call.args.first().and_then(string_literal) {
+                    Some(prefix) => Prefix::Known(prefix),
+                    None => Prefix::Unknown,
+                }
+            } else {
+                prefix_of(&call.receiver)
+            }
+        }
+        _ => Prefix::None,
+    }
+}
+
+fn join_uri(prefixes: &[String], uri: &str) -> String {
+    let mut path = String::new();
+
+    for part in prefixes
+        .iter()
+        .map(String::as_str)
+        .chain(std::iter::once(uri))
+    {
+        let part = part.trim_matches('/');
+        if part.is_empty() {
+            continue;
+        }
+
+        if !path.ends_with('/') {
+            path.push('/');
+        }
+        path.push_str(part);
+    }
+
+    if path.is_empty() {
+        "/".to_string()
+    } else {
+        path
+    }
 }
 
 /// Two URIs with different parameter names match the same request path, so
@@ -1136,6 +1234,119 @@ mod tests {
             fn routes(route: &mut Router) {
                 route.get("/users", show);
                 route.get("/users", show);
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn grouped_routes_with_different_prefixes_do_not_collide() {
+        let findings = findings(
+            r#"
+            async fn show() {}
+            fn routes(route: &mut Router) {
+                route.prefix("/admin").group(|route| {
+                    route.get("/users", show);
+                });
+                route.prefix("/api").group(|route| {
+                    route.get("/users", show);
+                });
+            }
+            "#,
+        );
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn grouped_routes_with_the_same_prefix_collide() {
+        let findings = findings(
+            r#"
+            async fn show() {}
+            fn routes(route: &mut Router) {
+                route.prefix("/admin").group(|route| {
+                    route.get("/users", show);
+                });
+                route.prefix("/admin").group(|route| {
+                    route.get("/users", show);
+                });
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn nested_group_prefixes_compose() {
+        let findings = findings(
+            r#"
+            async fn show() {}
+            fn routes(route: &mut Router) {
+                route.prefix("/admin").group(|route| {
+                    route.prefix("/v1").group(|route| {
+                        route.get("/users", show);
+                    });
+                });
+                route.get("/admin/v1/users", show);
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn a_dynamic_prefix_skips_duplicate_detection() {
+        let findings = findings(
+            r#"
+            async fn show() {}
+            fn routes(route: &mut Router, prefix: &str) {
+                route.prefix(prefix).group(|route| {
+                    route.get("/users", show);
+                });
+                route.prefix(prefix).group(|route| {
+                    route.get("/users", show);
+                });
+            }
+            "#,
+        );
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn a_view_route_inside_a_group_is_scoped() {
+        let findings = findings(
+            r#"
+            async fn show() {}
+            fn routes(route: &mut Router) {
+                route.prefix("/pages").group(|route| {
+                    route.view("/about", "about");
+                });
+                route.get("/pages/about", show);
             }
             "#,
         );

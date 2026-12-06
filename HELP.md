@@ -179,8 +179,8 @@ and `cargo mutants` as checks. They are opt-in and can be much slower than the t
 replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
 
 - a route handler that is not a function in the project;
-- a `METHOD /uri` registered twice (parameter names are normalized, and `any`
-  conflicts with every method);
+- a `METHOD /uri` registered twice (parameter names are normalized, `any` conflicts with
+  every method, and literal `.prefix(...)` groups are composed; a dynamic prefix skips the check);
 - a `.rs` file under `src/` that no `mod` line reaches;
 - a public CRUD handler in `http::handlers` that no route or `resource!` registers;
 - a route file whose `routes` function no builder registration (`routes`, `web`, `api`,

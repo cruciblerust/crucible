@@ -200,8 +200,8 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 and requires a `laravel-rust` dependency. Today it reports:
 
 - a route handler that is not a function in the project;
-- a `METHOD /uri` registered twice (parameter names are normalized, and `any` conflicts with
-  every method);
+- a `METHOD /uri` registered twice (parameter names are normalized, `any` conflicts with
+  every method, and literal `.prefix(...)` groups are composed; a dynamic prefix skips the check);
 - a `.rs` file under `src/` that no `mod` line reaches;
 - a public CRUD handler in `http::handlers` that no route or `resource!` registers;
 - a route file whose `routes` function no builder registration (`routes`, `web`, `api`,
@@ -224,8 +224,10 @@ The route-file and view rules were measured against a realistic `src/app.rs` +
 `src/routes/web.rs` + `src/http/handlers` fixture: each fired only when the wiring or the file
 was removed, and the application pass stayed clean with the wiring present. The official
 `laravel/rust` skeleton also runs the pass clean; removing its `.web(routes::web::routes)`
-registration fires the route-file rule. Package-namespaced view names are skipped because they
-resolve through an embedded package copy.
+registration fires the route-file rule. Grouped prefixes were measured on a fixture with
+`/admin` and `/api` groups: the same raw URI did not collide, the same prefix did, and nested
+prefixes composed. Package-namespaced view names are skipped because they resolve through an
+embedded package copy.
 
 A rule change updates this list, `HELP.md`, `MANUAL.md`, `RELEASE.md` and the site in the same
 commit. The rule wording is part of the behavior; drift is a bug.
@@ -296,3 +298,15 @@ direct child leaves the build running and the captured pipes open. On Unix the c
 in its own group and the group is signalled; on other platforms the direct child is stopped. The
 deadline is a safety floor, not a performance feature.
 
+### D-023: route groups are composed for duplicate detection
+
+A `.prefix("/admin").group(|route| ...)` group contributes its literal prefix to the URIs
+recorded inside it. Nested groups compose, so `/admin` + `/v1` + `/users` is `/admin/v1/users`;
+duplicate detection compares the effective URI, not the raw literal. `route.view` and
+`route.inertia` routes are scoped the same way.
+
+When the prefix is not a string literal, the effective URI is unknowable. Those routes are
+recorded with `unknown_scope` and are not compared for duplicates: a guess would either invent a
+collision or hide one. Handler resolution and the other rules still run. The alternative — a
+raw-URI comparison — was rejected because it reports false duplicates across `/admin` and
+`/api` groups, which is the case that made the rule untrustworthy on real applications.
