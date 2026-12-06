@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use crucible_core::{
-    CheckFormat, CommandOutput, Format, Report, Step, analyze_laravel, cargo_clippy, cargo_cpd,
-    cargo_fmt, cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test, cargo_test_list,
-    changed_files_since, clear_last_failed, cpd_summary, diagnose, failure_detail,
+    CheckFormat, CommandOutput, Finding, Format, Report, Step, analyze_laravel, cargo_clippy,
+    cargo_cpd, cargo_fmt, cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test,
+    cargo_test_list, changed_files_since, clear_last_failed, cpd_summary, diagnose, failure_detail,
     has_laravel_dependency, last_failed_packages, load_checks, nextest_available, packages_for,
     record_last_failed, run_with_env, snapshot, summarize_crucible_json,
 };
@@ -320,23 +320,25 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
                         report.steps.push(step);
                     }
                     Ok(findings) => {
-                        let mut detail = findings
-                            .iter()
-                            .take(20)
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join("\n");
+                        let findings = findings
+                            .into_iter()
+                            .map(|finding| Finding {
+                                rule: finding.rule.to_string(),
+                                file: finding.file.display().to_string(),
+                                line: finding.line,
+                                message: finding.message,
+                                severity: "error".to_string(),
+                            })
+                            .collect::<Vec<_>>();
 
-                        if findings.len() > 20 {
-                            detail.push_str("\n...");
-                        }
-
-                        report.steps.push(Step::failed(
+                        let mut step = Step::failed(
                             "laravel",
                             Some(1),
-                            format!("{} finding(s)\n{detail}", findings.len()),
+                            format!("{} finding(s)", findings.len()),
                             duration,
-                        ));
+                        );
+                        step.findings = findings;
+                        report.steps.push(step);
                     }
                     Err(error) => report.steps.push(Step::error(
                         "laravel",
@@ -494,19 +496,25 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
                 }
             }
             CheckFormat::CrucibleJson => {
+                let findings = summarize_crucible_json(&output.stdout);
+
                 if output.success() {
-                    match summarize_crucible_json(&output.stdout) {
-                        Some((0, _)) => {
+                    match findings {
+                        Some(findings) if findings.is_empty() => {
                             let mut step = Step::passed(check.name, output.exit_code, duration);
                             step.detail = Some("no findings".to_string());
                             report.steps.push(step);
                         }
-                        Some((count, detail)) => report.steps.push(Step::failed(
-                            check.name,
-                            output.exit_code,
-                            format!("{count} finding(s)\n{detail}"),
-                            duration,
-                        )),
+                        Some(findings) => {
+                            let mut step = Step::failed(
+                                check.name,
+                                output.exit_code,
+                                format!("{} finding(s)", findings.len()),
+                                duration,
+                            );
+                            step.findings = findings;
+                            report.steps.push(step);
+                        }
                         None => report.steps.push(Step::error(
                             check.name,
                             "expected a crucible-json schema_version 1 document",
@@ -514,14 +522,24 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
                         )),
                     }
                 } else {
-                    report.steps.push(Step::failed(
-                        check.name,
-                        output.exit_code,
-                        summarize_crucible_json(&output.stdout)
-                            .map(|(count, detail)| format!("{count} finding(s)\n{detail}"))
-                            .unwrap_or_else(|| failure_detail(&output)),
-                        duration,
-                    ));
+                    match findings {
+                        Some(findings) => {
+                            let mut step = Step::failed(
+                                check.name,
+                                output.exit_code,
+                                format!("{} finding(s)", findings.len()),
+                                duration,
+                            );
+                            step.findings = findings;
+                            report.steps.push(step);
+                        }
+                        None => report.steps.push(Step::failed(
+                            check.name,
+                            output.exit_code,
+                            failure_detail(&output),
+                            duration,
+                        )),
+                    }
                 }
             }
         }

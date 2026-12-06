@@ -133,8 +133,9 @@ duplicate its rules. The same `--changed` ref is passed to cpd, so both tools fi
 change while cpd still matches against the whole project.
 
 `laravel` is the first framework-aware check. It currently finds a route handler that is not a
-function in the project, and a `METHOD /uri` registered twice. It is syntax-level and
-experimental: it does not replace Clippy, and it needs the project to depend on `laravel-rust`.
+function in the project, a `METHOD /uri` registered twice, and a `.rs` file under `src/` that no
+`mod` line reaches. It is syntax-level and experimental: it does not replace Clippy, and it needs
+the project to depend on `laravel-rust`.
 
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.
@@ -181,6 +182,10 @@ outcomes, exit codes and durations:
 | `sarif` | Code scanning | SARIF 2.1.0, one result per failed or errored step |
 | `ndjson` | A stream | One versioned event per line: run, step, summary |
 | `pdf` | Print or archive | A plain, deterministic PDF using the built-in Courier font |
+
+Findings are structured data: `rule`, `file`, `line`, `message`, `severity`. The `agent` format
+adds one `FINDING` line per finding; JSON carries the array; SARIF maps each finding to a physical
+location; JUnit includes it in the failure text; PDF prints it.
 
 Exit codes:
 
@@ -274,6 +279,7 @@ The decisions live in `DESIGN.md`:
 - **D-016** — coverage and mutation are external checks, not engines.
 - **D-017** — the Laravel check is the first in-process syntax pass.
 - **D-018** — tools wire in through Cargo metadata and a process contract.
+- **D-019** — a finding is structured data.
 
 ## 10. Current limits and next decisions
 

@@ -5,6 +5,8 @@ use anyhow::{Context, Result, bail};
 use cargo_metadata::MetadataCommand;
 use serde::Deserialize;
 
+use crate::report::Finding;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckFormat {
     /// The command's exit status is the whole contract.
@@ -120,30 +122,35 @@ struct CrucibleCheckFinding {
     #[serde(default)]
     line: usize,
     message: String,
+    #[serde(default = "default_severity")]
+    severity: String,
 }
 
-/// A one-line-per-finding summary of a `crucible-json` document.
-pub fn summarize_crucible_json(stdout: &str) -> Option<(usize, String)> {
+fn default_severity() -> String {
+    "error".to_string()
+}
+
+/// The findings of a `crucible-json` document.
+pub fn summarize_crucible_json(stdout: &str) -> Option<Vec<Finding>> {
     let report: CrucibleCheckReport = serde_json::from_str(stdout).ok()?;
 
     if report.schema_version != 1 {
         return None;
     }
 
-    let detail = report
-        .findings
-        .iter()
-        .take(20)
-        .map(|finding| {
-            format!(
-                "{}:{} {}: {}",
-                finding.file, finding.line, finding.rule, finding.message
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    Some((report.findings.len(), detail))
+    Some(
+        report
+            .findings
+            .into_iter()
+            .map(|finding| Finding {
+                rule: finding.rule,
+                file: finding.file,
+                line: finding.line,
+                message: finding.message,
+                severity: finding.severity,
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -196,9 +203,12 @@ changed = true
             ]
         }"#;
 
-        let (count, detail) = summarize_crucible_json(stdout).expect("summary");
-        assert_eq!(1, count);
-        assert!(detail.contains("src/routes.rs:12 route-handler: missing"));
+        let findings = summarize_crucible_json(stdout).expect("findings");
+        assert_eq!(1, findings.len());
+        assert_eq!("route-handler", findings[0].rule);
+        assert_eq!("src/routes.rs", findings[0].file);
+        assert_eq!(12, findings[0].line);
+        assert_eq!("error", findings[0].severity);
     }
 
     #[test]

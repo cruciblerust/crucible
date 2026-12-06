@@ -14,8 +14,8 @@ pub use checks::{CheckFormat, ExternalCheck, load as load_checks, summarize_cruc
 pub use command::{CommandOutput, run, run_with_env};
 pub use cpd::summarize as cpd_summary;
 pub use doctor::diagnose;
-pub use laravel::{Finding, analyze as analyze_laravel, has_laravel_dependency};
-pub use report::{Format, Outcome, Report, Step};
+pub use laravel::{Finding as LaravelFinding, analyze as analyze_laravel, has_laravel_dependency};
+pub use report::{Finding, Format, Outcome, Report, Step};
 pub use runner::{
     cargo_clippy, cargo_cpd, cargo_fmt, cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test,
     cargo_test_list, failure_detail, nextest_args, nextest_available,

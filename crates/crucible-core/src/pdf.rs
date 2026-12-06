@@ -102,6 +102,13 @@ fn build_lines(report: &Report) -> Vec<String> {
                 lines.push(format!("  {line}"));
             }
         }
+
+        for finding in &step.findings {
+            lines.push(format!(
+                "  {} {}:{} {}: {}",
+                finding.severity, finding.file, finding.line, finding.rule, finding.message
+            ));
+        }
     }
 
     lines.push(String::new());

@@ -42,6 +42,10 @@ cargo crucible [OPTIONS] [FILTER]
 | `ndjson` | One versioned event per line: run, step, summary |
 | `pdf` | A plain, deterministic PDF report using the built-in Courier font |
 
+Findings are structured data: `rule`, `file`, `line`, `message`, `severity`. The `agent` format
+adds one `FINDING` line per finding; JSON carries the array; SARIF maps each finding to a physical
+location; JUnit includes it in the failure text; PDF prints it.
+
 All formats carry the same facts and the same exit code. The file writers are meant for
 redirection:
 
@@ -167,8 +171,9 @@ opt-in. Checks run after the tests and add a step to the same report.
 and `cargo mutants` as checks. They are opt-in and can be much slower than the tests themselves.
 
 `laravel` is the first framework-aware check. It currently finds a route handler that is not a
-function in the project, and a `METHOD /uri` registered twice. It is syntax-level and
-experimental: it does not replace Clippy, and it needs the project to depend on `laravel-rust`.
+function in the project, a `METHOD /uri` registered twice, and a `.rs` file under `src/` that no
+`mod` line reaches. It is syntax-level and experimental: it does not replace Clippy, and it needs
+the project to depend on `laravel-rust`.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's

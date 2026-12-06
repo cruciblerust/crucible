@@ -1,6 +1,7 @@
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -62,6 +63,20 @@ impl Outcome {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Finding {
+    pub rule: String,
+    pub file: String,
+    pub line: usize,
+    pub message: String,
+    #[serde(default = "default_severity")]
+    pub severity: String,
+}
+
+fn default_severity() -> String {
+    "error".to_string()
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Step {
     pub name: String,
@@ -70,6 +85,8 @@ pub struct Step {
     pub exit_code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Finding>,
     pub duration_ms: u128,
 }
 
@@ -80,6 +97,7 @@ impl Step {
             outcome: Outcome::Passed,
             exit_code,
             detail: None,
+            findings: Vec::new(),
             duration_ms,
         }
     }
@@ -95,6 +113,7 @@ impl Step {
             outcome: Outcome::Failed,
             exit_code,
             detail: Some(detail.into()),
+            findings: Vec::new(),
             duration_ms,
         }
     }
@@ -105,6 +124,7 @@ impl Step {
             outcome: Outcome::Error,
             exit_code: None,
             detail: Some(detail.into()),
+            findings: Vec::new(),
             duration_ms,
         }
     }
@@ -115,6 +135,7 @@ impl Step {
             outcome: Outcome::Skipped,
             exit_code: None,
             detail: Some(detail.into()),
+            findings: Vec::new(),
             duration_ms,
         }
     }
@@ -223,6 +244,14 @@ impl Report {
                     let _ = writeln!(out, "  {line}");
                 }
             }
+
+            for finding in &step.findings {
+                let _ = writeln!(
+                    out,
+                    "  {} {}:{} {}: {}",
+                    finding.severity, finding.file, finding.line, finding.rule, finding.message
+                );
+            }
         }
 
         let _ = writeln!(out, "\nresult: {}", self.summary());
@@ -250,6 +279,18 @@ impl Report {
             }
 
             let _ = writeln!(out);
+
+            for finding in &step.findings {
+                let _ = writeln!(
+                    out,
+                    "FINDING rule={} file={} line={} severity={} message=\"{}\"",
+                    escape(&finding.rule),
+                    escape(&finding.file),
+                    finding.line,
+                    escape(&finding.severity),
+                    escape(&finding.message),
+                );
+            }
         }
 
         let _ = writeln!(out, "SUMMARY {}", self.summary());
@@ -326,12 +367,23 @@ impl Report {
         }
 
         for step in &self.steps {
+            if step.detail.is_some() || !step.findings.is_empty() {
+                let _ = writeln!(out, "\n### {}\n", step.name);
+            }
+
             if let Some(detail) = &step.detail {
                 let fence = code_fence(detail);
-                let _ = writeln!(out, "\n### {}\n", step.name);
                 let _ = writeln!(out, "{fence}text");
                 let _ = writeln!(out, "{detail}");
                 let _ = writeln!(out, "{fence}");
+            }
+
+            for finding in &step.findings {
+                let _ = writeln!(
+                    out,
+                    "- **{}** `{}:{}` — {}",
+                    finding.rule, finding.file, finding.line, finding.message
+                );
             }
         }
 
@@ -421,22 +473,27 @@ impl Report {
                         time,
                     );
 
-                    match &step.detail {
-                        Some(detail) => {
-                            let _ = writeln!(
-                                out,
-                                r#"      <{tag} message="{}">{}</{tag}>"#,
-                                xml_attr(&message),
-                                xml_text(detail),
-                            );
+                    let mut detail = step.detail.clone().unwrap_or_default();
+                    for finding in &step.findings {
+                        if !detail.is_empty() {
+                            detail.push('\n');
                         }
-                        None => {
-                            let _ = writeln!(
-                                out,
-                                r#"      <{tag} message="{}"/>"#,
-                                xml_attr(&message),
-                            );
-                        }
+                        detail.push_str(&format!(
+                            "{}:{} {}: {}",
+                            finding.file, finding.line, finding.rule, finding.message
+                        ));
+                    }
+
+                    if detail.is_empty() {
+                        let _ =
+                            writeln!(out, r#"      <{tag} message="{}"/>"#, xml_attr(&message),);
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            r#"      <{tag} message="{}">{}</{tag}>"#,
+                            xml_attr(&message),
+                            xml_text(&detail),
+                        );
                     }
 
                     let _ = writeln!(out, "    </testcase>");
@@ -452,8 +509,31 @@ impl Report {
 
     fn sarif(&self) -> String {
         let mut results = Vec::new();
+        let mut finding_rules = BTreeSet::new();
 
         for step in &self.steps {
+            if !step.findings.is_empty() {
+                for finding in &step.findings {
+                    finding_rules.insert(finding.rule.clone());
+                    results.push(serde_json::json!({
+                        "ruleId": &finding.rule,
+                        "level": &finding.severity,
+                        "message": { "text": &finding.message },
+                        "locations": [{
+                            "physicalLocation": {
+                                "artifactLocation": { "uri": &finding.file },
+                                "region": { "startLine": finding.line }
+                            }
+                        }],
+                        "properties": {
+                            "step": &step.name,
+                            "severity": &finding.severity
+                        }
+                    }));
+                }
+                continue;
+            }
+
             if !step.outcome.is_failure() {
                 continue;
             }
@@ -493,6 +573,30 @@ impl Report {
             }));
         }
 
+        let mut rules = vec![
+            serde_json::json!({
+                "id": "crucible/failed-step",
+                "name": "FailedStep",
+                "shortDescription": { "text": "A Crucible step failed." },
+                "helpUri": "https://github.com/cruciblerust/crucible"
+            }),
+            serde_json::json!({
+                "id": "crucible/error-step",
+                "name": "ErrorStep",
+                "shortDescription": { "text": "A Crucible step could not run." },
+                "helpUri": "https://github.com/cruciblerust/crucible"
+            }),
+        ];
+
+        for rule in finding_rules {
+            rules.push(serde_json::json!({
+                "id": rule,
+                "name": rule,
+                "shortDescription": { "text": "A Crucible finding." },
+                "helpUri": "https://github.com/cruciblerust/crucible"
+            }));
+        }
+
         let document = serde_json::json!({
             "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
             "version": "2.1.0",
@@ -501,20 +605,7 @@ impl Report {
                     "driver": {
                         "name": "cargo-crucible",
                         "informationUri": "https://github.com/cruciblerust/crucible",
-                        "rules": [
-                            {
-                                "id": "crucible/failed-step",
-                                "name": "FailedStep",
-                                "shortDescription": { "text": "A Crucible step failed." },
-                                "helpUri": "https://github.com/cruciblerust/crucible"
-                            },
-                            {
-                                "id": "crucible/error-step",
-                                "name": "ErrorStep",
-                                "shortDescription": { "text": "A Crucible step could not run." },
-                                "helpUri": "https://github.com/cruciblerust/crucible"
-                            }
-                        ]
+                        "rules": rules
                     }
                 },
                 "results": results,
@@ -576,6 +667,10 @@ impl Report {
 
             if let Some(detail) = &step.detail {
                 value["detail"] = serde_json::json!(detail);
+            }
+
+            if !step.findings.is_empty() {
+                value["findings"] = serde_json::json!(&step.findings);
             }
 
             let _ = writeln!(
@@ -791,6 +886,47 @@ mod tests {
                 .as_array()
                 .expect("results")
                 .len()
+        );
+    }
+
+    #[test]
+    fn findings_are_structured_in_every_writer() {
+        let mut step = Step::failed("laravel", Some(1), "1 finding(s)", 2);
+        step.findings.push(Finding {
+            rule: "route-handler".to_string(),
+            file: "src/routes.rs".to_string(),
+            line: 12,
+            message: "missing handler".to_string(),
+            severity: "error".to_string(),
+        });
+        let report = report(vec![step]);
+
+        let json: serde_json::Value =
+            serde_json::from_str(&report.render(Format::Json)).expect("json");
+        assert_eq!("route-handler", json["steps"][0]["findings"][0]["rule"]);
+
+        let agent = report.render(Format::Agent);
+        assert!(agent.contains("FINDING rule=route-handler file=src/routes.rs line=12"));
+
+        let sarif = report.render(Format::Sarif);
+        let sarif: serde_json::Value = serde_json::from_str(&sarif).expect("sarif");
+        assert_eq!("route-handler", sarif["runs"][0]["results"][0]["ruleId"]);
+        assert_eq!(
+            "src/routes.rs",
+            sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
+                ["uri"]
+        );
+
+        assert!(
+            report
+                .render(Format::Markdown)
+                .contains("- **route-handler**")
+        );
+        assert!(report.render(Format::Junit).contains("route-handler"));
+        assert!(
+            report
+                .render(Format::Human)
+                .contains("src/routes.rs:12 route-handler")
         );
     }
 

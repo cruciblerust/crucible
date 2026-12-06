@@ -197,10 +197,11 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 ### D-017: the Laravel check is the first in-process syntax pass
 
 `--check laravel` is the seed of the framework-aware engine. It uses `syn` to index the project
-and requires a `laravel-rust` dependency. Today it checks two things: a route handler that is not
-a function in the project, and a `METHOD /uri` registered twice. Findings fail the step and go
-into the same report. For a project with `laravel-rust`, the pass is the default when `--check`
-is omitted; no external tool is required.
+and requires a `laravel-rust` dependency. Today it checks three things: a route handler that is
+not a function in the project, a `METHOD /uri` registered twice, and a `.rs` file under `src/`
+that no `mod` line reaches. Findings fail the step and go into the same report. For a project
+with `laravel-rust`, the pass is the default when `--check` is omitted; no external tool is
+required.
 
 This is deliberately syntax-level. It is not a Clippy replacement, does not compile or expand
 macros, and does not claim type-aware framework analysis. The next rules — route registration,
@@ -223,4 +224,15 @@ third-party tool uses the same table.
 
 Rejected for now: a Rust dylib/ABI plugin system, a shared plugin crate, and a second config
 language. All three add coupling or a parser without improving the process contract.
+
+### D-019: a finding is structured data
+
+A `Finding` is `rule`, `file`, `line`, `message` and `severity`, not a line of text. The Laravel
+pass and a `crucible-json` check populate it; the report writers share it. `agent` emits a
+`FINDING` line, JSON carries the array, SARIF maps each finding to a physical location, JUnit
+includes it in the failure text, PDF prints it, and human output keeps it readable.
+
+This is the shared shape for a tool that wants to say more than “this step failed” without
+sharing a Rust type. The process contract at D-018 is still the boundary; the fields are the
+interchange vocabulary.
 

@@ -4,7 +4,7 @@
 //! are enough to catch a missing handler and an invalid `#[laravel::test]`
 //! shape without reimplementing the compiler or Clippy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use cargo_metadata::MetadataCommand;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprMethodCall, ItemFn, Lit};
+use syn::{Expr, ExprMethodCall, Item, ItemFn, ItemMod, Lit};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
@@ -49,6 +49,8 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
         let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
         findings.extend(analyze_parsed(&parsed, &relative));
     }
+
+    findings.extend(orphan_modules(root)?);
 
     findings.sort_by(|left, right| {
         left.file
@@ -210,6 +212,137 @@ fn path_string(path: &syn::Path) -> String {
         .join("::")
 }
 
+/// A `.rs` file under `src/` that no `mod` declaration reaches. Rust skips it
+/// without a warning, which is exactly the class of bug the framework docs
+/// call out.
+pub fn orphan_modules(root: &Path) -> Result<Vec<Finding>> {
+    let src = root.join("src");
+    if !src.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let mut reachable = BTreeSet::new();
+    for entry in ["lib.rs", "main.rs"] {
+        let path = src.join(entry);
+        if path.is_file() {
+            mark_module_file(&path, root, &mut reachable)?;
+        }
+    }
+
+    if reachable.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut findings = Vec::new();
+    for file in rust_files(&src)? {
+        let relative = file.strip_prefix(root).unwrap_or(&file);
+
+        if relative.starts_with("src/bin")
+            || relative == Path::new("src/lib.rs")
+            || relative == Path::new("src/main.rs")
+            || reachable.contains(&file)
+        {
+            continue;
+        }
+
+        findings.push(Finding {
+            rule: "orphan-module",
+            file: relative.to_path_buf(),
+            line: 1,
+            message: "no `mod` line reaches this file; Rust skips it without a warning".to_string(),
+        });
+    }
+
+    Ok(findings)
+}
+
+fn mark_module_file(path: &Path, root: &Path, reachable: &mut BTreeSet<PathBuf>) -> Result<()> {
+    if !reachable.insert(path.to_path_buf()) {
+        return Ok(());
+    }
+
+    let source =
+        fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
+    let parsed =
+        syn::parse_file(&source).with_context(|| format!("could not parse {}", path.display()))?;
+
+    let parent = path.parent().unwrap_or(root);
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("");
+    let directory = if matches!(stem, "lib" | "main" | "mod") {
+        parent.to_path_buf()
+    } else {
+        parent.join(stem)
+    };
+
+    collect_modules(&parsed.items, &directory, root, reachable)
+}
+
+fn collect_modules(
+    items: &[Item],
+    directory: &Path,
+    root: &Path,
+    reachable: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
+    for item in items {
+        let Item::Mod(module) = item else {
+            continue;
+        };
+
+        let name = module.ident.to_string();
+
+        if let Some((_, inline)) = &module.content {
+            collect_modules(inline, &directory.join(&name), root, reachable)?;
+            continue;
+        }
+
+        if let Some(path) = module_path_attribute(module, directory) {
+            if path.is_file() {
+                mark_module_file(&path, root, reachable)?;
+                continue;
+            }
+        }
+
+        let flat = directory.join(format!("{name}.rs"));
+        let nested = directory.join(&name).join("mod.rs");
+
+        if flat.is_file() {
+            mark_module_file(&flat, root, reachable)?;
+        } else if nested.is_file() {
+            mark_module_file(&nested, root, reachable)?;
+        }
+    }
+
+    Ok(())
+}
+
+fn module_path_attribute(module: &ItemMod, directory: &Path) -> Option<PathBuf> {
+    for attribute in &module.attrs {
+        if !attribute.path().is_ident("path") {
+            continue;
+        }
+
+        if let syn::Meta::NameValue(value) = &attribute.meta {
+            if let syn::Expr::Lit(literal) = &value.value {
+                if let Lit::Str(path) = &literal.lit {
+                    return Some(directory.join(path.value()));
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn rust_files(directory: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    walk(directory, directory, &mut files)?;
+    files.retain(|path| path.extension().and_then(|extension| extension.to_str()) == Some("rs"));
+    Ok(files)
+}
+
 fn source_files(root: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
 
@@ -256,6 +389,10 @@ impl std::fmt::Display for Finding {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
     use super::*;
 
     fn findings(source: &str) -> Vec<Finding> {
@@ -305,5 +442,20 @@ mod tests {
                 .iter()
                 .any(|finding| finding.rule == "duplicate-route")
         );
+    }
+
+    #[test]
+    fn a_file_no_mod_line_reaches_is_an_orphan() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::write(root.join("src/main.rs"), "mod declared;\nfn main() {}\n").expect("main");
+        fs::write(root.join("src/declared.rs"), "pub fn declared() {}\n").expect("declared");
+        fs::write(root.join("src/orphan.rs"), "pub fn orphan() {}\n").expect("orphan");
+
+        let findings = orphan_modules(root).expect("orphans");
+        assert_eq!(1, findings.len());
+        assert_eq!("orphan-module", findings[0].rule);
+        assert_eq!(Path::new("src/orphan.rs"), findings[0].file);
     }
 }
