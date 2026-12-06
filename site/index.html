@@ -423,7 +423,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
           <tr><th>Option</th><th>Meaning</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>--format</code></td><td>Human, agent, JSON, Markdown, JUnit, SARIF or NDJSON. Default: human; for example <code>--format agent</code>.</td></tr>
+          <tr><td><code>--format</code></td><td>Human, agent, JSON, Markdown, JUnit, SARIF, NDJSON or PDF. Default: human; for example <code>--format agent</code>.</td></tr>
           <tr><td><code>--executor</code></td><td><code>auto</code>, <code>cargo</code> or <code>nextest</code>. Default: auto, which uses nextest when installed.</td></tr>
           <tr><td><code>--retries</code></td><td>Retry failing tests N times; needs nextest, for example <code>--retries 2</code>.</td></tr>
           <tr><td><code>--shard</code></td><td>Run the Mth of N hash-stable shards; needs nextest, for example <code>--shard 1/4</code>.</td></tr>
@@ -445,9 +445,8 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
     <div class="eyebrow reveal">Reports</div>
     <h2 class="reveal">The run is the report</h2>
     <p class="section-lead reveal">
-      One <code class="inline">Report</code> is rendered seven ways today: terminal, agent, JSON,
-      Markdown, JUnit, SARIF and NDJSON. They carry the same steps, outcomes and exit code. PDF is
-      the remaining writer.
+      One <code class="inline">Report</code> is rendered eight ways today: terminal, agent, JSON,
+      Markdown, JUnit, SARIF, NDJSON and PDF. They carry the same steps, outcomes and exit code.
     </p>
     <div class="table-scroll reveal">
       <table class="options-table">
@@ -462,7 +461,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
           <tr><td><code>junit.xml</code></td><td>today</td><td>CI test tabs and pull-request annotations: <code>--format junit</code>.</td></tr>
           <tr><td><code>report.sarif</code></td><td>today</td><td>Code scanning and code-scanning alerts: <code>--format sarif</code>.</td></tr>
           <tr><td><code>events.ndjson</code></td><td>today</td><td>A versioned run, step and summary stream: <code>--format ndjson</code>.</td></tr>
-          <tr><td><code>report.pdf</code></td><td>planned</td><td>A run report to print or archive.</td></tr>
+          <tr><td><code>report.pdf</code></td><td>today</td><td>A plain, deterministic report to print or archive: <code>--format pdf</code>.</td></tr>
         </tbody>
       </table>
     </div>
@@ -478,10 +477,10 @@ cargo crucible --format json &gt; report.json</code></pre>
         <p><code class="inline">--changed</code> reads the working tree; <code class="inline">--changed=main</code> selects since a branch, so a pull request can use the same command.</p>
       </div>
       <div>
-        <h3>PDF is a writer, not a claim</h3>
-        <p>There is no PDF writer yet. The report already has the data a writer needs — command,
-        changed files, packages, each step's outcome, exit code, duration and detail — so the
-        remaining PDF format is an output decision, not new test semantics.</p>
+        <h3>PDF stays plain</h3>
+        <p>The PDF writer uses the built-in Courier font and A4 pages: no timestamp, no random
+        identifier, no font files and no PDF crate. The same report produces the same bytes. Text
+        outside ASCII becomes <code class="inline">?</code>, never silently disappears.</p>
       </div>
     </div>
 
@@ -552,11 +551,11 @@ a clone at src/cart.rs:41
     <div class="features" style="margin-top:24px">
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy</code>, seven formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
+        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>
-        <div><h3>Next</h3><p>The <code class="inline">crucible-laravel</code> adapter, the PDF writer, and coverage/mutation integrations.</p></div>
+        <div><h3>Next</h3><p>The <code class="inline">crucible-laravel</code> adapter and coverage/mutation integrations.</p></div>
       </div>
     </div>
   </div>
@@ -572,7 +571,7 @@ a clone at src/cart.rs:41
       </svg>
       <div>
         <p class="support-lead">Crucible for Rust has <strong>zero donors</strong>. It is researched, written and maintained by one person, in spare time, and given away under MIT — like <a href="https://www.cruciblephp.com">Crucible PHP</a> and <a href="https://github.com/cruciblerust/cpd">cargo-cpd</a> before it.</p>
-        <p>If it saved you a run, found the package a change broke, or gave your agents one report instead of three — a donation pays for the next round of harness runs, the <code class="inline">crucible-laravel</code> adapter and the PDF writer. Open Collective is best for companies: it issues invoices and keeps the budget public. A single donation tells me the work is worth continuing.</p>
+        <p>If it saved you a run, found the package a change broke, or gave your agents one report instead of three — a donation pays for the next round of harness runs, the <code class="inline">crucible-laravel</code> adapter and the coverage/mutation integrations. Open Collective is best for companies: it issues invoices and keeps the budget public. A single donation tells me the work is worth continuing.</p>
         <div class="cta cta--left">
           <a class="btn btn--primary" href="https://opencollective.com/crucible-free-software"><svg class="btn-heart" aria-hidden="true"><use href="#icon-heart"/></svg>Donate on Open Collective</a>
           <a class="btn btn--ghost notranslate" href="https://github.com/sponsors/lucianofedericopereira">GitHub Sponsors</a>

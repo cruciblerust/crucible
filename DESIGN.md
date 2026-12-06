@@ -147,3 +147,17 @@ nextest's `hash:M/N` partition, which is stable when tests are added. `--list` s
 The report's shape does not change: the executor is a label and the same `tests` step. The
 execution contract is nextest's; the report, selection and exit code stay Crucible's.
 
+### D-013: the PDF is a deterministic, dependency-free report view
+
+`--format pdf` writes a plain A4 PDF with the built-in Courier font. It carries the same command,
+selection, executor, changed/related files, packages, steps and result as every other reader.
+There is no timestamp, no random identifier and no external font or PDF crate, so the same report
+produces the same bytes.
+
+The text is ASCII with WinAnsi-safe fallbacks for common punctuation; a character outside that
+set becomes `?` rather than silently disappearing. A richer PDF with embedded fonts and full
+Unicode is a separate decision if the report needs it.
+
+Rejected for now: a PDF crate. It adds a dependency and a release surface for a document that is
+a table of text; the built-in font and a small writer cover the run report.
+

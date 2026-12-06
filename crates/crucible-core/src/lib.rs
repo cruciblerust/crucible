@@ -1,5 +1,6 @@
 pub mod command;
 pub mod cpd;
+pub mod pdf;
 pub mod report;
 pub mod runner;
 pub mod selection;

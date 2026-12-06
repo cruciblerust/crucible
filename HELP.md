@@ -15,7 +15,7 @@ cargo crucible [OPTIONS] [FILTER]
 
 | Option | Meaning |
 |---|---|
-| `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson>` | Output format. Default: `human`. |
+| `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson\|pdf>` | Output format. Default: `human`. |
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
@@ -38,6 +38,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `junit` | JUnit XML, one test case per step |
 | `sarif` | SARIF 2.1.0, one result per failed or errored step |
 | `ndjson` | One versioned event per line: run, step, summary |
+| `pdf` | A plain, deterministic PDF report using the built-in Courier font |
 
 All formats carry the same facts and the same exit code. The file writers are meant for
 redirection:
@@ -47,6 +48,7 @@ cargo crucible --format markdown > report.md
 cargo crucible --format junit > junit.xml
 cargo crucible --format sarif > report.sarif
 cargo crucible --format ndjson > events.ndjson
+cargo crucible --format pdf > report.pdf
 ```
 
 `--list` supports only `human`, `agent` and `json`; a listing is not a run.

@@ -81,6 +81,7 @@ enum OutputFormat {
     Junit,
     Sarif,
     Ndjson,
+    Pdf,
 }
 
 impl From<OutputFormat> for Format {
@@ -93,6 +94,7 @@ impl From<OutputFormat> for Format {
             OutputFormat::Junit => Format::Junit,
             OutputFormat::Sarif => Format::Sarif,
             OutputFormat::Ndjson => Format::Ndjson,
+            OutputFormat::Pdf => Format::Pdf,
         }
     }
 }

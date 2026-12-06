@@ -11,6 +11,7 @@ pub enum Format {
     Junit,
     Sarif,
     Ndjson,
+    Pdf,
 }
 
 impl Format {
@@ -23,6 +24,7 @@ impl Format {
             Self::Junit => "junit",
             Self::Sarif => "sarif",
             Self::Ndjson => "ndjson",
+            Self::Pdf => "pdf",
         }
     }
 }
@@ -46,7 +48,7 @@ impl Outcome {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Passed => "passed",
             Self::Failed => "failed",
@@ -160,6 +162,7 @@ impl Report {
             Format::Junit => self.junit(),
             Format::Sarif => self.sarif(),
             Format::Ndjson => self.ndjson(),
+            Format::Pdf => crate::pdf::render(self),
         }
     }
 
@@ -588,7 +591,7 @@ impl Report {
         out
     }
 
-    fn status_word(&self) -> &'static str {
+    pub(crate) fn status_word(&self) -> &'static str {
         match self.exit_code() {
             0 => "passed",
             1 => "failed",
@@ -596,7 +599,7 @@ impl Report {
         }
     }
 
-    fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> String {
         let failed = self
             .steps
             .iter()

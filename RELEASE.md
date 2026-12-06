@@ -20,10 +20,12 @@
   one-line summary; an unknown schema falls back to the raw tail. cpd owns the detector.
 - `--executor auto|cargo|nextest` uses nextest when installed; `--retries` and `--shard` are
   nextest options. The report names the executor and keeps the same `tests` step.
-- D-007 through D-012 record the decisions. The PDF writer remains open.
-- Twenty-three tests cover the renderers, escaping, exit codes, selection, last-failed state,
-  cpd summary parsing, nextest arguments and CLI argument handling; fmt, clippy and the
-  workspace tests are clean.
+- `--format pdf` writes a plain, deterministic A4 report with the built-in Courier font: no
+  timestamps, random identifiers, font files or PDF crate.
+- D-007 through D-013 record the decisions.
+- Twenty-six tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
+  last-failed state, cpd summary parsing, nextest arguments and CLI argument handling; fmt,
+  clippy and the workspace tests are clean.
 
 ## v0.1.0 — 2026-12-06
 

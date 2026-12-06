@@ -125,6 +125,7 @@ outcomes, exit codes and durations:
 | `junit` | CI | JUnit XML, one test case per step |
 | `sarif` | Code scanning | SARIF 2.1.0, one result per failed or errored step |
 | `ndjson` | A stream | One versioned event per line: run, step, summary |
+| `pdf` | Print or archive | A plain, deterministic PDF using the built-in Courier font |
 
 Exit codes:
 
@@ -152,11 +153,12 @@ cargo crucible --format markdown > report.md
 cargo crucible --format junit > junit.xml
 cargo crucible --format sarif > report.sarif
 cargo crucible --format ndjson > events.ndjson
+cargo crucible --format pdf > report.pdf
 ```
 
 `--list` is a listing, not a run, so it supports `human`, `agent` and `json`; the file writers
-are for a completed report. A PDF writer is the remaining format, and it needs its own
-layout/dependency decision.
+are for a completed report. The PDF is plain Courier text on A4 pages, with no timestamps and no
+external font or PDF dependency, so the same report produces the same bytes.
 
 ## 7. Laravel for Rust
 
@@ -211,13 +213,13 @@ The decisions live in `DESIGN.md`:
 - **D-010** — related files and the last failed run are selections too.
 - **D-011** — cpd stays the detector; Crucible reads its versioned JSON.
 - **D-012** — nextest is an executor, not a second report.
+- **D-013** — the PDF is a deterministic, dependency-free report view.
 
 ## 10. Current limits and next decisions
 
 Not yet:
 
 - the Laravel for Rust adapter;
-- a PDF report writer;
 - test-level impact selection (the package is the unit);
 - a custom harness or a `#[crucible::test]` dialect.
 
