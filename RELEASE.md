@@ -22,7 +22,7 @@
 - Two `#[command("name")]` functions with the same name are reported as `duplicate-command`.
 - Literal `extends`, `include`, `import` and `from` template targets must resolve to a file under
   `resources/views`; `ignore missing` is respected.
-- Sixty-three tests, fmt, clippy and the workspace suite are clean.
+- Sixty-four tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06

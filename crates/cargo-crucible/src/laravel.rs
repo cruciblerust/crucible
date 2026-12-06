@@ -688,20 +688,51 @@ fn template_targets(text: &str) -> Vec<(String, usize)> {
     let mut targets = Vec::new();
     let mut cursor = 0;
 
-    while let Some(relative) = text[cursor..].find("{%") {
-        let start = cursor + relative;
+    loop {
+        let tag = text[cursor..]
+            .find("{%")
+            .map(|index| (cursor + index, false));
+        let comment = text[cursor..]
+            .find("{#")
+            .map(|index| (cursor + index, true));
+
+        let (start, is_comment) = match (tag, comment) {
+            (Some(tag), Some(comment)) if comment.0 < tag.0 => comment,
+            (Some(tag), _) => tag,
+            (None, Some(comment)) => comment,
+            (None, None) => break,
+        };
+
+        if is_comment {
+            let Some(end) = text[start + 2..].find("#}") else {
+                break;
+            };
+            cursor = start + 2 + end + 2;
+            continue;
+        }
+
         let Some(end_relative) = text[start + 2..].find("%}") else {
             break;
         };
         let end = start + 2 + end_relative;
         let tag = text[start + 2..end].trim().trim_matches('-').trim();
         let line = text[..start].bytes().filter(|byte| *byte == b'\n').count() + 1;
+        cursor = end + 2;
+
+        if tag == "raw" {
+            let Some(rest) = text
+                .get(cursor..)
+                .and_then(|rest| rest.find("{% endraw %}"))
+            else {
+                break;
+            };
+            cursor += rest + "{% endraw %}".len();
+            continue;
+        }
 
         if let Some(target) = template_target(tag) {
             targets.push((target, line));
         }
-
-        cursor = end + 2;
     }
 
     targets
@@ -1531,6 +1562,17 @@ laravel-rust = "0.2"
             ],
             targets
         );
+    }
+
+    #[test]
+    fn template_comments_and_raw_blocks_are_skipped() {
+        let targets = template_targets(
+            "{# {% include \"old.missing\" %} #}\n\
+             {% raw %}{% include \"example.missing\" %}{% endraw %}\n\
+             {% include \"real.missing\" %}",
+        );
+
+        assert_eq!(vec![("real.missing".to_string(), 3)], targets);
     }
 
     #[test]

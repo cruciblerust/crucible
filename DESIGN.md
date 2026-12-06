@@ -197,22 +197,27 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 ### D-017: the Laravel check is the first in-process syntax pass
 
 `--check laravel` is the seed of the framework-aware engine. It uses `syn` to index the project
-and requires a `laravel-rust` dependency. Today it checks nine things: a route handler that is
-not a function in the project, a `METHOD /uri` registered twice (parameter names are normalized,
-and `any` conflicts with every method), a `.rs` file under `src/` that no
-`mod` line reaches, a public CRUD handler in `http::handlers` that no route or `resource!`
-registers, a route file whose `routes` function no `app.routes(...)` call registers, a template
-route string (`route("module::handler")`) that does not resolve to a function, and a `view("name")`
-string with no matching file under `resources/views`, two `#[command("name")]` functions with the
-same command name, and an `extends`/`include`/`import`/`from` template target with no matching
-file (`ignore missing` is respected). Handler references are matched by module suffix, not just the last path
-segment; a leading `crate::` or `self::` is ignored, and an inline closure is a route with no
-handler to resolve. `route.view` and `route.inertia` register a GET route with
-no handler, so duplicate detection sees them and the handler rule does not ask for one.
-Findings fail the step and go into the same report. For a project with `laravel-rust` and the
-standard `src/app.rs`, the pass is the default when `--check` is omitted; no external tool is
-required. The entry point is what keeps this repository from being
-mistaken for an application, because the tool itself links `laravel-rust`.
+and requires a `laravel-rust` dependency. Today it reports:
+
+- a route handler that is not a function in the project;
+- a `METHOD /uri` registered twice (parameter names are normalized, and `any` conflicts with
+  every method);
+- a `.rs` file under `src/` that no `mod` line reaches;
+- a public CRUD handler in `http::handlers` that no route or `resource!` registers;
+- a route file whose `routes` function no `app.routes(...)` call registers;
+- a template route string (`route("module::handler")`) that does not resolve to a function;
+- a `view("name")` string with no matching file under `resources/views`;
+- two `#[command("name")]` functions with the same command name;
+- an `extends`/`include`/`import`/`from` template target with no matching file (`ignore missing`,
+  comments and raw blocks are respected).
+
+Handler references are matched by module suffix, not just the last path segment; a leading
+`crate::` or `self::` is ignored, and an inline closure is a route with no handler to resolve.
+`route.view` and `route.inertia` register a GET route with no handler, so duplicate detection
+sees them and the handler rule does not ask for one. Findings fail the step and go into the same
+report. For a project with `laravel-rust` and the standard `src/app.rs`, the pass is the default
+when `--check` is omitted; no external tool is required. The entry point is what keeps this
+repository from being mistaken for an application, because the tool itself links `laravel-rust`.
 
 The route-file and view rules were measured against a realistic `src/app.rs` +
 `src/routes/web.rs` + `src/http/handlers` fixture: each fired only when the wiring or the file
