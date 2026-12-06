@@ -208,3 +208,19 @@ resource actions, commands/listeners/jobs/policies, test lifecycle — build on 
 index. A Clippy lint or a rustc plugin is rejected for this layer: stable Clippy has no plugin
 API, and the framework graph is the product.
 
+### D-018: tools wire in through Cargo metadata and a process contract
+
+A configured check lives in `[workspace.metadata.crucible.checks.<name>]` or
+`[package.metadata.crucible.checks.<name>]`: an argv array, a format (`exit`, `cpd-json` or
+`crucible-json`), and an optional `changed` flag. There is no separate config file and no new
+parser; `cargo metadata` already exposes the table as JSON.
+
+The process boundary is the contract. A tool reports facts; Crucible owns the verdict, the
+message and the exit-code vote. Crucible passes the root, the changed ref, the packages and the
+changed/related file arrays in the environment; `changed = true` appends the ref to argv for tools
+that accept it. cpd can therefore be wired without either project depending on the other, and a
+third-party tool uses the same table.
+
+Rejected for now: a Rust dylib/ABI plugin system, a shared plugin crate, and a second config
+language. All three add coupling or a parser without improving the process contract.
+

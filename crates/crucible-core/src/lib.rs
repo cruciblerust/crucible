@@ -1,3 +1,4 @@
+pub mod checks;
 pub mod command;
 pub mod cpd;
 pub mod doctor;
@@ -9,7 +10,8 @@ pub mod selection;
 pub mod state;
 pub mod watch;
 
-pub use command::{CommandOutput, run};
+pub use checks::{CheckFormat, ExternalCheck, load as load_checks, summarize_crucible_json};
+pub use command::{CommandOutput, run, run_with_env};
 pub use cpd::summarize as cpd_summary;
 pub use doctor::diagnose;
 pub use laravel::{Finding, analyze as analyze_laravel, has_laravel_dependency};

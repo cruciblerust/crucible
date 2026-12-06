@@ -177,6 +177,40 @@ scanner or duplicate its rules.
 A missing tool or a non-zero exit is a failed step, never a silent pass. Unknown check names are
 reported as an `Error` step naming the supported set.
 
+## Configured checks
+
+No separate config file: checks live in Cargo metadata.
+
+```toml
+[package.metadata.crucible.checks.cpd]
+argv = ["cargo", "cpd", "--format", "json"]
+format = "cpd-json"
+changed = true
+```
+
+For a workspace, use `[workspace.metadata.crucible.checks.<name>]`. A root-package entry wins
+over a workspace entry with the same name. Configured checks run after the tests, in addition to
+any `--check` names.
+
+| Format | Contract |
+|---|---|
+| `exit` | The command's exit status is the whole contract |
+| `cpd-json` | A `cargo cpd --format json` document, `schema_version: 1` |
+| `crucible-json` | `{"schema_version":1,"findings":[{"rule","file","line","message"}]}` |
+
+`changed = true` appends `--changed=<ref>` when a ref was selected. Crucible also sets:
+
+```text
+CRUCIBLE_ROOT
+CRUCIBLE_CHANGED_REF
+CRUCIBLE_PACKAGES          JSON array
+CRUCIBLE_CHANGED_FILES     JSON array
+CRUCIBLE_RELATED_FILES     JSON array
+```
+
+The tool presents facts; Crucible owns the verdict, the message and the exit-code vote. There is
+no shared crate and no dependency in either direction.
+
 ## Selection notes
 
 - `--changed` and `--dirty` compare the working tree with `HEAD`, including untracked files.

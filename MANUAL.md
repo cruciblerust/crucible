@@ -139,6 +139,33 @@ experimental: it does not replace Clippy, and it needs the project to depend on 
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.
 
+### Configured checks
+
+A tool can wire itself in through Cargo metadata; no separate config file is needed.
+
+```toml
+[package.metadata.crucible.checks.cpd]
+argv = ["cargo", "cpd", "--format", "json"]
+format = "cpd-json"
+changed = true
+```
+
+Use `[workspace.metadata.crucible.checks.<name>]` for a workspace; a root-package entry with the
+same name wins. Configured checks run after the tests, in addition to explicit `--check` names.
+
+The formats are `exit` (exit code only), `cpd-json` (cpd schema 1) and `crucible-json`:
+
+```json
+{"schema_version":1,"findings":[{"rule":"route-handler","file":"src/routes.rs","line":12,"message":"missing"}]}
+```
+
+`changed = true` appends `--changed=<ref>` when one was selected. Crucible also sets
+`CRUCIBLE_ROOT`, `CRUCIBLE_CHANGED_REF`, `CRUCIBLE_PACKAGES`, `CRUCIBLE_CHANGED_FILES` and
+`CRUCIBLE_RELATED_FILES`; the arrays are JSON.
+
+The tool reports facts; Crucible owns the verdict, message and exit code. There is no dependency
+in either direction.
+
 ## 6. Reports
 
 One `Report` is rendered several ways. They all carry the same command, selection, steps,
@@ -246,6 +273,7 @@ The decisions live in `DESIGN.md`:
 - **D-015** — watch is a polling loop over the same selection and report.
 - **D-016** — coverage and mutation are external checks, not engines.
 - **D-017** — the Laravel check is the first in-process syntax pass.
+- **D-018** — tools wire in through Cargo metadata and a process contract.
 
 ## 10. Current limits and next decisions
 

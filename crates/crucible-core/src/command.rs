@@ -40,9 +40,23 @@ impl CommandOutput {
 }
 
 pub fn run(root: &Path, program: &str, args: &[String]) -> Result<CommandOutput> {
-    let output = Command::new(program)
-        .current_dir(root)
-        .args(args)
+    run_with_env(root, program, args, &[])
+}
+
+pub fn run_with_env(
+    root: &Path,
+    program: &str,
+    args: &[String],
+    env: &[(String, String)],
+) -> Result<CommandOutput> {
+    let mut command = Command::new(program);
+    command.current_dir(root).args(args);
+
+    for (key, value) in env {
+        command.env(key, value);
+    }
+
+    let output = command
         .output()
         .with_context(|| format!("could not run `{program}`"))?;
 

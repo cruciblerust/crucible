@@ -31,11 +31,14 @@
 - `--check laravel` is the first in-process framework pass: it requires a `laravel-rust`
   dependency, runs by default when `--check` is omitted, reports route handlers that are not
   functions, and reports a `METHOD /uri` registered twice.
-- D-007 through D-017 record the decisions.
-- Thirty-three tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
-  last-failed state, cpd summary parsing, nextest arguments, doctor checks, watch snapshots,
-  the Laravel route index and CLI argument handling; fmt, clippy and the workspace tests are
-  clean.
+- Configured checks live in `[package.metadata.crucible.checks]` or
+  `[workspace.metadata.crucible.checks]`: argv, `exit` / `cpd-json` / `crucible-json`, and an
+  optional `changed` flag. The tool reports facts; Crucible owns the verdict.
+- D-007 through D-018 record the decisions.
+- Thirty-six tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
+  last-failed state, cpd summary parsing, configured checks, nextest arguments, doctor checks,
+  watch snapshots, the Laravel route index and CLI argument handling; fmt, clippy and the
+  workspace tests are clean.
 
 ## v0.1.0 — 2026-12-06
 

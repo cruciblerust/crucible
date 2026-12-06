@@ -1,0 +1,208 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use cargo_metadata::MetadataCommand;
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckFormat {
+    /// The command's exit status is the whole contract.
+    Exit,
+    /// A `cargo cpd --format json` document.
+    CpdJson,
+    /// A small Crucible findings document.
+    CrucibleJson,
+}
+
+impl CheckFormat {
+    fn parse(value: &str) -> Result<Self> {
+        match value {
+            "exit" => Ok(Self::Exit),
+            "cpd-json" => Ok(Self::CpdJson),
+            "crucible-json" => Ok(Self::CrucibleJson),
+            other => {
+                bail!("unknown check format `{other}`; supported: exit, cpd-json, crucible-json")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalCheck {
+    pub name: String,
+    pub argv: Vec<String>,
+    pub format: CheckFormat,
+    pub changed: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckSpec {
+    argv: Vec<String>,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    changed: bool,
+}
+
+/// Checks configured in Cargo metadata. Workspace metadata first, then the
+/// root package's; a package entry with the same name replaces the workspace one.
+pub fn load(root: &Path) -> Result<Vec<ExternalCheck>> {
+    let metadata = MetadataCommand::new()
+        .current_dir(root.to_path_buf())
+        .no_deps()
+        .exec()?;
+
+    let mut checks = BTreeMap::new();
+    collect(&metadata.workspace_metadata, &mut checks, "workspace")?;
+
+    if let Some(package) = metadata.root_package() {
+        collect(&package.metadata, &mut checks, "package")?;
+    }
+
+    Ok(checks.into_values().collect())
+}
+
+fn collect(
+    metadata: &serde_json::Value,
+    checks: &mut BTreeMap<String, ExternalCheck>,
+    scope: &str,
+) -> Result<()> {
+    let Some(crucible) = metadata.get("crucible") else {
+        return Ok(());
+    };
+    let Some(configured) = crucible.get("checks") else {
+        return Ok(());
+    };
+    let Some(configured) = configured.as_object() else {
+        bail!("`[{scope}.metadata.crucible.checks]` must be a table");
+    };
+
+    for (name, value) in configured {
+        if name.trim().is_empty() {
+            bail!("a configured check has an empty name");
+        }
+
+        let spec: CheckSpec = serde_json::from_value(value.clone())
+            .with_context(|| format!("invalid configured check `{name}`"))?;
+
+        if spec.argv.is_empty() {
+            bail!("configured check `{name}` has an empty argv");
+        }
+
+        let format = CheckFormat::parse(spec.format.as_deref().unwrap_or("exit"))
+            .with_context(|| format!("configured check `{name}`"))?;
+
+        checks.insert(
+            name.clone(),
+            ExternalCheck {
+                name: name.clone(),
+                argv: spec.argv,
+                format,
+                changed: spec.changed,
+            },
+        );
+    }
+
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+struct CrucibleCheckReport {
+    schema_version: u32,
+    findings: Vec<CrucibleCheckFinding>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CrucibleCheckFinding {
+    rule: String,
+    file: String,
+    #[serde(default)]
+    line: usize,
+    message: String,
+}
+
+/// A one-line-per-finding summary of a `crucible-json` document.
+pub fn summarize_crucible_json(stdout: &str) -> Option<(usize, String)> {
+    let report: CrucibleCheckReport = serde_json::from_str(stdout).ok()?;
+
+    if report.schema_version != 1 {
+        return None;
+    }
+
+    let detail = report
+        .findings
+        .iter()
+        .take(20)
+        .map(|finding| {
+            format!(
+                "{}:{} {}: {}",
+                finding.file, finding.line, finding.rule, finding.message
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    Some((report.findings.len(), detail))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn cargo_metadata_configures_a_check() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::write(
+            root.join("Cargo.toml"),
+            r#"[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.crucible.checks.sample]
+argv = ["cargo", "--version"]
+format = "exit"
+changed = true
+"#,
+        )
+        .expect("manifest");
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("source");
+
+        let checks = load(root).expect("configured checks");
+        assert_eq!(
+            vec![ExternalCheck {
+                name: "sample".to_string(),
+                argv: vec!["cargo".to_string(), "--version".to_string()],
+                format: CheckFormat::Exit,
+                changed: true,
+            }],
+            checks
+        );
+    }
+
+    #[test]
+    fn a_crucible_json_document_becomes_findings() {
+        let stdout = r#"{
+            "schema_version": 1,
+            "findings": [
+                { "rule": "route-handler", "file": "src/routes.rs", "line": 12, "message": "missing" }
+            ]
+        }"#;
+
+        let (count, detail) = summarize_crucible_json(stdout).expect("summary");
+        assert_eq!(1, count);
+        assert!(detail.contains("src/routes.rs:12 route-handler: missing"));
+    }
+
+    #[test]
+    fn an_unknown_format_is_rejected() {
+        assert!(CheckFormat::parse("toml").is_err());
+    }
+}
