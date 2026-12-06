@@ -117,7 +117,8 @@ struct Function {
 struct Route {
     method: String,
     uri: Option<String>,
-    handler: String,
+    /// `None` for a route that renders a view or an Inertia page.
+    handler: Option<String>,
     module: Vec<String>,
     file: PathBuf,
     line: usize,
@@ -175,19 +176,17 @@ impl Index {
                 }
             }
 
-            if !self
-                .functions
-                .iter()
-                .any(|function| handler_matches(&route.handler, function))
+            if let Some(handler) = &route.handler
+                && !self
+                    .functions
+                    .iter()
+                    .any(|function| handler_matches(handler, function))
             {
                 findings.push(Finding {
                     rule: "route-handler",
                     file: route.file.clone(),
                     line: route.line,
-                    message: format!(
-                        "route handler `{}` is not a function in this project",
-                        route.handler
-                    ),
+                    message: format!("route handler `{handler}` is not a function in this project"),
                 });
             }
         }
@@ -223,10 +222,12 @@ impl Index {
                 continue;
             }
 
-            let route_registered = self
-                .routes
-                .iter()
-                .any(|route| handler_matches(&route.handler, function));
+            let route_registered = self.routes.iter().any(|route| {
+                route
+                    .handler
+                    .as_deref()
+                    .is_some_and(|handler| handler_matches(handler, function))
+            });
             let resource_registered = self.resources.iter().any(|resource| {
                 function.module.ends_with(&resource.module)
                     && resource
@@ -317,7 +318,21 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             self.routes.push(Route {
                 method: method.clone(),
                 uri,
-                handler: path_string(&handler.path),
+                handler: Some(path_string(&handler.path)),
+                module: self.module.clone(),
+                file: self.file.to_path_buf(),
+                line: node.span().start().line,
+            });
+        }
+
+        if is_route_receiver(&node.receiver)
+            && matches!(method.as_str(), "view" | "inertia")
+            && let Some(uri) = node.args.first().and_then(string_literal)
+        {
+            self.routes.push(Route {
+                method: "get".to_string(),
+                uri: Some(uri),
+                handler: None,
                 module: self.module.clone(),
                 file: self.file.to_path_buf(),
                 line: node.span().start().line,
@@ -884,6 +899,53 @@ mod tests {
             findings
                 .iter()
                 .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn a_view_route_collides_with_a_get_route() {
+        let findings = findings(
+            r#"
+            async fn show() {}
+            fn routes(route: &mut Router) {
+                route.get("/about", show);
+                route.view("/about", "about");
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "route-handler")
+        );
+    }
+
+    #[test]
+    fn view_and_inertia_routes_have_no_handler_to_resolve() {
+        let findings = findings(
+            r#"
+            fn routes(route: &mut Router) {
+                route.view("/about", "about");
+                route.inertia("/pricing", "Pricing");
+            }
+            "#,
+        );
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "route-handler")
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "unregistered-handler")
         );
     }
 

@@ -13,7 +13,9 @@
   `view-missing`; package-namespaced names are left alone.
 - A configured check may set `timeout = <seconds>`; on expiry the process group is stopped and
   the step fails with `timed out after Ns`.
-- Fifty-two tests, fmt, clippy and the workspace suite are clean.
+- `route.view` and `route.inertia` count as GET routes for duplicate detection and are not asked
+  for a handler.
+- Fifty-four tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06

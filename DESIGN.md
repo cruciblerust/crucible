@@ -203,7 +203,8 @@ not a function in the project, a `METHOD /uri` registered twice, a `.rs` file un
 registers, a route file whose `routes` function no `app.routes(...)` call registers, a template
 route string (`route("module::handler")`) that does not resolve to a function, and a `view("name")`
 string with no matching file under `resources/views`. Handler references are matched by module
-suffix, not just the last path segment.
+suffix, not just the last path segment. `route.view` and `route.inertia` register a GET route with
+no handler, so duplicate detection sees them and the handler rule does not ask for one.
 Findings fail the step and go into the same report. For a project with `laravel-rust` and the
 standard `src/app.rs`, the pass is the default when `--check` is omitted; no external tool is
 required. The entry point is what keeps this repository from being
