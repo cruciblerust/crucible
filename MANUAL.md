@@ -92,6 +92,18 @@ nextest does not run doctests. With the nextest executor, Crucible adds a `docte
 `cargo test --doc`; a binary-only package gets a `SKIP` because Rustdoc has no library target to
 test.
 
+### Live view
+
+`--view auto` (the default) draws an inline live view on an interactive terminal: the phase, a
+spinner, the selection and executor, and the steps already completed. It is POSIX-first, written
+in Crucible itself, and adds no dependency. It never runs under CI, in a pipe or with `TERM=dumb`;
+those keep the plain report. `--view plain` always uses the plain report, and `--view console`
+asks for the live view explicitly and needs `--format human`.
+
+The frame is inline, not an alternate screen: it redraws the same rows and leaves the final report
+below. The live view is not used with `--watch`, `--doctor` or `--list` yet. `--report` files are
+written after the view finishes.
+
 `--no-tests` is the analysis-only mode: it runs the `--check` steps and the configured checks,
 and skips the test suite and doctests. It is meant for an agent or a pre-commit hook that needs
 the wiring pass in milliseconds. It needs at least one check, conflicts with `--list`,

@@ -5,10 +5,12 @@ mod doctor;
 mod framework;
 mod laravel;
 mod pdf;
+mod progress;
 mod report;
 mod runner;
 mod selection;
 mod state;
+mod tui;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -23,6 +25,7 @@ use command::{CommandOutput, run_with_env_timeout};
 use cpd::summarize as cpd_summary;
 use doctor::diagnose;
 use laravel::{analyze as analyze_laravel, is_laravel_app};
+use progress::{Event, Phase, Progress};
 use report::{Finding, Format, Report, Step};
 use runner::{
     TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov,
@@ -31,9 +34,10 @@ use runner::{
 };
 use selection::{changed_files_since, packages_for};
 use state::{clear_last_failed, last_failed_packages, record_last_failed};
+use tui::Capabilities;
 use watch::snapshot;
 
-#[derive(Debug, Parser)]
+#[derive(Debug, Clone, Parser)]
 #[command(
     name = "cargo-crucible",
     bin_name = "cargo crucible",
@@ -44,6 +48,10 @@ struct Cli {
     /// Output format.
     #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
     format: OutputFormat,
+
+    /// Live progress view. auto uses the console view on an interactive terminal.
+    #[arg(long, value_enum, default_value_t = ViewChoice::Auto)]
+    view: ViewChoice,
 
     /// Test executor. auto uses nextest when it is installed.
     #[arg(long, value_enum, default_value_t = ExecutorChoice::Auto)]
@@ -164,6 +172,13 @@ enum OutputFormat {
     Pdf,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ViewChoice {
+    Auto,
+    Plain,
+    Console,
+}
+
 impl From<OutputFormat> for Format {
     fn from(format: OutputFormat) -> Self {
         match format {
@@ -267,7 +282,28 @@ fn run() -> Result<()> {
         return watch_loop(&cli, &root, format);
     }
 
-    let report = run_report(&cli, &root)?;
+    if cli.view == ViewChoice::Console && format != Format::Human {
+        anyhow::bail!("`--view console` needs `--format human`");
+    }
+
+    let capabilities = Capabilities::detect();
+
+    if cli.view == ViewChoice::Console && !capabilities.animation {
+        eprintln!("crucible: the live view needs an interactive terminal; using the plain report");
+    }
+
+    let live = cli.view != ViewChoice::Plain && format == Format::Human && capabilities.animation;
+
+    let report = if live {
+        let worker_cli = cli.clone();
+        let worker_root = root.clone();
+        tui::run(capabilities, move |progress| {
+            run_report(&worker_cli, &worker_root, &progress)
+        })?
+    } else {
+        run_report(&cli, &root, &Progress::disabled())?
+    };
+
     emit(&report, format, &cli.reports)?;
     std::process::exit(report.exit_code());
 }
@@ -335,7 +371,9 @@ fn run_list(root: &Path, format: Format) -> Result<()> {
     Ok(())
 }
 
-fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
+fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
+    progress.phase(Phase::Selecting);
+
     let mut report = Report::new("cargo crucible");
 
     if let Some(reference) = &cli.changed {
@@ -366,6 +404,13 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
         report.packages = packages;
     }
 
+    progress.send(Event::Selection(
+        report
+            .selection
+            .clone()
+            .unwrap_or_else(|| "whole workspace".to_string()),
+    ));
+
     if !cli.no_tests {
         let executor = resolve_executor(root, cli.executor)?;
 
@@ -375,8 +420,11 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
             );
         }
 
-        report.executor = Some(executor.label(cli.retries, cli.shard));
-        run_tests(cli, root, &mut report, executor);
+        let label = executor.label(cli.retries, cli.shard);
+        report.executor = Some(label.clone());
+        progress.send(Event::Executor(label));
+        progress.phase(Phase::Testing);
+        run_tests(cli, root, &mut report, progress, executor);
     }
 
     let checks = if cli.checks.is_empty() && is_laravel_app(root).unwrap_or(false) {
@@ -384,6 +432,8 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
     } else {
         cli.checks.clone()
     };
+
+    progress.phase(Phase::Checking);
 
     for check in &checks {
         let started = Instant::now();
@@ -399,7 +449,7 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
                             0 => "no findings".to_string(),
                             ignored => format!("no findings; {ignored} ignored"),
                         });
-                        report.steps.push(step);
+                        record(&mut report, progress, step);
                     }
                     Ok(analysis) => {
                         let ignored = analysis.ignored;
@@ -421,16 +471,15 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
                             format!("{} finding(s); {ignored} ignored", findings.len())
                         };
 
-                        let mut step =
-                            Step::failed("laravel", Some(1), detail, duration);
+                        let mut step = Step::failed("laravel", Some(1), detail, duration);
                         step.findings = findings;
-                        report.steps.push(step);
+                        record(&mut report, progress, step);
                     }
-                    Err(error) => report.steps.push(Step::error(
-                        "laravel",
-                        error.to_string(),
-                        duration,
-                    )),
+                    Err(error) => record(
+                        &mut report,
+                        progress,
+                        Step::error("laravel", error.to_string(), duration),
+                    ),
                 }
             }
             "cpd" | "fmt" | "clippy" | "coverage" | "mutants" | "typecheck" => {
@@ -446,32 +495,46 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
                         if output.success() {
                             let mut step = Step::passed(check.clone(), output.exit_code, duration);
                             step.detail = summary;
-                            report.steps.push(step);
+                            record(&mut report, progress, step);
                         } else {
-                            report.steps.push(Step::failed(
-                                check.clone(),
-                                output.exit_code,
-                                summary.unwrap_or_else(|| failure_detail(&output)),
-                                duration,
-                            ));
+                            record(
+                                &mut report,
+                                progress,
+                                Step::failed(
+                                    check.clone(),
+                                    output.exit_code,
+                                    summary.unwrap_or_else(|| failure_detail(&output)),
+                                    duration,
+                                ),
+                            );
                         }
                     }
-                    Err(error) => report.steps.push(Step::error(
-                        check.clone(),
-                        error.to_string(),
-                        started.elapsed().as_millis(),
-                    )),
+                    Err(error) => record(
+                        &mut report,
+                        progress,
+                        Step::error(
+                            check.clone(),
+                            error.to_string(),
+                            started.elapsed().as_millis(),
+                        ),
+                    ),
                 }
             }
-            other => report.steps.push(Step::error(
-                format!("check:{other}"),
-                format!("unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants, typecheck, laravel"),
-                started.elapsed().as_millis(),
-            )),
+            other => record(
+                &mut report,
+                progress,
+                Step::error(
+                    format!("check:{other}"),
+                    format!(
+                        "unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants, typecheck, laravel"
+                    ),
+                    started.elapsed().as_millis(),
+                ),
+            ),
         }
     }
 
-    run_configured_checks(cli, root, &mut report);
+    run_configured_checks(cli, root, &mut report, progress);
 
     if cli.no_tests && report.steps.is_empty() {
         anyhow::bail!(
@@ -488,7 +551,12 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
     Ok(report)
 }
 
-fn run_tests(cli: &Cli, root: &Path, report: &mut Report, executor: Executor) {
+fn record(report: &mut Report, progress: &Progress, step: Step) {
+    progress.step(&step);
+    report.steps.push(step);
+}
+
+fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, executor: Executor) {
     let options = TestOptions {
         filter: cli.filter.as_deref(),
         retries: cli.retries,
@@ -506,35 +574,34 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, executor: Executor) {
     match test_output {
         Ok(output) => {
             let duration = started.elapsed().as_millis();
-            report.steps.push(if output.success() {
+            let step = if output.success() {
                 Step::passed("tests", output.exit_code, duration)
             } else {
                 Step::failed("tests", output.exit_code, failure_detail(&output), duration)
-            });
+            };
+            record(report, progress, step);
         }
-        Err(error) => {
-            report.steps.push(Step::error(
-                "tests",
-                error.to_string(),
-                started.elapsed().as_millis(),
-            ));
-        }
+        Err(error) => record(
+            report,
+            progress,
+            Step::error("tests", error.to_string(), started.elapsed().as_millis()),
+        ),
     }
 
     if executor == Executor::Nextest {
         let started = Instant::now();
 
         if !has_doctest_target(root, &report.packages) {
-            report.steps.push(Step::skipped(
-                "doctests",
-                "no library target to run Rustdoc against",
-                0,
-            ));
+            record(
+                report,
+                progress,
+                Step::skipped("doctests", "no library target to run Rustdoc against", 0),
+            );
         } else {
             match cargo_doctest(root, &report.packages, options) {
                 Ok(output) => {
                     let duration = started.elapsed().as_millis();
-                    report.steps.push(if output.success() {
+                    let step = if output.success() {
                         Step::passed("doctests", output.exit_code, duration)
                     } else {
                         Step::failed(
@@ -543,25 +610,28 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, executor: Executor) {
                             failure_detail(&output),
                             duration,
                         )
-                    });
+                    };
+                    record(report, progress, step);
                 }
-                Err(error) => report.steps.push(Step::error(
-                    "doctests",
-                    error.to_string(),
-                    started.elapsed().as_millis(),
-                )),
+                Err(error) => record(
+                    report,
+                    progress,
+                    Step::error("doctests", error.to_string(), started.elapsed().as_millis()),
+                ),
             }
         }
     }
 }
 
-fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
+fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress) {
     let checks = match load_checks(root) {
         Ok(checks) => checks,
         Err(error) => {
-            report
-                .steps
-                .push(Step::error("config", error.to_string(), 0));
+            record(
+                report,
+                progress,
+                Step::error("config", error.to_string(), 0),
+            );
             return;
         }
     };
@@ -597,22 +667,22 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
         }
 
         let Some(program) = argv.first() else {
-            report.steps.push(Step::error(
-                check.name,
-                "configured check has an empty argv",
-                0,
-            ));
+            record(
+                report,
+                progress,
+                Step::error(check.name, "configured check has an empty argv", 0),
+            );
             continue;
         };
 
         let output = match run_with_env_timeout(root, program, &argv[1..], &env, timeout) {
             Ok(output) => output,
             Err(error) => {
-                report.steps.push(Step::error(
-                    check.name,
-                    error.to_string(),
-                    started.elapsed().as_millis(),
-                ));
+                record(
+                    report,
+                    progress,
+                    Step::error(check.name, error.to_string(), started.elapsed().as_millis()),
+                );
                 continue;
             }
         };
@@ -621,16 +691,22 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
         match check.format {
             CheckFormat::Exit => {
                 if output.success() {
-                    report
-                        .steps
-                        .push(Step::passed(check.name, output.exit_code, duration));
+                    record(
+                        report,
+                        progress,
+                        Step::passed(check.name, output.exit_code, duration),
+                    );
                 } else {
-                    report.steps.push(Step::failed(
-                        check.name,
-                        output.exit_code,
-                        failure_detail(&output),
-                        duration,
-                    ));
+                    record(
+                        report,
+                        progress,
+                        Step::failed(
+                            check.name,
+                            output.exit_code,
+                            failure_detail(&output),
+                            duration,
+                        ),
+                    );
                 }
             }
             CheckFormat::CpdJson => {
@@ -640,21 +716,29 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
                     if let Some(summary) = summary {
                         let mut step = Step::passed(check.name, output.exit_code, duration);
                         step.detail = Some(summary);
-                        report.steps.push(step);
+                        record(report, progress, step);
                     } else {
-                        report.steps.push(Step::error(
-                            check.name,
-                            "expected a cpd schema_version 1 JSON document",
-                            duration,
-                        ));
+                        record(
+                            report,
+                            progress,
+                            Step::error(
+                                check.name,
+                                "expected a cpd schema_version 1 JSON document",
+                                duration,
+                            ),
+                        );
                     }
                 } else {
-                    report.steps.push(Step::failed(
-                        check.name,
-                        output.exit_code,
-                        summary.unwrap_or_else(|| failure_detail(&output)),
-                        duration,
-                    ));
+                    record(
+                        report,
+                        progress,
+                        Step::failed(
+                            check.name,
+                            output.exit_code,
+                            summary.unwrap_or_else(|| failure_detail(&output)),
+                            duration,
+                        ),
+                    );
                 }
             }
             CheckFormat::CrucibleJson => {
@@ -665,7 +749,7 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
                         Some(findings) if findings.is_empty() => {
                             let mut step = Step::passed(check.name, output.exit_code, duration);
                             step.detail = Some("no findings".to_string());
-                            report.steps.push(step);
+                            record(report, progress, step);
                         }
                         Some(findings) => {
                             let mut step = Step::failed(
@@ -675,13 +759,17 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
                                 duration,
                             );
                             step.findings = findings;
-                            report.steps.push(step);
+                            record(report, progress, step);
                         }
-                        None => report.steps.push(Step::error(
-                            check.name,
-                            "expected a crucible-json schema_version 1 document",
-                            duration,
-                        )),
+                        None => record(
+                            report,
+                            progress,
+                            Step::error(
+                                check.name,
+                                "expected a crucible-json schema_version 1 document",
+                                duration,
+                            ),
+                        ),
                     }
                 } else {
                     match findings {
@@ -693,14 +781,18 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report) {
                                 duration,
                             );
                             step.findings = findings;
-                            report.steps.push(step);
+                            record(report, progress, step);
                         }
-                        None => report.steps.push(Step::failed(
-                            check.name,
-                            output.exit_code,
-                            failure_detail(&output),
-                            duration,
-                        )),
+                        None => record(
+                            report,
+                            progress,
+                            Step::failed(
+                                check.name,
+                                output.exit_code,
+                                failure_detail(&output),
+                                duration,
+                            ),
+                        ),
                     }
                 }
             }
@@ -718,7 +810,7 @@ fn watch_loop(cli: &Cli, root: &Path, format: Format) -> Result<()> {
     let mut observed = snapshot(root)?;
 
     loop {
-        match run_report(cli, root) {
+        match run_report(cli, root, &Progress::disabled()) {
             Ok(report) => {
                 let rendered = report.render(format);
                 print!("{rendered}");

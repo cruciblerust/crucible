@@ -355,3 +355,21 @@ The flags conflict with `--list`, `--doctor` and `--no-tests` because they only 
 run. A Laravel application with a shared test database often needs serial tests, and a large
 workspace often needs a bounded build; both are recurring CI needs, and a wrapper should not make
 the user drop back to raw cargo to get them.
+
+### D-028: the live view is POSIX-first and dependency-free
+
+The live view is our own terminal code: a `Terminal` abstraction, a `Screen`/`Cell`/`Style`
+buffer, an inline presenter and a view. POSIX is the primary backend and uses the existing
+`libc` dependency for the window size; Windows will be another `Terminal` implementation, not a
+different renderer. No TUI crate is added: a widget framework would outweigh a single
+console/map view, and the renderer has to stay ours.
+
+The first view is an inline console: phase, spinner, selection/executor and completed steps,
+redrawn at most every 80 ms. It never runs under CI, a pipe or `TERM=dumb`; those fall back to
+the plain report. It writes only for `--format human`, and `--report` files are written after the
+view finishes, so a machine format and the live view never touch each other. `--view auto` is the
+default on an interactive terminal, `--view plain` always keeps the finished report, and
+`--view console` asks for the view explicitly.
+
+The map, fullscreen presenter, raw mode and watch keys are later slices; the same screen and
+presenter will carry them. The live view is not used with `--watch`, `--doctor` or `--list` yet.

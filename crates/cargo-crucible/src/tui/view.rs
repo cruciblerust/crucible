@@ -1,0 +1,189 @@
+use std::time::Instant;
+
+use crate::progress::{Event, Phase};
+use crate::report::{Outcome, Step};
+
+use super::screen::{Color, Screen, Style};
+
+const SPINNER: [&str; 4] = ["◆", "✦", "◇", "✦"];
+
+#[derive(Debug)]
+pub struct State {
+    phase: Phase,
+    selection: Option<String>,
+    executor: Option<String>,
+    steps: Vec<Step>,
+    started: Instant,
+}
+
+impl State {
+    pub fn new() -> Self {
+        Self {
+            phase: Phase::Selecting,
+            selection: None,
+            executor: None,
+            steps: Vec::new(),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn apply(&mut self, event: Event) {
+        match event {
+            Event::Phase(phase) => self.phase = phase,
+            Event::Selection(selection) => self.selection = Some(selection),
+            Event::Executor(executor) => self.executor = Some(executor),
+            Event::Step(step) => self.steps.push(step),
+        }
+    }
+}
+
+pub struct ConsoleView {
+    state: State,
+}
+
+impl ConsoleView {
+    pub fn new() -> Self {
+        Self {
+            state: State::new(),
+        }
+    }
+
+    pub fn apply(&mut self, event: Event) {
+        self.state.apply(event);
+    }
+
+    pub fn draw(&self, columns: usize, rows: usize, color: bool) -> Screen {
+        let height = rows.clamp(1, 10);
+        let mut screen = Screen::new(columns, height);
+        let width = screen.width();
+
+        let header = match &self.state.selection {
+            Some(selection) => format!("crucible  {selection}"),
+            None => "crucible".to_string(),
+        };
+        screen.put(0, 0, &header, Style::bold());
+
+        let elapsed = elapsed(self.state.started);
+        let phase = format!(
+            "{}  {}  {}",
+            self.state.phase.label(),
+            spinner(self.state.started),
+            elapsed
+        );
+        screen.put(0, 1, &phase, Style::fg(Color::Cyan));
+
+        if height >= 4 {
+            let executor = self.state.executor.as_deref().unwrap_or("");
+            screen.put(0, 2, executor, Style::default());
+
+            let step_rows = height.saturating_sub(3);
+            let start = self.state.steps.len().saturating_sub(step_rows);
+
+            if self.state.steps.is_empty() {
+                screen.put(0, 3, "waiting for the first step", Style::default());
+            } else {
+                for (row, step) in self.state.steps[start..].iter().enumerate() {
+                    let y = 3 + row;
+                    if y >= height {
+                        break;
+                    }
+                    draw_step(&mut screen, y, width, step, color);
+                }
+            }
+        }
+
+        screen
+    }
+}
+
+fn draw_step(screen: &mut Screen, y: usize, width: usize, step: &Step, color: bool) {
+    let (label, style) = match step.outcome {
+        Outcome::Passed => ("PASS", Style::fg(Color::Green)),
+        Outcome::Failed => ("FAIL", Style::fg(Color::Red)),
+        Outcome::Skipped => ("SKIP", Style::fg(Color::Yellow)),
+        Outcome::Error => ("ERR ", Style::fg(Color::Magenta)),
+    };
+
+    screen.put(0, y, label, if color { style } else { Style::default() });
+    screen.put(5, y, &step.name, Style::default());
+
+    let mut used = 5 + step.name.chars().count();
+    if let Some(detail) = &step.detail
+        && used + 2 < width
+    {
+        screen.put(used + 2, y, detail, Style::fg(Color::DarkGray));
+        used += 2 + detail.chars().count();
+    }
+
+    let duration = duration(step.duration_ms);
+    let duration_width = duration.chars().count();
+    if used + 1 + duration_width <= width {
+        screen.put(
+            width - duration_width,
+            y,
+            &duration,
+            Style::fg(Color::DarkGray),
+        );
+    }
+}
+
+fn spinner(started: Instant) -> &'static str {
+    let phase = (started.elapsed().as_millis() / 120) as usize % SPINNER.len();
+    SPINNER[phase]
+}
+
+fn elapsed(started: Instant) -> String {
+    let seconds = started.elapsed().as_secs_f64();
+
+    if seconds < 60.0 {
+        format!("{seconds:.1}s")
+    } else {
+        let total = seconds as u64;
+        format!("{}m {:02}s", total / 60, total % 60)
+    }
+}
+
+fn duration(milliseconds: u128) -> String {
+    if milliseconds < 1_000 {
+        format!("{milliseconds}ms")
+    } else {
+        format!("{:.1}s", milliseconds as f64 / 1_000.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(view: &ConsoleView) -> String {
+        let screen = view.draw(80, 10, false);
+
+        (0..screen.height())
+            .map(|row| screen.render_row(row, false))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_console_view_shows_the_selection_phase_and_step() {
+        let mut view = ConsoleView::new();
+        view.apply(Event::Selection("changed since HEAD".to_string()));
+        view.apply(Event::Phase(Phase::Testing));
+        view.apply(Event::Step(Step::passed("tests", Some(0), 1_200)));
+
+        let frame = frame(&view);
+        assert!(frame.contains("crucible  changed since HEAD"));
+        assert!(frame.contains("testing"));
+        assert!(frame.contains("PASS tests"));
+        assert!(frame.contains("1.2s"));
+    }
+
+    #[test]
+    fn the_console_view_is_bounded_by_the_terminal() {
+        let view = ConsoleView::new();
+        let screen = view.draw(20, 2, false);
+
+        assert_eq!(2, screen.height());
+        assert_eq!(20, screen.width());
+    }
+}
