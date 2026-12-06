@@ -8,6 +8,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme = "../../README.md"
 keywords = ["cargo-subcommand", "testing", "test-runner", "laravel", "agents"]
 categories = ["development-tools", "development-tools::cargo-plugins", "development-tools::testing"]
 exclude = ["/site", "/.github"]

@@ -59,9 +59,9 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
 
 ## Status
 
-Prototype. One published package, `cargo-crucible`, depends on `laravel-rust` 0.2 and requires
-Rust 1.99. The Laravel pass is the default for a Laravel for Rust project; nextest, configured
-checks and structured findings are in place. More framework rules and the release are next.
+Prototype 0.1.0. One package, `cargo-crucible`, depends on `laravel-rust` 0.2 and
+requires Rust 1.99. The Laravel pass is the default for a Laravel for Rust project; nextest,
+configured checks and structured findings are in place. More framework rules are next.
 
 ## License
 
