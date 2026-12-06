@@ -398,5 +398,6 @@ default hook, and the session's `Drop` is the backstop.
 The inline view uses the same raw mode and keys, so `--watch` can keep one session across runs.
 `--watch` with the live view holds the frame open, waits for a file change or a key, and prints
 the last report after `q`. `a` and `f` are one-shot selection overrides; `r` reruns the current
-selection. Fullscreen is POSIX-only for now; other platforms use the inline view and keep their
-default signal handling until the Windows backend exists.
+selection. POSIX uses termios; Windows uses the console API directly (`GetConsoleMode`,
+`SetConsoleMode`, virtual-terminal output and input, `GetConsoleScreenBufferInfo`), with no crate
+between. Other platforms use the inline view.

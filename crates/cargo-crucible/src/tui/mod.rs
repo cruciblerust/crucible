@@ -89,6 +89,8 @@ impl Session {
             raw.disable();
         }
 
+        self.terminal.restore();
+
         Ok(())
     }
 }
@@ -135,9 +137,9 @@ where
     let mut session = Session::open(fullscreen)?;
     let mut view = ActiveView::new(kind);
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let keys = Some(raw::spawn_input());
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let keys: Option<std::sync::mpsc::Receiver<raw::Key>> = None;
 
     session.draw(&view, capabilities.color)?;
@@ -222,9 +224,9 @@ pub fn watch(
 
     let mut session = Session::open(fullscreen)?;
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let keys = Some(raw::spawn_input());
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let keys: Option<Receiver<raw::Key>> = None;
 
     let mut observed = snapshot(root)?;

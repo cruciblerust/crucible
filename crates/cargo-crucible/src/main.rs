@@ -308,8 +308,8 @@ fn run() -> Result<()> {
         cli.view,
         ViewChoice::ConsoleFullscreen | ViewChoice::MapFullscreen
     );
-    let fullscreen = if requested_fullscreen && !cfg!(unix) {
-        eprintln!("crucible: fullscreen is POSIX-only for now; using the inline view");
+    let fullscreen = if requested_fullscreen && !cfg!(any(unix, windows)) {
+        eprintln!("crucible: fullscreen is not supported here; using the inline view");
         false
     } else {
         requested_fullscreen

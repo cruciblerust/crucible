@@ -8,9 +8,10 @@
 - A dependency-free live view (`--view auto|plain|console|map|console-fullscreen|map-fullscreen`)
   shows the phase, spinner, selection/executor and completed steps; `map` adds one cell per test,
   counts and a progress bar. Fullscreen owns the alternate screen.
-- POSIX raw mode and watch keys: `q` quits and prints the last report, `r` reruns, `a` runs the
-  whole workspace, `f` runs the last-failed selection. CI, pipes and `TERM=dumb` keep the plain
-  report.
+- POSIX and Windows raw mode, watch keys: `q` quits and prints the last report, `r` reruns, `a`
+  runs the whole workspace, `f` runs the last-failed selection. The Windows backend uses
+  `GetConsoleMode`/`SetConsoleMode` and `GetConsoleScreenBufferInfo` directly, including virtual
+  terminal output and input. CI, pipes and `TERM=dumb` keep the plain report.
 - Ninety-nine tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.2` remains the crates.io release.
 

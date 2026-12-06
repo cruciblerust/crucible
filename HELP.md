@@ -85,8 +85,8 @@ report. `--view plain` always uses the plain report, and any explicit `--view` n
 
 With `--watch`, the live view stays open across runs. `q` quits and prints the last report,
 `r` reruns now, `a` runs the whole workspace and `f` runs the last-failed selection. Fullscreen
-is POSIX-only for now; other platforms use the inline view and keep the terminal's default
-signal handling.
+uses the alternate screen on POSIX and the native Windows console; other platforms use the inline
+view.
 
 The inline frame redraws the same rows and leaves the final report below; the fullscreen variants
 own the alternate screen and restore the scrollback on exit. The view is not used with `--doctor`

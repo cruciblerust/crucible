@@ -1,11 +1,8 @@
-#[cfg(unix)]
 use std::io::Read;
-#[cfg(unix)]
 use std::sync::mpsc::{self, Receiver};
-#[cfg(unix)]
 use std::thread;
 
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Quit,
@@ -16,7 +13,6 @@ pub enum Key {
     Unknown,
 }
 
-#[cfg(unix)]
 fn key_for(byte: u8) -> Key {
     match byte {
         3 => Key::Interrupt,
@@ -30,7 +26,6 @@ fn key_for(byte: u8) -> Key {
 
 /// Read single bytes from a raw stdin on its own thread. The receiver closes
 /// when stdin does; a blocked read is left behind only when the process exits.
-#[cfg(unix)]
 pub fn spawn_input() -> Receiver<Key> {
     let (sender, receiver) = mpsc::channel();
 
@@ -98,11 +93,38 @@ impl Drop for RawMode {
     }
 }
 
-/// Other platforms keep canonical input for now; fullscreen is POSIX-only.
-#[cfg(not(unix))]
+/// Windows console raw mode. Virtual-terminal input turns keys into bytes and
+/// disables the console's own Ctrl-C processing.
+#[cfg(windows)]
+pub struct RawMode {
+    original: u32,
+}
+
+#[cfg(windows)]
+impl RawMode {
+    pub fn enable() -> anyhow::Result<Self> {
+        Ok(Self {
+            original: windows::enable_raw()?,
+        })
+    }
+
+    pub fn disable(&mut self) {
+        let _ = windows::restore(self.original);
+    }
+}
+
+#[cfg(windows)]
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        self.disable();
+    }
+}
+
+/// Other platforms keep canonical input for now.
+#[cfg(not(any(unix, windows)))]
 pub struct RawMode;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl RawMode {
     pub fn enable() -> anyhow::Result<Self> {
         Ok(Self)
@@ -111,7 +133,69 @@ impl RawMode {
     pub fn disable(&mut self) {}
 }
 
-#[cfg(all(test, unix))]
+#[cfg(windows)]
+mod windows {
+    use std::ffi::c_void;
+
+    use anyhow::{Result, bail};
+
+    type Handle = *mut c_void;
+    type Dword = u32;
+    type Bool = i32;
+
+    const STD_INPUT_HANDLE: Dword = -10_i32 as Dword;
+    const ENABLE_PROCESSED_INPUT: Dword = 0x0001;
+    const ENABLE_LINE_INPUT: Dword = 0x0002;
+    const ENABLE_ECHO_INPUT: Dword = 0x0004;
+    const ENABLE_VIRTUAL_TERMINAL_INPUT: Dword = 0x0200;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: Dword) -> Handle;
+        fn GetConsoleMode(handle: Handle, mode: *mut Dword) -> Bool;
+        fn SetConsoleMode(handle: Handle, mode: Dword) -> Bool;
+    }
+
+    fn input_handle() -> Result<Handle> {
+        let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+
+        if handle.is_null() || handle as isize == -1 {
+            bail!("could not open the Windows console input");
+        }
+
+        Ok(handle)
+    }
+
+    pub fn enable_raw() -> Result<Dword> {
+        let handle = input_handle()?;
+        let mut original: Dword = 0;
+
+        if unsafe { GetConsoleMode(handle, &mut original) } == 0 {
+            bail!("could not read the Windows console mode");
+        }
+
+        let raw = (original & !(ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT))
+            | ENABLE_VIRTUAL_TERMINAL_INPUT;
+
+        if unsafe { SetConsoleMode(handle, raw) } == 0 {
+            bail!("this Windows console cannot enter raw input mode");
+        }
+
+        Ok(original)
+    }
+
+    pub fn restore(mode: Dword) -> Result<()> {
+        let handle = input_handle()?;
+
+        if unsafe { SetConsoleMode(handle, mode) } == 0 {
+            bail!("could not restore the Windows console mode");
+        }
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
