@@ -436,7 +436,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
           <tr><td><code>--changed</code></td><td>Packages touched since <code>HEAD</code>, or since a ref with <code>--changed=main</code>; run all when the change is outside them. <code>--dirty</code> is the working-tree spelling.</td></tr>
           <tr><td><code>--related</code></td><td>Packages containing the named files, for example <code>--related src/lib.rs</code>. A file outside every package runs the whole workspace.</td></tr>
           <tr><td><code>--last-failed</code></td><td>Packages from the last non-zero run; with no record, the whole workspace.</td></tr>
-          <tr><td><code>--check</code></td><td>Run checks in the same report: <code>laravel</code> by default for a Laravel for Rust project, plus <code>cpd</code>, <code>fmt</code>, <code>clippy</code>, <code>coverage</code> and <code>mutants</code>. Checks can also be configured in Cargo metadata and wired through the integration contract.</td></tr>
+          <tr><td><code>--check</code></td><td>Run checks in the same report: <code>laravel</code> by default for a Laravel for Rust project, plus <code>cpd</code>, <code>fmt</code>, <code>clippy</code>, <code>coverage</code>, <code>mutants</code> and <code>typecheck</code>. Nextest also adds a doctest step. Checks can be configured in Cargo metadata.</td></tr>
           <tr><td><code>--list</code></td><td>List tests through <code>cargo test -- --list</code> instead of running. Formats: human, agent or JSON.</td></tr>
           <tr><td><code>FILTER</code></td><td>Test-name filter passed to <code>cargo test</code>, for example <code>cart::adds</code>.</td></tr>
           <tr><td><code>--help</code></td><td>Print the options.</td></tr>
@@ -562,7 +562,7 @@ changed = true</pre>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" pathLength="1"/><circle cx="15" cy="12" r="6.5" pathLength="1"/></svg>
-        <div><h3>Checks are steps</h3><p><code class="inline">cpd</code>, <code class="inline">fmt</code>, <code class="inline">clippy</code>, <code class="inline">coverage</code>, <code class="inline">mutants</code>, the framework-aware <code class="inline">laravel</code> pass, and checks configured in Cargo metadata are steps in the same report. cpd stays the detector; Crucible owns the verdict.</p></div>
+        <div><h3>Checks are steps</h3><p><code class="inline">cpd</code>, <code class="inline">fmt</code>, <code class="inline">clippy</code>, <code class="inline">coverage</code>, <code class="inline">mutants</code>, <code class="inline">typecheck</code>, the framework-aware <code class="inline">laravel</code> pass, and checks configured in Cargo metadata are steps in the same report. Nextest adds a doctest step automatically. cpd stays the detector; Crucible owns the verdict.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11A8 8 0 1 0 18.5 16" pathLength="1"/><path d="M20 5v6h-6" pathLength="1"/></svg>
@@ -587,7 +587,7 @@ changed = true</pre>
     <div class="features" style="margin-top:24px">
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Works now</h3><p>One package linked to <code class="inline">laravel-rust</code> 0.2, <code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy,coverage,mutants,laravel</code>, checks configured in Cargo metadata, structured findings in every report, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
+        <div><h3>Works now</h3><p>One package linked to <code class="inline">laravel-rust</code> 0.2, <code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy,coverage,mutants,typecheck,laravel</code>, automatic doctests with nextest, checks configured in Cargo metadata, structured findings in every report, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>

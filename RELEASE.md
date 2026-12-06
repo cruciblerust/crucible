@@ -14,17 +14,20 @@ The first release: one agent-first loop for Laravel for Rust.
   and `cargo metadata`.
 - `--executor auto|cargo|nextest`, with `--retries` and hash-stable `--shard` delegated to
   nextest.
-- `--check laravel|cpd|fmt|clippy|coverage|mutants`; the Laravel pass is the default for a
+- `--check laravel|cpd|fmt|clippy|coverage|mutants|typecheck`; the Laravel pass is the default for a
   Laravel project, the rest are opt-in.
 - Configured checks in `[package.metadata.crucible.checks]` or
   `[workspace.metadata.crucible.checks]`: argv, `exit` / `cpd-json` / `crucible-json`, and an
   optional `changed` flag. The tool reports facts; Crucible owns the verdict.
+- With the nextest executor, a `doctests` step runs `cargo test --doc`; nextest alone would skip
+  them. `--check typecheck` adds `cargo check --workspace --all-targets`.
 - Structured findings (`rule`, `file`, `line`, `message`, `severity`) in every report writer:
   `human`, `agent`, `json`, `markdown`, `junit`, `sarif`, `ndjson` and `pdf`.
 - `--doctor` reports cargo, git, metadata, nextest, cpd, fmt, clippy, llvm-cov, mutants and the
   linked `laravel::Application`; missing optional tools are `SKIP`.
 - `--watch` re-runs when tracked or untracked files change; `target/` and `.git/` are ignored.
 - Exit codes: `0` all steps passed, `1` a step failed, `2` the run could not proceed.
+- D-007 through D-021 record the decisions.
 - Forty tests, fmt, clippy and the workspace suite are clean. `cargo publish --dry-run`
   packages and verifies the crate.
 

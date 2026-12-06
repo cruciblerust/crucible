@@ -113,6 +113,32 @@ pub fn cargo_fmt(root: &Path) -> Result<CommandOutput> {
     )
 }
 
+pub fn cargo_doctest(root: &Path, packages: &[String]) -> Result<CommandOutput> {
+    let mut args = vec![
+        "test".to_string(),
+        "--doc".to_string(),
+        "--no-fail-fast".to_string(),
+    ];
+
+    for package in packages {
+        args.push("-p".to_string());
+        args.push(package.clone());
+    }
+
+    run(root, "cargo", &args)
+}
+
+pub fn cargo_check(root: &Path, packages: &[String]) -> Result<CommandOutput> {
+    let mut args = vec!["check".to_string(), "--all-targets".to_string()];
+
+    for package in packages {
+        args.push("-p".to_string());
+        args.push(package.clone());
+    }
+
+    run(root, "cargo", &args)
+}
+
 pub fn cargo_llvm_cov(root: &Path) -> Result<CommandOutput> {
     run(
         root,

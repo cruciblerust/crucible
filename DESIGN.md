@@ -248,3 +248,12 @@ The dependency is used, not declared decoratively: `--doctor` reports the linked
 `laravel::Application` type. A no-dependency product and an awesome-list entry cannot both be
 true; the product chose the framework.
 
+### D-021: the nextest executor adds a doctest step
+
+`cargo nextest` does not run doctests. When the executor is nextest, Crucible adds a `doctests`
+step through `cargo test --doc` after the tests, so documentation examples are not silently
+skipped. With the cargo executor, `cargo test` already runs them, so no extra step is added.
+
+`--check typecheck` is the other side of the type pass: `cargo check --workspace --all-targets`
+compiles targets that the test run may not. It is opt-in because it is a second compile.
+

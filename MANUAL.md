@@ -75,6 +75,9 @@ explicitly; an explicit nextest that is not installed is an error, not a silent 
 uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
 shards. `--list` always uses `cargo test -- --list`; a listing is not a run.
 
+nextest does not run doctests. With the nextest executor, Crucible adds a `doctests` step through
+`cargo test --doc`, so documentation examples are not silently skipped.
+
 ### Diagnostics
 
 `--doctor` checks the project instead of running it. `cargo`, `git` and `cargo metadata` are
@@ -124,6 +127,7 @@ when the project depends on `laravel-rust` and has `src/app.rs`; the rest are op
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `coverage` | `cargo llvm-cov --workspace --summary-only` |
 | `mutants` | `cargo mutants --workspace` |
+| `typecheck` | `cargo check --workspace --all-targets` |
 | `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
 
 `coverage` and `mutants` are integrations, not reimplementations, and are opt-in; both can be
@@ -281,6 +285,7 @@ The decisions live in `DESIGN.md`:
 - **D-018** — tools wire in through Cargo metadata and a process contract.
 - **D-019** — a finding is structured data.
 - **D-020** — one published package, depending on `laravel-rust`.
+- **D-021** — nextest adds a doctest step; typecheck is an explicit check.
 
 ## 10. Current limits and next decisions
 

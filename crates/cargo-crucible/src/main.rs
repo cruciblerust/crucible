@@ -25,8 +25,8 @@ use doctor::diagnose;
 use laravel::{analyze as analyze_laravel, is_laravel_app};
 use report::{Finding, Format, Report, Step};
 use runner::{
-    cargo_clippy, cargo_cpd, cargo_fmt, cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test,
-    cargo_test_list, failure_detail, nextest_available,
+    cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov, cargo_mutants,
+    cargo_nextest, cargo_test, cargo_test_list, failure_detail, nextest_available,
 };
 use selection::{changed_files_since, packages_for};
 use state::{clear_last_failed, last_failed_packages, record_last_failed};
@@ -104,7 +104,7 @@ struct Cli {
     last_failed: bool,
 
     /// Run checks after the tests; repeat or comma-separate.
-    /// Supported: cpd, fmt, clippy, coverage, mutants, laravel.
+    /// Supported: cpd, fmt, clippy, coverage, mutants, typecheck, laravel.
     #[arg(long = "check", value_delimiter = ',')]
     checks: Vec<String>,
 
@@ -323,6 +323,31 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
         }
     }
 
+    if executor == Executor::Nextest {
+        let started = Instant::now();
+
+        match cargo_doctest(root, &report.packages) {
+            Ok(output) => {
+                let duration = started.elapsed().as_millis();
+                report.steps.push(if output.success() {
+                    Step::passed("doctests", output.exit_code, duration)
+                } else {
+                    Step::failed(
+                        "doctests",
+                        output.exit_code,
+                        failure_detail(&output),
+                        duration,
+                    )
+                });
+            }
+            Err(error) => report.steps.push(Step::error(
+                "doctests",
+                error.to_string(),
+                started.elapsed().as_millis(),
+            )),
+        }
+    }
+
     let checks = if cli.checks.is_empty() && is_laravel_app(root).unwrap_or(false) {
         vec!["laravel".to_string()]
     } else {
@@ -370,8 +395,8 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
                     )),
                 }
             }
-            "cpd" | "fmt" | "clippy" | "coverage" | "mutants" => {
-                match run_check(root, check, cli.changed.as_deref()) {
+            "cpd" | "fmt" | "clippy" | "coverage" | "mutants" | "typecheck" => {
+                match run_check(root, check, cli.changed.as_deref(), &report.packages) {
                     Ok(output) => {
                         let duration = started.elapsed().as_millis();
                         let summary = if check == "cpd" {
@@ -402,7 +427,7 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
             }
             other => report.steps.push(Step::error(
                 format!("check:{other}"),
-                format!("unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants, laravel"),
+                format!("unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants, typecheck, laravel"),
                 started.elapsed().as_millis(),
             )),
         }
@@ -624,16 +649,22 @@ fn update_last_failed(root: &Path, report: &Report) -> Result<()> {
     }
 }
 
-fn run_check(root: &Path, check: &str, changed: Option<&str>) -> Result<CommandOutput> {
+fn run_check(
+    root: &Path,
+    check: &str,
+    changed: Option<&str>,
+    packages: &[String],
+) -> Result<CommandOutput> {
     match check {
         "cpd" => cargo_cpd(root, changed),
         "fmt" => cargo_fmt(root),
         "clippy" => cargo_clippy(root),
         "coverage" => cargo_llvm_cov(root),
         "mutants" => cargo_mutants(root),
-        other => {
-            anyhow::bail!("unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants")
-        }
+        "typecheck" => cargo_check(root, packages),
+        other => anyhow::bail!(
+            "unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants, typecheck"
+        ),
     }
 }
 

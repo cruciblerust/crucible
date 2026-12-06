@@ -24,7 +24,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
-| `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`. |
+| `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `-h`, `--help` | Print this help. |
 | `-V`, `--version` | Print the version. |
@@ -127,6 +127,9 @@ shards.
 
 `--list` always uses `cargo test -- --list`; a listing is not a run.
 
+nextest does not run doctests. When the nextest executor is used, Crucible adds a `doctests`
+step through `cargo test --doc`, so documentation examples are not silently skipped.
+
 ## Doctor
 
 `--doctor` checks the project instead of running it:
@@ -165,6 +168,7 @@ opt-in. Checks run after the tests and add a step to the same report.
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `coverage` | `cargo llvm-cov --workspace --summary-only` |
 | `mutants` | `cargo mutants --workspace` |
+| `typecheck` | `cargo check --workspace --all-targets` |
 | `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
 
 `coverage` and `mutants` are integrations, not reimplementations: they invoke `cargo llvm-cov`
