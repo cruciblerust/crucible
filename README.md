@@ -28,6 +28,7 @@ cargo crucible --related src/lib.rs
 cargo crucible --last-failed
 cargo crucible --format agent --changed --executor nextest --retries 2 --check cpd,fmt,clippy
 cargo crucible --executor nextest --shard 1/4
+cargo crucible --doctor
 cargo crucible --format junit > junit.xml
 cargo crucible --format pdf > report.pdf
 cargo crucible --list

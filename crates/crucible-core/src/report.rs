@@ -108,6 +108,16 @@ impl Step {
             duration_ms,
         }
     }
+
+    pub fn skipped(name: impl Into<String>, detail: impl Into<String>, duration_ms: u128) -> Self {
+        Self {
+            name: name.into(),
+            outcome: Outcome::Skipped,
+            exit_code: None,
+            detail: Some(detail.into()),
+            duration_ms,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

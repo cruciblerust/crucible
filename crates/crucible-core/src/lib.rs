@@ -1,5 +1,6 @@
 pub mod command;
 pub mod cpd;
+pub mod doctor;
 pub mod pdf;
 pub mod report;
 pub mod runner;
@@ -8,6 +9,7 @@ pub mod state;
 
 pub use command::{CommandOutput, run};
 pub use cpd::summarize as cpd_summary;
+pub use doctor::diagnose;
 pub use report::{Format, Outcome, Report, Step};
 pub use runner::{
     cargo_clippy, cargo_cpd, cargo_fmt, cargo_nextest, cargo_test, cargo_test_list, failure_detail,

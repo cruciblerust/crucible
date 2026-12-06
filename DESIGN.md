@@ -161,3 +161,14 @@ Unicode is a separate decision if the report needs it.
 Rejected for now: a PDF crate. It adds a dependency and a release surface for a document that is
 a table of text; the built-in font and a small writer cover the run report.
 
+### D-014: the doctor is a report of required and optional tools
+
+`--doctor` is a mode, not a test run. It checks `cargo`, `git` and `cargo metadata` as required,
+and `cargo nextest`, `cargo cpd`, `cargo fmt` and `cargo clippy` as optional. A missing optional
+tool is `SKIP`, because the runner still works without it; a required failure is an error and
+exits `2`.
+
+The result is the same `Report` in any format. The doctor never runs tests, changes selection or
+records `--last-failed` state; it answers whether the loop can run and which parts will be
+skipped.
+

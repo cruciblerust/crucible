@@ -19,6 +19,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
+| `--doctor` | Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests. |
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
@@ -87,6 +88,10 @@ cargo crucible --changed --format agent --executor nextest --retries 2 --check c
 # One hash-stable shard of the selected packages
 cargo crucible --changed --executor nextest --shard 1/4
 
+# Check the toolchain and project before a run
+cargo crucible --doctor
+cargo crucible --doctor --format json
+
 # One test name, in the human view
 cargo crucible cart::adds
 
@@ -106,6 +111,18 @@ uses nextest's `hash:M/N` partition, so adding tests does not move the existing 
 shards.
 
 `--list` always uses `cargo test -- --list`; a listing is not a run.
+
+## Doctor
+
+`--doctor` checks the project instead of running it:
+
+- `cargo --version`, `git --version` and `cargo metadata` are required;
+- `cargo nextest`, `cargo cpd`, `cargo fmt` and `cargo clippy` are optional and reported as
+  `SKIP` when missing;
+- a required failure is an error, so the exit code is `2`.
+
+The output uses the same report formats, so `--doctor --format json` is the machine-readable
+version.
 
 ## Checks
 

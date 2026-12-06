@@ -5,7 +5,7 @@ use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use crucible_core::{
     CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_nextest,
-    cargo_test, cargo_test_list, changed_files_since, clear_last_failed, cpd_summary,
+    cargo_test, cargo_test_list, changed_files_since, clear_last_failed, cpd_summary, diagnose,
     failure_detail, last_failed_packages, nextest_available, packages_for, record_last_failed,
 };
 
@@ -24,6 +24,22 @@ struct Cli {
     /// Test executor. auto uses nextest when it is installed.
     #[arg(long, value_enum, default_value_t = ExecutorChoice::Auto)]
     executor: ExecutorChoice,
+
+    /// Check the toolchain and project instead of running tests.
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "checks",
+            "changed",
+            "related",
+            "last_failed",
+            "list",
+            "retries",
+            "shard",
+            "filter"
+        ]
+    )]
+    doctor: bool,
 
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
@@ -141,6 +157,13 @@ fn run() -> Result<()> {
     let cli = Cli::parse_from(normalize_args(std::env::args().collect()));
     let root = std::env::current_dir()?;
     let format = Format::from(cli.format);
+
+    if cli.doctor {
+        let mut report = Report::new("cargo crucible --doctor");
+        report.steps = diagnose(&root);
+        print!("{}", report.render(format));
+        std::process::exit(report.exit_code());
+    }
 
     let mut report = Report::new("cargo crucible");
 
@@ -460,6 +483,14 @@ tests::agent_escapes_a_test_name: test
 
         let dirty = Cli::try_parse_from(["cargo-crucible", "--dirty"]).expect("dirty");
         assert_eq!(Some("HEAD".to_string()), dirty.changed);
+    }
+
+    #[test]
+    fn doctor_is_a_mode_of_its_own() {
+        let doctor = Cli::try_parse_from(["cargo-crucible", "--doctor"]).expect("doctor");
+        assert!(doctor.doctor);
+        assert!(Cli::try_parse_from(["cargo-crucible", "--doctor", "--check", "cpd"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--doctor", "--changed"]).is_err());
     }
 
     #[test]

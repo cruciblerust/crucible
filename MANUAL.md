@@ -51,6 +51,7 @@ cargo crucible --last-failed
 cargo crucible --changed --format agent
 cargo crucible --changed --executor nextest --retries 2 --check cpd,fmt,clippy
 cargo crucible --changed --executor nextest --shard 1/4
+cargo crucible --doctor
 cargo crucible --list
 ```
 
@@ -70,6 +71,13 @@ explicitly; an explicit nextest that is not installed is an error, not a silent 
 `--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
 uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
 shards. `--list` always uses `cargo test -- --list`; a listing is not a run.
+
+### Diagnostics
+
+`--doctor` checks the project instead of running it. `cargo`, `git` and `cargo metadata` are
+required; `cargo nextest`, `cargo cpd`, `cargo fmt` and `cargo clippy` are optional and reported
+as `SKIP` when missing. A required failure is an error, so the exit code is `2`. The report uses
+the same `human`, `agent`, `json`, `markdown`, `junit`, `sarif`, `ndjson` and `pdf` writers.
 
 ## 4. Selection
 
@@ -214,6 +222,7 @@ The decisions live in `DESIGN.md`:
 - **D-011** — cpd stays the detector; Crucible reads its versioned JSON.
 - **D-012** — nextest is an executor, not a second report.
 - **D-013** — the PDF is a deterministic, dependency-free report view.
+- **D-014** — the doctor is a report of required and optional tools.
 
 ## 10. Current limits and next decisions
 
