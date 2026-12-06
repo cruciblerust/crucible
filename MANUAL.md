@@ -1,7 +1,7 @@
 # Crucible for Rust — Manual
 
-**Status:** `0.1.1` in `main`; `0.1.0` is the crates.io release. This manual describes what the
-binary does today, and marks the next decisions separately. It is the document the website renders.
+**Status:** `0.1.1`, published on crates.io. This manual describes what the binary does today,
+and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is
 
@@ -102,7 +102,7 @@ a stream, and supports the other formats.
 
 ## 4. Selection
 
-Selection is deliberately coarse in `0.1.0`: a changed file maps to the Cargo package whose
+Selection is deliberately coarse in `0.1.1`: a changed file maps to the Cargo package whose
 directory contains it, using `cargo metadata`. The runner passes `-p <package>` to the executor.
 
 - `--changed` and `--dirty` compare the working tree with `HEAD`, including untracked files.

@@ -1,6 +1,8 @@
 # Crucible for Rust — Released
 
-## v0.1.1 — unreleased
+## v0.1.1 — 2026-12-06
+
+Published on crates.io as `cargo-crucible` 0.1.1.
 
 - The Laravel pass resolves handlers by module suffix, not just the last path segment.
 - `resource!(module)` and `resource!(module::{actions})` register the module's standard actions.
@@ -9,7 +11,6 @@
 - A route file whose `routes` function no builder registration (`routes`, `web`, `api`,
   `channels`) reaches is reported as `unregistered-route-file`. Validated against the official
   `laravel/rust` skeleton.
-- Template route strings under `resources/views` are checked against the handler index.
 - A `view("name")` string with no matching file under `resources/views` is reported as
   `view-missing`; package-namespaced names are left alone.
 - A configured check may set `timeout = <seconds>`; on expiry the process group is stopped and
@@ -24,7 +25,6 @@
 - Literal `extends`, `include`, `import` and `from` template targets must resolve to a file under
   `resources/views`; `ignore missing` is respected.
 - Sixty-five tests, fmt, clippy and the workspace suite are clean.
-- Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06
 
