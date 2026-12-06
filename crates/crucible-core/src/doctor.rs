@@ -34,6 +34,8 @@ pub fn diagnose(root: &Path) -> Vec<Step> {
         ("cpd", "--check cpd will fail"),
         ("fmt", "--check fmt will fail"),
         ("clippy", "--check clippy will fail"),
+        ("llvm-cov", "--check coverage will fail"),
+        ("mutants", "--check mutants will fail"),
     ] {
         steps.push(optional(root, tool, &[tool, "--version"], reason));
     }

@@ -337,7 +337,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
         </div>
         <div class="carousel-card">
           <div class="cc-eyebrow">Checks</div>
-          <p><code class="inline">--check cpd,fmt,clippy</code> folds the copy/paste and static checks into the run. A missing check is a failed step, not a green one.</p>
+          <p><code class="inline">--check cpd,fmt,clippy</code> folds the copy/paste and static checks into the run; <code class="inline">coverage</code> and <code class="inline">mutants</code> add the opt-in integrations. A missing check is a failed step, not a green one.</p>
         </div>
       </div>
       <div class="carousel-nav">
@@ -376,7 +376,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
       <div class="step reveal" style="transition-delay:.21s">
         <div class="step-number">4</div>
         <h3>Verify</h3>
-        <p><code class="inline">--check cpd,fmt,clippy</code> folds the checks into the same report and verdict.</p>
+        <p><code class="inline">--check cpd,fmt,clippy</code> folds the checks into the same report and verdict; coverage and mutation are the same step shape.</p>
       </div>
     </div>
     <div class="callout reveal">
@@ -429,12 +429,12 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
           <tr><td><code>--executor</code></td><td><code>auto</code>, <code>cargo</code> or <code>nextest</code>. Default: auto, which uses nextest when installed.</td></tr>
           <tr><td><code>--retries</code></td><td>Retry failing tests N times; needs nextest, for example <code>--retries 2</code>.</td></tr>
           <tr><td><code>--shard</code></td><td>Run the Mth of N hash-stable shards; needs nextest, for example <code>--shard 1/4</code>.</td></tr>
-          <tr><td><code>--doctor</code></td><td>Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests.</td></tr>
+          <tr><td><code>--doctor</code></td><td>Check cargo, git, metadata, nextest, cpd, fmt, clippy, llvm-cov and mutants instead of running tests.</td></tr>
           <tr><td><code>--watch</code></td><td>Re-run the affected packages when files change; Ctrl-C stops it.</td></tr>
           <tr><td><code>--changed</code></td><td>Packages touched since <code>HEAD</code>, or since a ref with <code>--changed=main</code>; run all when the change is outside them. <code>--dirty</code> is the working-tree spelling.</td></tr>
           <tr><td><code>--related</code></td><td>Packages containing the named files, for example <code>--related src/lib.rs</code>. A file outside every package runs the whole workspace.</td></tr>
           <tr><td><code>--last-failed</code></td><td>Packages from the last non-zero run; with no record, the whole workspace.</td></tr>
-          <tr><td><code>--check</code></td><td>Run checks in the same report. Today: <code>cpd</code>, <code>fmt</code>, <code>clippy</code>, as in <code>--check cpd,fmt,clippy</code>. cpd receives the same changed ref and its versioned JSON becomes the step detail.</td></tr>
+          <tr><td><code>--check</code></td><td>Run checks in the same report. Today: <code>cpd</code>, <code>fmt</code>, <code>clippy</code>, plus the opt-in <code>coverage</code> and <code>mutants</code>, as in <code>--check cpd,fmt,clippy</code>. cpd receives the same changed ref and its versioned JSON becomes the step detail.</td></tr>
           <tr><td><code>--list</code></td><td>List tests through <code>cargo test -- --list</code> instead of running. Formats: human, agent or JSON.</td></tr>
           <tr><td><code>FILTER</code></td><td>Test-name filter passed to <code>cargo test</code>, for example <code>cart::adds</code>.</td></tr>
           <tr><td><code>--help</code></td><td>Print the options.</td></tr>
@@ -530,7 +530,7 @@ a clone at src/cart.rs:41
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" pathLength="1"/><circle cx="15" cy="12" r="6.5" pathLength="1"/></svg>
-        <div><h3>Checks are steps</h3><p><code class="inline">cpd</code>, <code class="inline">fmt</code> and <code class="inline">clippy</code> are steps in the same report, not three more commands with three more verdicts. cpd stays the detector; Crucible passes the same ref and reads its versioned JSON.</p></div>
+        <div><h3>Checks are steps</h3><p><code class="inline">cpd</code>, <code class="inline">fmt</code>, <code class="inline">clippy</code>, <code class="inline">coverage</code> and <code class="inline">mutants</code> are steps in the same report, not five more commands with five more verdicts. cpd stays the detector; Crucible passes the same ref and reads its versioned JSON.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11A8 8 0 1 0 18.5 16" pathLength="1"/><path d="M20 5v6h-6" pathLength="1"/></svg>
@@ -555,11 +555,11 @@ a clone at src/cart.rs:41
     <div class="features" style="margin-top:24px">
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy</code>, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
+        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy,coverage,mutants</code>, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>
-        <div><h3>Next</h3><p>The <code class="inline">crucible-laravel</code> adapter and coverage/mutation integrations.</p></div>
+        <div><h3>Next</h3><p>The <code class="inline">crucible-laravel</code> adapter and test-level impact selection.</p></div>
       </div>
     </div>
   </div>
@@ -575,7 +575,7 @@ a clone at src/cart.rs:41
       </svg>
       <div>
         <p class="support-lead">Crucible for Rust has <strong>zero donors</strong>. It is researched, written and maintained by one person, in spare time, and given away under MIT — like <a href="https://www.cruciblephp.com">Crucible PHP</a> and <a href="https://github.com/cruciblerust/cpd">cargo-cpd</a> before it.</p>
-        <p>If it saved you a run, found the package a change broke, or gave your agents one report instead of three — a donation pays for the next round of harness runs, the <code class="inline">crucible-laravel</code> adapter and the coverage/mutation integrations. Open Collective is best for companies: it issues invoices and keeps the budget public. A single donation tells me the work is worth continuing.</p>
+        <p>If it saved you a run, found the package a change broke, or gave your agents one report instead of three — a donation pays for the next round of harness runs, the <code class="inline">crucible-laravel</code> adapter and test-level impact selection. Open Collective is best for companies: it issues invoices and keeps the budget public. A single donation tells me the work is worth continuing.</p>
         <div class="cta cta--left">
           <a class="btn btn--primary" href="https://opencollective.com/crucible-free-software"><svg class="btn-heart" aria-hidden="true"><use href="#icon-heart"/></svg>Donate on Open Collective</a>
           <a class="btn btn--ghost notranslate" href="https://github.com/sponsors/lucianofedericopereira">GitHub Sponsors</a>

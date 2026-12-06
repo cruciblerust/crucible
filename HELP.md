@@ -24,7 +24,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
-| `--check <checks>` | Checks to run after the tests, comma-separated. Supported: `cpd`, `fmt`, `clippy`. |
+| `--check <checks>` | Checks to run after the tests, comma-separated. Supported: `cpd`, `fmt`, `clippy`, `coverage`, `mutants`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `-h`, `--help` | Print this help. |
 | `-V`, `--version` | Print the version. |
@@ -86,6 +86,10 @@ cargo crucible --last-failed
 # The agent view, with nextest and the checks folded in
 cargo crucible --changed --format agent --executor nextest --retries 2 --check cpd,fmt,clippy
 
+# The opt-in coverage and mutation integrations
+cargo crucible --check coverage
+cargo crucible --check mutants
+
 # One hash-stable shard of the selected packages
 cargo crucible --changed --executor nextest --shard 1/4
 
@@ -121,8 +125,8 @@ shards.
 `--doctor` checks the project instead of running it:
 
 - `cargo --version`, `git --version` and `cargo metadata` are required;
-- `cargo nextest`, `cargo cpd`, `cargo fmt` and `cargo clippy` are optional and reported as
-  `SKIP` when missing;
+- `cargo nextest`, `cargo cpd`, `cargo fmt`, `cargo clippy`, `cargo llvm-cov` and
+  `cargo mutants` are optional and reported as `SKIP` when missing;
 - a required failure is an error, so the exit code is `2`.
 
 The output uses the same report formats, so `--doctor --format json` is the machine-readable
@@ -149,6 +153,11 @@ refuses `pdf`, because the PDF is a file, not a stream.
 | `cpd` | `cargo cpd --format json` (plus the same `--changed=<ref>` when one was selected) |
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+| `coverage` | `cargo llvm-cov --workspace --summary-only` |
+| `mutants` | `cargo mutants --workspace` |
+
+`coverage` and `mutants` are integrations, not reimplementations: they invoke `cargo llvm-cov`
+and `cargo mutants` as checks. They are opt-in and can be much slower than the tests themselves.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's

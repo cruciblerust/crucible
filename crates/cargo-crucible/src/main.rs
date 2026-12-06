@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use crucible_core::{
-    CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_nextest,
-    cargo_test, cargo_test_list, changed_files_since, clear_last_failed, cpd_summary, diagnose,
-    failure_detail, last_failed_packages, nextest_available, packages_for, record_last_failed,
-    snapshot,
+    CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_llvm_cov,
+    cargo_mutants, cargo_nextest, cargo_test, cargo_test_list, changed_files_since,
+    clear_last_failed, cpd_summary, diagnose, failure_detail, last_failed_packages,
+    nextest_available, packages_for, record_last_failed, snapshot,
 };
 
 #[derive(Debug, Parser)]
@@ -82,7 +82,8 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["changed", "related"])]
     last_failed: bool,
 
-    /// Run checks after the tests; repeat or comma-separate. Supported: cpd, fmt, clippy.
+    /// Run checks after the tests; repeat or comma-separate.
+    /// Supported: cpd, fmt, clippy, coverage, mutants.
     #[arg(long = "check", value_delimiter = ',')]
     checks: Vec<String>,
 
@@ -302,37 +303,39 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
         let started = Instant::now();
 
         match check.as_str() {
-            "cpd" | "fmt" | "clippy" => match run_check(root, check, cli.changed.as_deref()) {
-                Ok(output) => {
-                    let duration = started.elapsed().as_millis();
-                    let summary = if check == "cpd" {
-                        cpd_summary(&output.stdout)
-                    } else {
-                        None
-                    };
+            "cpd" | "fmt" | "clippy" | "coverage" | "mutants" => {
+                match run_check(root, check, cli.changed.as_deref()) {
+                    Ok(output) => {
+                        let duration = started.elapsed().as_millis();
+                        let summary = if check == "cpd" {
+                            cpd_summary(&output.stdout)
+                        } else {
+                            None
+                        };
 
-                    if output.success() {
-                        let mut step = Step::passed(check.clone(), output.exit_code, duration);
-                        step.detail = summary;
-                        report.steps.push(step);
-                    } else {
-                        report.steps.push(Step::failed(
-                            check.clone(),
-                            output.exit_code,
-                            summary.unwrap_or_else(|| failure_detail(&output)),
-                            duration,
-                        ));
+                        if output.success() {
+                            let mut step = Step::passed(check.clone(), output.exit_code, duration);
+                            step.detail = summary;
+                            report.steps.push(step);
+                        } else {
+                            report.steps.push(Step::failed(
+                                check.clone(),
+                                output.exit_code,
+                                summary.unwrap_or_else(|| failure_detail(&output)),
+                                duration,
+                            ));
+                        }
                     }
+                    Err(error) => report.steps.push(Step::error(
+                        check.clone(),
+                        error.to_string(),
+                        started.elapsed().as_millis(),
+                    )),
                 }
-                Err(error) => report.steps.push(Step::error(
-                    check.clone(),
-                    error.to_string(),
-                    started.elapsed().as_millis(),
-                )),
-            },
+            }
             other => report.steps.push(Step::error(
                 format!("check:{other}"),
-                format!("unknown check `{other}`; supported: cpd, fmt, clippy"),
+                format!("unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants"),
                 started.elapsed().as_millis(),
             )),
         }
@@ -405,7 +408,11 @@ fn run_check(root: &Path, check: &str, changed: Option<&str>) -> Result<CommandO
         "cpd" => cargo_cpd(root, changed),
         "fmt" => cargo_fmt(root),
         "clippy" => cargo_clippy(root),
-        other => anyhow::bail!("unknown check `{other}`; supported: cpd, fmt, clippy"),
+        "coverage" => cargo_llvm_cov(root),
+        "mutants" => cargo_mutants(root),
+        other => {
+            anyhow::bail!("unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants")
+        }
     }
 }
 

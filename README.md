@@ -14,7 +14,8 @@ and Cargo already compiles, discovers and runs it.
 Crucible does not replace that. It gives the loop around it:
 
 - run the affected tests, not the whole suite;
-- run the checks that belong to the change (`cargo cpd`, `cargo fmt`, `cargo clippy`);
+- run the checks that belong to the change (`cargo cpd`, `cargo fmt`, `cargo clippy`, and opt-in
+  `cargo llvm-cov` / `cargo mutants`);
 - fold everything into one deterministic report and one exit code;
 - speak JSON and an agent format that costs little context, and write Markdown, JUnit, SARIF,
   NDJSON or a deterministic PDF for CI, code scanning and archives.
@@ -28,6 +29,8 @@ cargo crucible --related src/lib.rs
 cargo crucible --last-failed
 cargo crucible --format agent --changed --executor nextest --retries 2 --check cpd,fmt,clippy
 cargo crucible --executor nextest --shard 1/4
+cargo crucible --check coverage
+cargo crucible --check mutants
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent
 cargo crucible --format junit > junit.xml

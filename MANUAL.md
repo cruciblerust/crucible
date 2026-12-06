@@ -76,8 +76,9 @@ shards. `--list` always uses `cargo test -- --list`; a listing is not a run.
 ### Diagnostics
 
 `--doctor` checks the project instead of running it. `cargo`, `git` and `cargo metadata` are
-required; `cargo nextest`, `cargo cpd`, `cargo fmt` and `cargo clippy` are optional and reported
-as `SKIP` when missing. A required failure is an error, so the exit code is `2`. The report uses
+required; `cargo nextest`, `cargo cpd`, `cargo fmt`, `cargo clippy`, `cargo llvm-cov` and
+`cargo mutants` are optional and reported as `SKIP` when missing. A required failure is an
+error, so the exit code is `2`. The report uses
 the same `human`, `agent`, `json`, `markdown`, `junit`, `sarif`, `ndjson` and `pdf` writers.
 
 ### Watch
@@ -118,8 +119,11 @@ Checks run after the tests and add a step to the same report. They are opt-in:
 | `cpd` | `cargo cpd --format json`, plus the same `--changed=<ref>` when one was selected |
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+| `coverage` | `cargo llvm-cov --workspace --summary-only` |
+| `mutants` | `cargo mutants --workspace` |
 
-cpd stays the detector. Crucible reads the `schema_version: 1` JSON summary for the step detail
+`coverage` and `mutants` are integrations, not reimplementations, and are opt-in; both can be
+much slower than the tests themselves. cpd stays the detector. Crucible reads the `schema_version: 1` JSON summary for the step detail
 and falls back to the raw tail when the schema is unknown; it does not import cpd's scanner or
 duplicate its rules. The same `--changed` ref is passed to cpd, so both tools filter the same
 change while cpd still matches against the whole project.
@@ -232,6 +236,7 @@ The decisions live in `DESIGN.md`:
 - **D-013** — the PDF is a deterministic, dependency-free report view.
 - **D-014** — the doctor is a report of required and optional tools.
 - **D-015** — watch is a polling loop over the same selection and report.
+- **D-016** — coverage and mutation are external checks, not engines.
 
 ## 10. Current limits and next decisions
 

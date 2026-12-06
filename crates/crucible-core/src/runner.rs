@@ -113,6 +113,26 @@ pub fn cargo_fmt(root: &Path) -> Result<CommandOutput> {
     )
 }
 
+pub fn cargo_llvm_cov(root: &Path) -> Result<CommandOutput> {
+    run(
+        root,
+        "cargo",
+        &[
+            "llvm-cov".to_string(),
+            "--workspace".to_string(),
+            "--summary-only".to_string(),
+        ],
+    )
+}
+
+pub fn cargo_mutants(root: &Path) -> Result<CommandOutput> {
+    run(
+        root,
+        "cargo",
+        &["mutants".to_string(), "--workspace".to_string()],
+    )
+}
+
 pub fn cargo_clippy(root: &Path) -> Result<CommandOutput> {
     run(
         root,

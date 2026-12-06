@@ -184,3 +184,13 @@ checks and executor, and prints through the chosen report format. It refuses PDF
 a file, not a stream. Ctrl-C ends the process; there are no interactive keys in this first
 version.
 
+### D-016: coverage and mutation are external checks, not engines
+
+`--check coverage` invokes `cargo llvm-cov --workspace --summary-only`; `--check mutants` invokes
+`cargo mutants --workspace`. They are steps in the same report, with the same exit-code rule, and
+are opt-in because they can be much slower than the tests.
+
+Crucible does not instrument coverage, generate mutants, or interpret a coverage format. The
+tools own those measurements; the step owns the command, the duration and the verdict. This is
+the same boundary as cpd: the integration is a command and a report, not a second engine.
+
