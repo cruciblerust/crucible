@@ -1,6 +1,8 @@
 # Crucible for Rust — Released
 
-## v0.1.3 — unreleased
+## v0.1.3 — 2026-12-06
+
+Published on crates.io as `cargo-crucible` 0.1.3.
 
 - `--test-threads N` and `--jobs N` are forwarded to the executor: cargo gets
   `-- --test-threads=N` and `--jobs N`, nextest gets `--test-threads N` and `--build-jobs N`,
@@ -13,7 +15,6 @@
   `GetConsoleMode`/`SetConsoleMode` and `GetConsoleScreenBufferInfo` directly, including virtual
   terminal output and input. CI, pipes and `TERM=dumb` keep the plain report.
 - One hundred tests, fmt, clippy and the workspace suite are clean.
-- Not published yet; `0.1.2` remains the crates.io release.
 
 ## v0.1.2 — 2026-12-06
 
