@@ -16,8 +16,8 @@ cargo crucible [OPTIONS] [FILTER]
 | Option | Meaning |
 |---|---|
 | `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson>` | Output format. Default: `human`. |
-| `--changed` | Select the packages touched by files changed since `HEAD`; runs the whole workspace when the change is outside them. |
-| `--check <checks>` | Checks to run after the tests, comma-separated. Supported in `0.1.0`: `cpd`. |
+| `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
+| `--check <checks>` | Checks to run after the tests, comma-separated. Supported: `cpd`, `fmt`, `clippy`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `-h`, `--help` | Print this help. |
 | `-V`, `--version` | Print the version. |
@@ -62,9 +62,14 @@ cargo crucible
 
 # Only the packages touched by the working tree
 cargo crucible --changed
+# The same, spelled explicitly
+cargo crucible --dirty
 
-# The agent view, with a copy/paste check folded in
-cargo crucible --changed --format agent --check cpd
+# Only the packages touched since main, committed or not
+cargo crucible --changed=main
+
+# The agent view, with the copy/paste and static checks folded in
+cargo crucible --changed --format agent --check cpd,fmt,clippy
 
 # One test name, in the human view
 cargo crucible cart::adds
@@ -76,15 +81,24 @@ cargo crucible --list --format json
 
 ## Checks
 
-`--check cpd` runs `cargo cpd --format json` in the project root. It needs `cargo-cpd` on
-`PATH`; a missing check is a failed step. Unknown check names are reported as an `Error` step
-naming the supported set.
+| Check | Command |
+|---|---|
+| `cpd` | `cargo cpd --format json` |
+| `fmt` | `cargo fmt --all -- --check` |
+| `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+
+A missing tool or a non-zero exit is a failed step, never a silent pass. Unknown check names are
+reported as an `Error` step naming the supported set.
 
 ## Selection notes
 
+- `--changed` and `--dirty` compare the working tree with `HEAD`, including untracked files.
+- `--changed=<ref>` also includes committed changes since `<ref>`; the working tree is still
+  included.
 - `target/` is ignored even without a `.gitignore` entry.
 - A change to the workspace `Cargo.toml` or `Cargo.lock` runs the whole workspace.
-- Without git, `--changed` runs the whole workspace rather than selecting nothing.
+- Without git, or with a reference git cannot read, Crucible runs the whole workspace rather
+  than selecting nothing.
 
 ## Listing
 

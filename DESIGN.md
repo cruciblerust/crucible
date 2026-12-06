@@ -83,3 +83,27 @@ with no outcomes would be a false report. The exit-code contract stays D-004's `
 PDF is deliberately not in this decision; it needs a layout and dependency choice, not just
 another serialisation.
 
+### D-008: a selection is a ref, or the working tree
+
+`--changed` keeps its working-tree meaning, staged, unstaged and untracked, compared with
+`HEAD`; `--dirty` is the explicit spelling. `--changed=<ref>` compares with that branch or
+commit, so committed changes since the ref are included as well. The working tree is always
+included, because a local edit must never be skipped.
+
+`target/` stays ignored. A workspace manifest or lockfile change still selects no package and
+runs the whole workspace. An unavailable git, or a reference git cannot read, also runs the
+whole workspace: the failure direction is more tests, never a silent empty selection.
+
+Rejected: guessing a merge base. The ref is what the caller named; a merge-base heuristic would
+select a different set without saying so.
+
+### D-009: clippy and fmt are checks beside cpd
+
+`--check cpd`, `--check fmt` and `--check clippy` have the same shape: a command, an exit code, a
+duration and a detail in the one report. `fmt` runs `cargo fmt --all -- --check`; `clippy` runs
+`cargo clippy --workspace --all-targets -- -D warnings`. A missing tool or a non-zero exit is a
+failed step, not a silent pass.
+
+They are checks rather than a second engine: they run after the tests, share the exit-code rule
+and do not change how the tests are selected.
+

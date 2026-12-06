@@ -44,14 +44,17 @@ Both install the `cargo-crucible` binary, so Cargo exposes it as `cargo crucible
 ```bash
 cargo crucible
 cargo crucible --changed
+cargo crucible --dirty
+cargo crucible --changed=main
 cargo crucible --changed --format agent
-cargo crucible --changed --check cpd
+cargo crucible --changed --check cpd,fmt,clippy
 cargo crucible --list
 ```
 
 The first command runs the whole workspace. `--changed` narrows to the packages touched by
-files changed since `HEAD` (staged, unstaged and untracked, with `target/` left out). The report
-names the files and packages it selected before the steps.
+files changed since `HEAD` (staged, unstaged and untracked, with `target/` left out).
+`--dirty` is the same working-tree spelling; `--changed=<ref>` compares with a branch or commit
+instead. The report names the files and packages it selected before the steps.
 
 ## 4. Selection
 
@@ -59,22 +62,31 @@ Selection is deliberately coarse in `0.1.0`: a changed file maps to the Cargo pa
 directory contains it, using `cargo metadata`. The runner passes `-p <package>` to
 `cargo test`.
 
+- `--changed` and `--dirty` compare the working tree with `HEAD`, including untracked files.
+- `--changed=<ref>` compares with a branch or commit as well, so a committed change since that
+  ref is selected too.
 - A change under `crates/foo` selects `foo` only.
 - A changed workspace `Cargo.toml` or `Cargo.lock` at the root selects no package, so the whole
   workspace runs.
 - A file outside every package also runs the whole workspace.
 - `target/` is ignored even when a project's `.gitignore` does not cover it.
+- Without git, or with a ref git cannot read, the whole workspace runs rather than nothing.
 
 No file is ever passed to `cargo test` as a name filter. Cargo would silently match nothing,
 which is the false green this project exists to avoid.
 
 ## 5. Checks
 
-`--check cpd` runs `cargo cpd --format json` after the tests and adds a step to the same report.
-A missing `cargo-cpd` is a failed step, not a silent pass. The check is opt-in.
+Checks run after the tests and add a step to the same report. They are opt-in:
 
-The design allows more checks later (`clippy`, `fmt`, a Laravel check) without changing the
-report shape. Until they exist, the manual does not claim them.
+| Check | Command |
+|---|---|
+| `cpd` | `cargo cpd --format json` |
+| `fmt` | `cargo fmt --all -- --check` |
+| `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+
+A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
+checks later (a Laravel check, a policy check) without changing the report shape.
 
 ## 6. Reports
 
@@ -171,6 +183,8 @@ The decisions live in `DESIGN.md`:
 - **D-005** — the core is framework-agnostic.
 - **D-006** — the site and its documents live in this repository.
 - **D-007** — Markdown, JUnit, SARIF and NDJSON are readers of the same report.
+- **D-008** — a selection is a ref, or the working tree.
+- **D-009** — clippy and fmt are checks beside cpd.
 
 ## 10. Current limits and next decisions
 
@@ -178,7 +192,6 @@ Not yet:
 
 - `cargo nextest` integration (the machine-readable execution contract);
 - the Laravel for Rust adapter;
-- clippy and fmt as checks;
 - a PDF report writer;
 - test-level impact selection (the package is the unit);
 - a custom harness or a `#[crucible::test]` dialect.

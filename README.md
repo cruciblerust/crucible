@@ -14,7 +14,7 @@ and Cargo already compiles, discovers and runs it.
 Crucible does not replace that. It gives the loop around it:
 
 - run the affected tests, not the whole suite;
-- run the checks that belong to the change (`cargo cpd`, later clippy/fmt);
+- run the checks that belong to the change (`cargo cpd`, `cargo fmt`, `cargo clippy`);
 - fold everything into one deterministic report and one exit code;
 - speak JSON and an agent format that costs little context, and write Markdown, JUnit, SARIF or
   NDJSON for CI and code scanning.
@@ -23,7 +23,8 @@ Crucible does not replace that. It gives the loop around it:
 cargo install --path crates/cargo-crucible
 cargo crucible
 cargo crucible --changed
-cargo crucible --format agent --changed --check cpd
+cargo crucible --changed=main
+cargo crucible --format agent --changed --check cpd,fmt,clippy
 cargo crucible --format junit > junit.xml
 cargo crucible --list
 ```

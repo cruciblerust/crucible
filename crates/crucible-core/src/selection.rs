@@ -10,10 +10,19 @@ use crate::command::run;
 /// A missing git, or a directory that is not a repository, is not an error:
 /// the caller runs everything.
 pub fn changed_files(root: &Path) -> Result<Vec<String>> {
+    changed_files_since(root, "HEAD")
+}
+
+/// Files changed since `reference`, staged or not, plus untracked files.
+///
+/// `git diff <reference>` compares the working tree with the reference, so a
+/// committed change since the reference is included as well. An unavailable
+/// git or an unknown reference still runs everything, never nothing.
+pub fn changed_files_since(root: &Path, reference: &str) -> Result<Vec<String>> {
     let mut files = Vec::new();
 
     for args in [
-        vec!["diff", "--name-only", "-z", "HEAD"],
+        vec!["diff", "--name-only", "-z", reference],
         vec!["ls-files", "--others", "--exclude-standard", "-z"],
     ] {
         let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
@@ -128,6 +137,48 @@ mod tests {
 
         let packages = packages_for(root, &files).expect("packages");
         assert_eq!(vec!["fixture".to_string()], packages);
+    }
+
+    #[test]
+    fn a_ref_selects_the_working_tree_and_commits_since_it() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::create_dir_all(root.join("tests")).expect("tests");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("manifest");
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("lib");
+
+        git(root, &["init", "-q"]);
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "one"]);
+
+        fs::write(
+            root.join("tests/two.rs"),
+            "#[test]\nfn two() { assert_eq!(2, 1 + 1); }\n",
+        )
+        .expect("two");
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "two"]);
+
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 3 }\n").expect("change");
+
+        let working = changed_files(root).expect("working tree");
+        assert_eq!(vec!["src/lib.rs".to_string()], working);
+
+        let since = changed_files_since(root, "HEAD~1").expect("since ref");
+        assert_eq!(
+            vec!["src/lib.rs".to_string(), "tests/two.rs".to_string()],
+            since
+        );
+        assert_eq!(
+            vec!["fixture".to_string()],
+            packages_for(root, &since).expect("packages")
+        );
     }
 
     #[test]

@@ -1,10 +1,11 @@
+use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use crucible_core::{
-    Format, Report, Step, cargo_cpd, cargo_test, cargo_test_list, changed_files, failure_detail,
-    packages_for,
+    CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_test,
+    cargo_test_list, changed_files_since, failure_detail, packages_for,
 };
 
 #[derive(Debug, Parser)]
@@ -19,11 +20,19 @@ struct Cli {
     #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
     format: OutputFormat,
 
-    /// Select the packages touched by the files changed since HEAD.
-    #[arg(long)]
-    changed: bool,
+    /// Select the packages touched since HEAD, or since REF with --changed=REF.
+    /// --dirty is the working-tree spelling.
+    #[arg(
+        long,
+        visible_alias = "dirty",
+        value_name = "REF",
+        num_args = 0..=1,
+        default_missing_value = "HEAD",
+        require_equals = true
+    )]
+    changed: Option<String>,
 
-    /// Run a check after the tests; repeat or comma-separate. Supported: cpd.
+    /// Run checks after the tests; repeat or comma-separate. Supported: cpd, fmt, clippy.
     #[arg(long = "check", value_delimiter = ',')]
     checks: Vec<String>,
 
@@ -75,8 +84,8 @@ fn run() -> Result<()> {
 
     let mut report = Report::new("cargo crucible");
 
-    if cli.changed {
-        let files = changed_files(&root)?;
+    if let Some(reference) = &cli.changed {
+        let files = changed_files_since(&root, reference)?;
         report.packages = packages_for(&root, &files)?;
         report.changed = files;
     }
@@ -146,24 +155,29 @@ fn run() -> Result<()> {
         let started = Instant::now();
 
         match check.as_str() {
-            "cpd" => match cargo_cpd(&root) {
+            "cpd" | "fmt" | "clippy" => match run_check(&root, check) {
                 Ok(output) => {
                     let duration = started.elapsed().as_millis();
                     report.steps.push(if output.success() {
-                        Step::passed("cpd", output.exit_code, duration)
+                        Step::passed(check.clone(), output.exit_code, duration)
                     } else {
-                        Step::failed("cpd", output.exit_code, failure_detail(&output), duration)
+                        Step::failed(
+                            check.clone(),
+                            output.exit_code,
+                            failure_detail(&output),
+                            duration,
+                        )
                     });
                 }
                 Err(error) => report.steps.push(Step::error(
-                    "cpd",
+                    check.clone(),
                     error.to_string(),
                     started.elapsed().as_millis(),
                 )),
             },
             other => report.steps.push(Step::error(
                 format!("check:{other}"),
-                format!("unknown check `{other}`; supported: cpd"),
+                format!("unknown check `{other}`; supported: cpd, fmt, clippy"),
                 started.elapsed().as_millis(),
             )),
         }
@@ -171,6 +185,15 @@ fn run() -> Result<()> {
 
     print!("{}", report.render(format));
     std::process::exit(report.exit_code());
+}
+
+fn run_check(root: &Path, check: &str) -> Result<CommandOutput> {
+    match check {
+        "cpd" => cargo_cpd(root),
+        "fmt" => cargo_fmt(root),
+        "clippy" => cargo_clippy(root),
+        other => anyhow::bail!("unknown check `{other}`; supported: cpd, fmt, clippy"),
+    }
 }
 
 /// Cargo invokes `cargo-crucible crucible ...`; a direct invocation does not.
@@ -252,5 +275,17 @@ tests::agent_escapes_a_test_name: test
     #[test]
     fn agent_escapes_a_test_name() {
         assert_eq!("a\\\"b", escape("a\"b"));
+    }
+
+    #[test]
+    fn changed_accepts_the_working_tree_or_a_ref() {
+        let working = Cli::try_parse_from(["cargo-crucible", "--changed"]).expect("changed");
+        assert_eq!(Some("HEAD".to_string()), working.changed);
+
+        let ref_selection = Cli::try_parse_from(["cargo-crucible", "--changed=main"]).expect("ref");
+        assert_eq!(Some("main".to_string()), ref_selection.changed);
+
+        let dirty = Cli::try_parse_from(["cargo-crucible", "--dirty"]).expect("dirty");
+        assert_eq!(Some("HEAD".to_string()), dirty.changed);
     }
 }

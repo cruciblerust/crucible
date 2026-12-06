@@ -10,9 +10,13 @@
 - `--format ndjson` renders a versioned event stream: one `run`, one `step` per step, one
   `summary`.
 - `--list` stays `human`, `agent` and `json`; a list is not a run.
-- D-007 records the decision. The PDF writer remains open.
-- Thirteen tests cover the renderers, escaping, exit codes, selection and CLI argument handling;
-  fmt, clippy and the workspace tests are clean.
+- `--changed[=<ref>]` compares with `HEAD` or a named ref; `--dirty` is the explicit working-tree
+  spelling.
+- `--check fmt` runs `cargo fmt --all -- --check`; `--check clippy` runs
+  `cargo clippy --workspace --all-targets -- -D warnings`. Both are steps in the same report.
+- D-007, D-008 and D-009 record the decisions. The PDF writer remains open.
+- Fifteen tests cover the renderers, escaping, exit codes, ref selection and CLI argument
+  handling; fmt, clippy and the workspace tests are clean.
 
 ## v0.1.0 — 2026-12-06
 

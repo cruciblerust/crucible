@@ -39,6 +39,34 @@ pub fn cargo_cpd(root: &Path) -> Result<CommandOutput> {
     )
 }
 
+pub fn cargo_fmt(root: &Path) -> Result<CommandOutput> {
+    run(
+        root,
+        "cargo",
+        &[
+            "fmt".to_string(),
+            "--all".to_string(),
+            "--".to_string(),
+            "--check".to_string(),
+        ],
+    )
+}
+
+pub fn cargo_clippy(root: &Path) -> Result<CommandOutput> {
+    run(
+        root,
+        "cargo",
+        &[
+            "clippy".to_string(),
+            "--workspace".to_string(),
+            "--all-targets".to_string(),
+            "--".to_string(),
+            "-D".to_string(),
+            "warnings".to_string(),
+        ],
+    )
+}
+
 /// The tail of a failed command's output, capped so a report stays readable.
 pub fn failure_detail(output: &CommandOutput) -> String {
     let text = output.output();

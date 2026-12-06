@@ -168,7 +168,7 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
         <tbody>
           <tr><td>Runs the suite the project already has</td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>Selects the Cargo packages a change touches</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-no" data-label="cargo nextest">✕</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
-          <tr><td>Folds <code class="inline">cargo cpd</code> into the same report</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-no" data-label="cargo nextest">✕</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
+          <tr><td>Folds <code class="inline">cargo cpd</code>, fmt and clippy into the same report</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-no" data-label="cargo nextest">✕</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>One report and one exit code for tests and checks</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-partial" data-label="cargo nextest">partial</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>Human, agent and JSON from one report</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-partial" data-label="cargo nextest">partial</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>No second test harness or shadowed macro</td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
@@ -337,7 +337,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
         </div>
         <div class="carousel-card">
           <div class="cc-eyebrow">Checks</div>
-          <p><code class="inline">--check cpd</code> folds <code class="inline">cargo cpd</code> into the run. A missing check is a failed step, not a green one.</p>
+          <p><code class="inline">--check cpd,fmt,clippy</code> folds the copy/paste and static checks into the run. A missing check is a failed step, not a green one.</p>
         </div>
       </div>
       <div class="carousel-nav">
@@ -376,7 +376,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
       <div class="step reveal" style="transition-delay:.21s">
         <div class="step-number">4</div>
         <h3>Verify</h3>
-        <p><code class="inline">--check cpd</code> folds the copy/paste check into the same report and verdict.</p>
+        <p><code class="inline">--check cpd,fmt,clippy</code> folds the checks into the same report and verdict.</p>
       </div>
     </div>
     <div class="callout reveal">
@@ -400,10 +400,12 @@ cargo crucible --changed --format agent</pre>
       From a published clone:
     </p>
 <pre class="notranslate">cargo install --git https://github.com/cruciblerust/crucible cargo-crucible
-cargo crucible --changed --check cpd</pre>
+cargo crucible --changed=main --check cpd,fmt,clippy</pre>
     <p class="section-lead reveal" style="margin-top:24px">
-      <code class="inline">--check cpd</code> needs <code class="inline">cargo-cpd</code>
-      installed. The manual and the options reference are in <a href="docs.html#/MANUAL">the docs</a>.
+      <code class="inline">--check cpd</code> needs <code class="inline">cargo-cpd</code>;
+      <code class="inline">fmt</code> and <code class="inline">clippy</code> use the Rust
+      toolchain components. The manual and the options reference are in
+      <a href="docs.html#/MANUAL">the docs</a>.
     </p>
   </div>
 </section>
@@ -420,8 +422,8 @@ cargo crucible --changed --check cpd</pre>
         </thead>
         <tbody>
           <tr><td><code>--format</code></td><td>Human, agent, JSON, Markdown, JUnit, SARIF or NDJSON. Default: human; for example <code>--format agent</code>.</td></tr>
-          <tr><td><code>--changed</code></td><td>Packages touched since <code>HEAD</code>; run all when the change is outside them.</td></tr>
-          <tr><td><code>--check</code></td><td>Run a check in the same report. Today: <code>cpd</code>, as in <code>--check cpd</code>.</td></tr>
+          <tr><td><code>--changed</code></td><td>Packages touched since <code>HEAD</code>, or since a ref with <code>--changed=main</code>; run all when the change is outside them. <code>--dirty</code> is the working-tree spelling.</td></tr>
+          <tr><td><code>--check</code></td><td>Run checks in the same report. Today: <code>cpd</code>, <code>fmt</code>, <code>clippy</code>, as in <code>--check cpd,fmt,clippy</code>.</td></tr>
           <tr><td><code>--list</code></td><td>List tests through <code>cargo test -- --list</code> instead of running. Formats: human, agent or JSON.</td></tr>
           <tr><td><code>FILTER</code></td><td>Test-name filter passed to <code>cargo test</code>, for example <code>cart::adds</code>.</td></tr>
           <tr><td><code>--help</code></td><td>Print the options.</td></tr>
@@ -466,7 +468,7 @@ cargo crucible --changed --check cpd</pre>
 cargo crucible --format junit &gt; junit.xml
 cargo crucible --format sarif &gt; report.sarif
 cargo crucible --format json &gt; report.json</code></pre>
-        <p><code class="inline">--changed</code> reads the working tree today; a base-ref selection for pull requests is a next decision.</p>
+        <p><code class="inline">--changed</code> reads the working tree; <code class="inline">--changed=main</code> selects since a branch, so a pull request can use the same command.</p>
       </div>
       <div>
         <h3>PDF is a writer, not a claim</h3>
@@ -518,7 +520,7 @@ a clone at src/cart.rs:41
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" pathLength="1"/><circle cx="15" cy="12" r="6.5" pathLength="1"/></svg>
-        <div><h3>Checks are steps</h3><p><code class="inline">cargo cpd</code> is a step in the same report, not a second command with a second verdict.</p></div>
+        <div><h3>Checks are steps</h3><p><code class="inline">cpd</code>, <code class="inline">fmt</code> and <code class="inline">clippy</code> are steps in the same report, not three more commands with three more verdicts.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11A8 8 0 1 0 18.5 16" pathLength="1"/><path d="M20 5v6h-6" pathLength="1"/></svg>
@@ -543,11 +545,11 @@ a clone at src/cart.rs:41
     <div class="features" style="margin-top:24px">
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--check cpd</code>, seven formats, 0/1/2. Thirteen tests and clippy-fmt clean.</p></div>
+        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code> and <code class="inline">--changed=ref</code>, <code class="inline">--check cpd,fmt,clippy</code>, seven formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>
-        <div><h3>Next</h3><p><code class="inline">cargo nextest</code>, the <code class="inline">crucible-laravel</code> adapter, clippy/fmt checks and the PDF writer.</p></div>
+        <div><h3>Next</h3><p><code class="inline">cargo nextest</code>, the <code class="inline">crucible-laravel</code> adapter and the PDF writer.</p></div>
       </div>
     </div>
   </div>
@@ -603,7 +605,7 @@ a clone at src/cart.rs:41
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-4">
           <span>What does <code class="inline">--changed</code> select?</span><span class="accordion-icon" aria-hidden="true">+</span>
         </button>
-        <div class="accordion-panel-wrap" id="faq-4"><div class="accordion-panel-inner"><p class="accordion-panel">Cargo packages, not individual tests. A workspace manifest change runs the whole workspace. <code class="inline">target/</code> is ignored.</p></div></div>
+        <div class="accordion-panel-wrap" id="faq-4"><div class="accordion-panel-inner"><p class="accordion-panel">Cargo packages, not individual tests. <code class="inline">--changed</code> and <code class="inline">--dirty</code> compare the working tree with <code class="inline">HEAD</code>; <code class="inline">--changed=main</code> also includes commits since that ref. A workspace manifest change runs the whole workspace. <code class="inline">target/</code> is ignored.</p></div></div>
       </div>
       <div class="accordion-item">
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-5">
