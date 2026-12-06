@@ -21,7 +21,7 @@ Crucible does not replace that. It gives the loop around it:
   NDJSON or a deterministic PDF for CI, code scanning and archives.
 
 ```sh
-cargo install --path crates/cargo-crucible
+cargo install cargo-crucible
 cargo crucible
 cargo crucible --changed
 cargo crucible --changed=main
@@ -59,8 +59,8 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
 
 ## Status
 
-Prototype 0.1.0. One package, `cargo-crucible`, depends on `laravel-rust` 0.2 and
-requires Rust 1.99. The Laravel pass is the default for a Laravel for Rust project; nextest,
+Published on crates.io as `cargo-crucible` 0.1.0. One package, depending on
+`laravel-rust` 0.2 and requiring Rust 1.99. The Laravel pass is the default for a Laravel for Rust project; nextest,
 configured checks and structured findings are in place. More framework rules are next.
 
 ## License

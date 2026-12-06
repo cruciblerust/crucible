@@ -25,13 +25,19 @@ when uncertain, run more rather than silently select less.
 - Git, for `--changed`. Without it, the run selects the whole workspace.
 - `cargo-cpd` (optional), for `--check cpd`.
 
+From crates.io:
+
+```bash
+cargo install cargo-crucible
+```
+
 From a checkout:
 
 ```bash
 cargo install --path crates/cargo-crucible
 ```
 
-From the published repository:
+From the Git repository:
 
 ```bash
 cargo install --git https://github.com/cruciblerust/crucible cargo-crucible

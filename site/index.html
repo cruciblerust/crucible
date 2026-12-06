@@ -128,6 +128,7 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
           <code class="inline">#[laravel::test]</code> stays the framework's.
         </p>
         <div class="badges notranslate">
+          <a class="badge" href="https://crates.io/crates/cargo-crucible">crates.io 0.1.0</a>
           <span class="badge">Laravel for Rust</span>
           <span class="badge">Rust 1.99+</span>
           <span class="badge">no external tools</span>
@@ -362,7 +363,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
       <div class="step reveal" style="transition-delay:0s">
         <div class="step-number">1</div>
         <h3>Install</h3>
-        <p><code class="inline">cargo install --path crates/cargo-crucible</code>, or from the published repository.</p>
+        <p><code class="inline">cargo install cargo-crucible</code>, then run <code class="inline">cargo crucible</code>.</p>
       </div>
       <div class="step reveal" style="transition-delay:.07s">
         <div class="step-number">2</div>
@@ -394,7 +395,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
     <div class="eyebrow reveal">Three commands</div>
     <h2 class="reveal">Quick start</h2>
     <p class="section-lead reveal"><strong>Rust 1.99 or newer, Cargo, and a Laravel for Rust project.</strong> No external analysis tool is required for the default flow; git is needed only for <code class="inline">--changed</code>.</p>
-<pre class="notranslate">cargo install --path crates/cargo-crucible
+<pre class="notranslate">cargo install cargo-crucible
 cargo crucible
 cargo crucible --changed --format agent
 cargo crucible --last-failed
@@ -403,7 +404,7 @@ cargo crucible --check laravel
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent</pre>
     <p class="section-lead reveal" style="margin-top:24px">
-      From a published clone:
+      From a clone:
     </p>
 <pre class="notranslate">cargo install --git https://github.com/cruciblerust/crucible cargo-crucible
 cargo crucible --changed=main --check cpd,fmt,clippy</pre>
@@ -477,7 +478,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
         <h3>CI gets the files it reads</h3>
         <p>The exit code is the verdict. JUnit fills the test tab; SARIF feeds code scanning;
         JSON is there for a tool that wants the whole report:</p>
-        <pre class="terminal terminal--wrap notranslate"><code>cargo install --path crates/cargo-crucible
+        <pre class="terminal terminal--wrap notranslate"><code>cargo install cargo-crucible
 cargo crucible --format junit &gt; junit.xml
 cargo crucible --format sarif &gt; report.sarif
 cargo crucible --format json &gt; report.json</code></pre>
@@ -659,7 +660,7 @@ changed = true</pre>
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-6">
           <span>Is it on crates.io?</span><span class="accordion-icon" aria-hidden="true">+</span>
         </button>
-        <div class="accordion-panel-wrap" id="faq-6"><div class="accordion-panel-inner"><p class="accordion-panel">Not yet. Install from a checkout with <code class="inline">cargo install --path crates/cargo-crucible</code>, or from the Git repository. A crates.io release is a later step.</p></div></div>
+        <div class="accordion-panel-wrap" id="faq-6"><div class="accordion-panel-inner"><p class="accordion-panel">Yes, <code class="inline">0.1.0</code>. Install with <code class="inline">cargo install cargo-crucible</code>, or from the Git repository.</p></div></div>
       </div>
     </div>
   </div>

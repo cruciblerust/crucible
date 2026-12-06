@@ -2,7 +2,7 @@
 
 ## v0.1.0 — 2026-12-06
 
-The first release: one agent-first loop for Laravel for Rust.
+The first release, published on crates.io as `cargo-crucible` 0.1.0.
 
 - One crate, `cargo-crucible`, and the `cargo crucible` subcommand. It depends on
   `laravel-rust` 0.2 and requires Rust 1.99.
