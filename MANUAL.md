@@ -151,7 +151,8 @@ replace Clippy, and it needs the project to depend on `laravel-rust`. It current
   conflicts with every method);
 - a `.rs` file under `src/` that no `mod` line reaches;
 - a public CRUD handler in `http::handlers` that no route or `resource!` registers;
-- a route file whose `routes` function no `app.routes(...)` call registers;
+- a route file whose `routes` function no builder registration (`routes`, `web`, `api`,
+  `channels`) reaches;
 - a `route("module::handler")` string in a template that does not resolve to a function;
 - a `view("name")` string with no matching file under `resources/views`;
 - two `#[command("name")]` functions with the same command name;

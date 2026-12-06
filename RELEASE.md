@@ -6,8 +6,9 @@
 - `resource!(module)` and `resource!(module::{actions})` register the module's standard actions.
 - A public CRUD handler under `http::handlers` that no route or resource registers is reported as
   `unregistered-handler`. Template `route("module::handler")` strings are checked the same way.
-- A route file whose `routes` function no `app.routes(...)` call registers is reported as
-  `unregistered-route-file`.
+- A route file whose `routes` function no builder registration (`routes`, `web`, `api`,
+  `channels`) reaches is reported as `unregistered-route-file`. Validated against the official
+  `laravel/rust` skeleton.
 - Template route strings under `resources/views` are checked against the handler index.
 - A `view("name")` string with no matching file under `resources/views` is reported as
   `view-missing`; package-namespaced names are left alone.
@@ -22,7 +23,7 @@
 - Two `#[command("name")]` functions with the same name are reported as `duplicate-command`.
 - Literal `extends`, `include`, `import` and `from` template targets must resolve to a file under
   `resources/views`; `ignore missing` is respected.
-- Sixty-four tests, fmt, clippy and the workspace suite are clean.
+- Sixty-five tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06

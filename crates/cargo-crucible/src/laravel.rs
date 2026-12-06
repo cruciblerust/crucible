@@ -388,7 +388,12 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             });
         }
 
-        if matches!(method.as_str(), "routes" | "with_routes") {
+        // The application builder registers route files with `routes`/`with_routes`
+        // or with the route-file verbs `web`, `api` and `channels`.
+        if matches!(
+            method.as_str(),
+            "routes" | "with_routes" | "web" | "api" | "channels"
+        ) {
             for argument in &node.args {
                 if let Expr::Path(path) = argument {
                     self.registered_route_paths.push(path_string(&path.path));
@@ -1451,6 +1456,38 @@ laravel-rust = "0.2"
                 "pub async fn show() {}",
                 "src/http/handlers/users.rs",
                 &["http", "handlers", "users"],
+            ),
+        ]);
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "unregistered-route-file")
+        );
+    }
+
+    #[test]
+    fn a_route_file_registered_with_web_or_api_is_not_a_finding() {
+        let findings = indexed(&[
+            (
+                "pub fn configure(routing: &mut Routing) { routing.web(web::routes).api(api::routes); }",
+                "src/app.rs",
+                &["app"],
+            ),
+            (
+                "pub fn routes(route: &mut Router) { route.get(\"/a\", handlers::show); }",
+                "src/routes/web.rs",
+                &["routes", "web"],
+            ),
+            (
+                "pub fn routes(route: &mut Router) { route.get(\"/b\", handlers::show); }",
+                "src/routes/api.rs",
+                &["routes", "api"],
+            ),
+            (
+                "pub async fn show() {}",
+                "src/http/handlers/mod.rs",
+                &["http", "handlers"],
             ),
         ]);
 

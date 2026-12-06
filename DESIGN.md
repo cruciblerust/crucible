@@ -204,7 +204,8 @@ and requires a `laravel-rust` dependency. Today it reports:
   every method);
 - a `.rs` file under `src/` that no `mod` line reaches;
 - a public CRUD handler in `http::handlers` that no route or `resource!` registers;
-- a route file whose `routes` function no `app.routes(...)` call registers;
+- a route file whose `routes` function no builder registration (`routes`, `web`, `api`,
+  `channels`) reaches;
 - a template route string (`route("module::handler")`) that does not resolve to a function;
 - a `view("name")` string with no matching file under `resources/views`;
 - two `#[command("name")]` functions with the same command name;
@@ -221,8 +222,13 @@ repository from being mistaken for an application, because the tool itself links
 
 The route-file and view rules were measured against a realistic `src/app.rs` +
 `src/routes/web.rs` + `src/http/handlers` fixture: each fired only when the wiring or the file
-was removed, and the application pass stayed clean with the wiring present. Package-namespaced
-view names are skipped because they resolve through an embedded package copy.
+was removed, and the application pass stayed clean with the wiring present. The official
+`laravel/rust` skeleton also runs the pass clean; removing its `.web(routes::web::routes)`
+registration fires the route-file rule. Package-namespaced view names are skipped because they
+resolve through an embedded package copy.
+
+A rule change updates this list, `HELP.md`, `MANUAL.md`, `RELEASE.md` and the site in the same
+commit. The rule wording is part of the behavior; drift is a bug.
 
 This is deliberately syntax-level. It is not a Clippy replacement, does not compile or expand
 macros, and does not claim type-aware framework analysis. The next rules — route registration,
