@@ -53,6 +53,7 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
 
     let mut findings = index.check();
     findings.extend(template_route_findings(root, &index.functions)?);
+    findings.extend(template_target_findings(root)?);
     findings.extend(missing_views(root, &index.views)?);
     findings.extend(orphan_modules(root)?);
 
@@ -556,26 +557,53 @@ fn handler_matches(handler: &str, function: &Function) -> bool {
     function.module.ends_with(&segments[..segments.len() - 1])
 }
 
-fn missing_views(root: &Path, views: &[ViewRef]) -> Result<Vec<Finding>> {
+#[derive(Default)]
+struct Views {
+    stems: BTreeSet<String>,
+    paths: BTreeSet<String>,
+}
+
+impl Views {
+    fn contains(&self, name: &str) -> bool {
+        self.stems.contains(&name.replace('.', "/")) || self.paths.contains(name)
+    }
+}
+
+fn available_views(root: &Path) -> Result<Option<Views>> {
     let directory = root.join("resources/views");
     if !directory.is_dir() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
 
     let mut files = Vec::new();
     walk(&directory, &directory, &mut files)?;
 
-    let available = files
-        .iter()
-        .filter_map(|file| file.strip_prefix(&directory).ok())
-        .map(|relative| relative.with_extension(""))
-        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-        .collect::<BTreeSet<_>>();
+    let mut views = Views::default();
+    for file in files {
+        let Ok(relative) = file.strip_prefix(&directory) else {
+            continue;
+        };
+        let path = relative.to_string_lossy().replace('\\', "/");
+        let stem = relative
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
+        views.paths.insert(path);
+        views.stems.insert(stem);
+    }
+
+    Ok(Some(views))
+}
+
+fn missing_views(root: &Path, views: &[ViewRef]) -> Result<Vec<Finding>> {
+    let Some(available) = available_views(root)? else {
+        return Ok(Vec::new());
+    };
 
     Ok(views
         .iter()
         .filter(|view| !view.name.contains("::"))
-        .filter(|view| !available.contains(&view.name.replace('.', "/")))
+        .filter(|view| !available.contains(&view.name))
         .map(|view| Finding {
             rule: "view-missing",
             file: view.file.clone(),
@@ -618,6 +646,90 @@ fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Fi
     }
 
     Ok(findings)
+}
+
+fn template_target_findings(root: &Path) -> Result<Vec<Finding>> {
+    let views = root.join("resources/views");
+    if !views.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let Some(available) = available_views(root)? else {
+        return Ok(Vec::new());
+    };
+
+    let mut findings = Vec::new();
+
+    for file in template_files(&views)? {
+        let text = fs::read_to_string(&file)
+            .with_context(|| format!("could not read {}", file.display()))?;
+        let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
+
+        for (target, line) in template_targets(&text) {
+            if target.contains("::") || available.contains(&target) {
+                continue;
+            }
+
+            findings.push(Finding {
+                rule: "template-target",
+                file: relative.clone(),
+                line,
+                message: format!("template `{target}` is not a file under resources/views"),
+            });
+        }
+    }
+
+    Ok(findings)
+}
+
+/// The literal `extends`, `include`, `import` and `from` targets in a
+/// template. A target with `ignore missing` is deliberately absent.
+fn template_targets(text: &str) -> Vec<(String, usize)> {
+    let mut targets = Vec::new();
+    let mut cursor = 0;
+
+    while let Some(relative) = text[cursor..].find("{%") {
+        let start = cursor + relative;
+        let Some(end_relative) = text[start + 2..].find("%}") else {
+            break;
+        };
+        let end = start + 2 + end_relative;
+        let tag = text[start + 2..end].trim().trim_matches('-').trim();
+        let line = text[..start].bytes().filter(|byte| *byte == b'\n').count() + 1;
+
+        if let Some(target) = template_target(tag) {
+            targets.push((target, line));
+        }
+
+        cursor = end + 2;
+    }
+
+    targets
+}
+
+fn template_target(tag: &str) -> Option<String> {
+    if tag.contains("ignore missing") {
+        return None;
+    }
+
+    let keyword = tag.split_whitespace().next()?;
+    if !matches!(keyword, "extends" | "include" | "import" | "from") {
+        return None;
+    }
+
+    let rest = tag[keyword.len()..].trim_start();
+    quoted_literal(rest)
+}
+
+fn quoted_literal(text: &str) -> Option<String> {
+    let quote = text.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+
+    let rest = &text[quote.len_utf8()..];
+    let end = rest.find(quote)?;
+    Some(rest[..end].to_string())
 }
 
 fn template_files(directory: &Path) -> Result<Vec<PathBuf>> {
@@ -1397,6 +1509,53 @@ laravel-rust = "0.2"
             .map(|view| view.name.as_str())
             .collect::<Vec<_>>();
         assert_eq!(vec!["posts.show", "about"], names);
+    }
+
+    #[test]
+    fn template_targets_reads_includes_and_extends() {
+        let targets = template_targets(
+            "{% extends \"layouts.app\" %}\n\
+             {% include 'partials.nav' %}\n\
+             {% import \"components\" as ui %}\n\
+             {% from \"components.button\" import button %}\n\
+             {% include \"partials.promo\" ignore missing %}\n\
+             {% include template %}",
+        );
+
+        assert_eq!(
+            vec![
+                ("layouts.app".to_string(), 1),
+                ("partials.nav".to_string(), 2),
+                ("components".to_string(), 3),
+                ("components.button".to_string(), 4),
+            ],
+            targets
+        );
+    }
+
+    #[test]
+    fn a_template_target_must_have_a_file_under_resources_views() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("resources/views/layouts")).expect("layouts");
+        fs::create_dir_all(root.join("resources/views/partials")).expect("partials");
+        fs::write(root.join("resources/views/layouts/app.html"), "").expect("layout");
+        fs::write(root.join("resources/views/partials/nav.html"), "").expect("nav");
+        fs::write(
+            root.join("resources/views/page.html"),
+            "{% extends \"layouts.app\" %}\n\
+             {% include \"partials.nav\" %}\n\
+             {% include \"partials.missing\" %}\n\
+             {% include \"partials.promo\" ignore missing %}\n\
+             {% include \"layouts/app.html\" %}",
+        )
+        .expect("page");
+
+        let findings = template_target_findings(root).expect("targets");
+        assert_eq!(1, findings.len());
+        assert_eq!("template-target", findings[0].rule);
+        assert_eq!(3, findings[0].line);
+        assert!(findings[0].message.contains("partials.missing"));
     }
 
     #[test]

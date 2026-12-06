@@ -20,7 +20,9 @@
 - An inline closure handler is a route with no path for the handler rule, and `crate::` /
   `self::` prefixes on a handler path resolve.
 - Two `#[command("name")]` functions with the same name are reported as `duplicate-command`.
-- Sixty-one tests, fmt, clippy and the workspace suite are clean.
+- Literal `extends`, `include`, `import` and `from` template targets must resolve to a file under
+  `resources/views`; `ignore missing` is respected.
+- Sixty-three tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06

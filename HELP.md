@@ -186,7 +186,8 @@ replace Clippy, and it needs the project to depend on `laravel-rust`. It current
 - a route file whose `routes` function no `app.routes(...)` call registers;
 - a `route("module::handler")` string in a template that does not resolve to a function;
 - a `view("name")` string with no matching file under `resources/views`;
-- two `#[command("name")]` functions with the same command name.
+- two `#[command("name")]` functions with the same command name;
+- an `extends`, `include`, `import` or `from` template target with no matching file.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's
