@@ -7,10 +7,13 @@
 <title>Crucible for Rust docs</title>
 <meta name="author" content="Luciano Federico Pereira" />
 <meta name="description" content="The Crucible for Rust manual, every command-line option, the design record and the release notes — read from the repository's own Markdown." />
+<link rel="canonical" href="https://cruciblerust.github.io/crucible/docs.html" />
 <meta property="og:type" content="website" />
+<meta property="og:url" content="https://cruciblerust.github.io/crucible/docs.html" />
 <meta property="og:title" content="Crucible for Rust docs" />
 <meta property="og:description" content="The Crucible for Rust manual, every command-line option, the design record and the release notes." />
 <meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Crucible for Rust docs" />
 <meta name="theme-color" content="#faf8f1" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)" />
 <link rel="icon" href="assets/crucible.svg" type="image/svg+xml" />
@@ -20,11 +23,10 @@
 
 <!--
   The shell only. Every word of the docs is fetched at view time by
-  assets/docs.js from the code repository's own Markdown (MANUAL.md, HELP.md,
-  ...) — data-source above, cruciblephp/crucible's raw files. That split is the
-  point: this site holds no copy of the documents, they stay under the suite's
-  option-drift test where they live, and a doc merged to main is live here on
-  the next page load.
+  assets/docs.js from this repository's own Markdown (README.md, MANUAL.md,
+  HELP.md, ...) — data-source above. That split is the point: this site holds
+  no copy of the documents, they stay beside the code and under the test suite,
+  and a doc merged to main is live here on the next page load.
 
   English only, unlike index.html: this is reference text kept beside the
   code, and the option names, commands and samples in it are not prose to
