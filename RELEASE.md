@@ -1,5 +1,19 @@
 # Crucible for Rust — Released
 
+## Unreleased — the report writers
+
+- `--format markdown` renders the report as a Markdown document with a step table and the
+  failure detail.
+- `--format junit` renders JUnit XML, one test case per step, for CI.
+- `--format sarif` renders SARIF 2.1.0, one result per failed or errored step, for code
+  scanning.
+- `--format ndjson` renders a versioned event stream: one `run`, one `step` per step, one
+  `summary`.
+- `--list` stays `human`, `agent` and `json`; a list is not a run.
+- D-007 records the decision. The PDF writer remains open.
+- Thirteen tests cover the renderers, escaping, exit codes, selection and CLI argument handling;
+  fmt, clippy and the workspace tests are clean.
+
 ## v0.1.0 — 2026-12-06
 
 The first prototype: one loop over the real Rust test harness.

@@ -419,10 +419,10 @@ cargo crucible --changed --check cpd</pre>
           <tr><th>Option</th><th>Meaning</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>--format</code></td><td>Human, agent or JSON. Default: human; for example <code>--format agent</code>.</td></tr>
+          <tr><td><code>--format</code></td><td>Human, agent, JSON, Markdown, JUnit, SARIF or NDJSON. Default: human; for example <code>--format agent</code>.</td></tr>
           <tr><td><code>--changed</code></td><td>Packages touched since <code>HEAD</code>; run all when the change is outside them.</td></tr>
           <tr><td><code>--check</code></td><td>Run a check in the same report. Today: <code>cpd</code>, as in <code>--check cpd</code>.</td></tr>
-          <tr><td><code>--list</code></td><td>List tests through <code>cargo test -- --list</code> instead of running.</td></tr>
+          <tr><td><code>--list</code></td><td>List tests through <code>cargo test -- --list</code> instead of running. Formats: human, agent or JSON.</td></tr>
           <tr><td><code>FILTER</code></td><td>Test-name filter passed to <code>cargo test</code>, for example <code>cart::adds</code>.</td></tr>
           <tr><td><code>--help</code></td><td>Print the options.</td></tr>
         </tbody>
@@ -436,9 +436,9 @@ cargo crucible --changed --check cpd</pre>
     <div class="eyebrow reveal">Reports</div>
     <h2 class="reveal">The run is the report</h2>
     <p class="section-lead reveal">
-      One <code class="inline">Report</code> is rendered three ways today. The file bundle below is
-      the direction, not a claim about <code class="inline">0.1.0</code>: JUnit, SARIF and NDJSON
-      are next, and a Markdown/PDF run report after them.
+      One <code class="inline">Report</code> is rendered seven ways today: terminal, agent, JSON,
+      Markdown, JUnit, SARIF and NDJSON. They carry the same steps, outcomes and exit code. PDF is
+      the remaining writer.
     </p>
     <div class="table-scroll reveal">
       <table class="options-table">
@@ -449,30 +449,56 @@ cargo crucible --changed --check cpd</pre>
           <tr><td><code>human</code></td><td>today</td><td>A person in a terminal: selection, steps, verdict.</td></tr>
           <tr><td><code>agent</code></td><td>today</td><td>An agent: one <code>STEP</code> line per step and one <code>SUMMARY</code>.</td></tr>
           <tr><td><code>report.json</code></td><td>today</td><td>A tool or CI: <code>cargo crucible --format json &gt; report.json</code>.</td></tr>
-          <tr><td><code>junit.xml</code></td><td>planned</td><td>CI test tabs and pull-request annotations.</td></tr>
-          <tr><td><code>report.sarif</code></td><td>planned</td><td>Code scanning and code-scanning alerts.</td></tr>
-          <tr><td><code>events.ndjson</code></td><td>planned</td><td>A versioned event stream, the substrate for reporters.</td></tr>
-          <tr><td><code>report.md</code> / <code>report.pdf</code></td><td>planned</td><td>A run report to attach, archive or print.</td></tr>
+          <tr><td><code>report.md</code></td><td>today</td><td>A review or archive: <code>--format markdown</code>.</td></tr>
+          <tr><td><code>junit.xml</code></td><td>today</td><td>CI test tabs and pull-request annotations: <code>--format junit</code>.</td></tr>
+          <tr><td><code>report.sarif</code></td><td>today</td><td>Code scanning and code-scanning alerts: <code>--format sarif</code>.</td></tr>
+          <tr><td><code>events.ndjson</code></td><td>today</td><td>A versioned run, step and summary stream: <code>--format ndjson</code>.</td></tr>
+          <tr><td><code>report.pdf</code></td><td>planned</td><td>A run report to print or archive.</td></tr>
         </tbody>
       </table>
     </div>
-    <div class="two-col">
+    <div class="two-col two-col--reports">
       <div>
-        <h3>CI is one command</h3>
-        <p>The exit code is the verdict, and JSON is the same report for the job to keep:</p>
-        <pre class="terminal notranslate"><code>cargo install --git \
-  https://github.com/cruciblerust/crucible \
-  cargo-crucible
+        <h3>CI gets the files it reads</h3>
+        <p>The exit code is the verdict. JUnit fills the test tab; SARIF feeds code scanning;
+        JSON is there for a tool that wants the whole report:</p>
+        <pre class="terminal terminal--wrap notranslate"><code>cargo install --path crates/cargo-crucible
+cargo crucible --format junit &gt; junit.xml
+cargo crucible --format sarif &gt; report.sarif
 cargo crucible --format json &gt; report.json</code></pre>
         <p><code class="inline">--changed</code> reads the working tree today; a base-ref selection for pull requests is a next decision.</p>
       </div>
       <div>
         <h3>PDF is a writer, not a claim</h3>
-        <p>There is no PDF writer in <code class="inline">0.1.0</code>. The report already has the
-        data a writer needs — command, changed files, packages, each step's outcome, exit code,
-        duration and detail — so Markdown, PDF, JUnit, SARIF and NDJSON are output decisions, not
-        new test semantics.</p>
+        <p>There is no PDF writer yet. The report already has the data a writer needs — command,
+        changed files, packages, each step's outcome, exit code, duration and detail — so the
+        remaining PDF format is an output decision, not new test semantics.</p>
       </div>
+    </div>
+
+    <div class="report-sample reveal">
+      <h3><code class="inline">report.md</code> — the shape</h3>
+      <pre class="terminal notranslate"><code># cargo crucible
+
+**Status:** failed
+
+- **Changed files:** `Cargo.lock`, `src/lib.rs`
+- **Packages:** `cart`
+
+## Steps
+
+| Step | Outcome | Exit | Duration |
+| --- | --- | --- | --- |
+| tests | passed | 0 | 143 ms |
+| cpd | failed | 1 | 98 ms |
+
+### cpd
+
+```text
+a clone at src/cart.rs:41
+```
+
+**Result:** status=failed steps=2 failed=1 errored=0</code></pre>
     </div>
   </div>
 </section>
@@ -517,11 +543,11 @@ cargo crucible --format json &gt; report.json</code></pre>
     <div class="features" style="margin-top:24px">
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--check cpd</code>, three formats, 0/1/2. Nine tests and clippy-fmt clean.</p></div>
+        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--check cpd</code>, seven formats, 0/1/2. Thirteen tests and clippy-fmt clean.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>
-        <div><h3>Next</h3><p><code class="inline">cargo nextest</code>, the <code class="inline">crucible-laravel</code> adapter, clippy/fmt checks, JUnit, SARIF, NDJSON and Markdown/PDF writers.</p></div>
+        <div><h3>Next</h3><p><code class="inline">cargo nextest</code>, the <code class="inline">crucible-laravel</code> adapter, clippy/fmt checks and the PDF writer.</p></div>
       </div>
     </div>
   </div>

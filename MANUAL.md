@@ -78,13 +78,18 @@ report shape. Until they exist, the manual does not claim them.
 
 ## 6. Reports
 
-One `Report` is rendered three ways:
+One `Report` is rendered several ways. They all carry the same command, selection, steps,
+outcomes, exit codes and durations:
 
 | Format | For | Shape |
 |---|---|---|
 | `human` | A person | A heading, the selection, each step with its detail, one result line |
 | `agent` | An agent | One line per step plus one summary, with escaped detail |
 | `json` | A tool | The same report as a JSON document |
+| `markdown` | A review or archive | A Markdown document with a step table and the failure detail |
+| `junit` | CI | JUnit XML, one test case per step |
+| `sarif` | Code scanning | SARIF 2.1.0, one result per failed or errored step |
+| `ndjson` | A stream | One versioned event per line: run, step, summary |
 
 Exit codes:
 
@@ -104,6 +109,19 @@ SUMMARY status=failed steps=2 failed=1 errored=0
 
 The JSON form carries the command, the selected files and packages, and the steps with their
 outcome, exit code, duration and optional detail.
+
+The file writers are a redirection away:
+
+```bash
+cargo crucible --format markdown > report.md
+cargo crucible --format junit > junit.xml
+cargo crucible --format sarif > report.sarif
+cargo crucible --format ndjson > events.ndjson
+```
+
+`--list` is a listing, not a run, so it supports `human`, `agent` and `json`; the file writers
+are for a completed report. A PDF writer is the remaining format, and it needs its own
+layout/dependency decision.
 
 ## 7. Laravel for Rust
 
@@ -152,15 +170,16 @@ The decisions live in `DESIGN.md`:
 - **D-004** — human, agent and JSON, 0/1/2.
 - **D-005** — the core is framework-agnostic.
 - **D-006** — the site and its documents live in this repository.
+- **D-007** — Markdown, JUnit, SARIF and NDJSON are readers of the same report.
 
 ## 10. Current limits and next decisions
 
-Not in `0.1.0`:
+Not yet:
 
 - `cargo nextest` integration (the machine-readable execution contract);
 - the Laravel for Rust adapter;
 - clippy and fmt as checks;
-- JUnit, SARIF, NDJSON and Markdown/PDF report writers;
+- a PDF report writer;
 - test-level impact selection (the package is the unit);
 - a custom harness or a `#[crucible::test]` dialect.
 

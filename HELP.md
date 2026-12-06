@@ -15,18 +15,36 @@ cargo crucible [OPTIONS] [FILTER]
 
 | Option | Meaning |
 |---|---|
-| `--format <human\|agent\|json>` | Output format. Default: `human`. |
+| `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson>` | Output format. Default: `human`. |
 | `--changed` | Select the packages touched by files changed since `HEAD`; runs the whole workspace when the change is outside them. |
 | `--check <checks>` | Checks to run after the tests, comma-separated. Supported in `0.1.0`: `cpd`. |
-| `--list` | List tests through `cargo test -- --list` instead of running them. |
+| `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `-h`, `--help` | Print this help. |
 | `-V`, `--version` | Print the version. |
 
 ## Formats
 
-`human` is a heading, the selection, each step and one result line. `agent` is one line per
-step and a summary. `json` is the same report as a JSON document. The three carry the same
-facts and the same exit code.
+| Format | Shape |
+|---|---|
+| `human` | A heading, the selection, each step and one result line |
+| `agent` | One line per step and a summary, with escaped detail |
+| `json` | The same report as a JSON document |
+| `markdown` | A Markdown document with a step table and the failure detail |
+| `junit` | JUnit XML, one test case per step |
+| `sarif` | SARIF 2.1.0, one result per failed or errored step |
+| `ndjson` | One versioned event per line: run, step, summary |
+
+All formats carry the same facts and the same exit code. The file writers are meant for
+redirection:
+
+```bash
+cargo crucible --format markdown > report.md
+cargo crucible --format junit > junit.xml
+cargo crucible --format sarif > report.sarif
+cargo crucible --format ndjson > events.ndjson
+```
+
+`--list` supports only `human`, `agent` and `json`; a listing is not a run.
 
 ## Exit codes
 

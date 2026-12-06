@@ -16,13 +16,15 @@ Crucible does not replace that. It gives the loop around it:
 - run the affected tests, not the whole suite;
 - run the checks that belong to the change (`cargo cpd`, later clippy/fmt);
 - fold everything into one deterministic report and one exit code;
-- speak JSON and an agent format that costs little context.
+- speak JSON and an agent format that costs little context, and write Markdown, JUnit, SARIF or
+  NDJSON for CI and code scanning.
 
 ```sh
 cargo install --path crates/cargo-crucible
 cargo crucible
 cargo crucible --changed
 cargo crucible --format agent --changed --check cpd
+cargo crucible --format junit > junit.xml
 cargo crucible --list
 ```
 

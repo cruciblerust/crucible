@@ -70,3 +70,16 @@ Markdown from this repository's raw files (`README.md`, `MANUAL.md`, `HELP.md`, 
 `RELEASE.md`): one copy of each, checked beside the code, with no separate website repository
 to drift. The Pages workflow publishes `site/`; a document edit is live on the next page load.
 
+### D-007: Markdown, JUnit, SARIF and NDJSON are readers of the same report
+
+They render the existing `Report`; they do not add execution, selection or test semantics.
+Markdown is for review and archiving, JUnit for CI test tabs, SARIF for code scanning, and
+NDJSON for a tool or an agent that wants one event per line. NDJSON starts with a `run` event
+carrying version `1`, then one `step` event per step, then a `summary`; the version is part of
+the event, so a reader can reject a shape it does not know.
+
+`--list` remains `human`, `agent` and `json`: a list is not a run, and a JUnit or SARIF document
+with no outcomes would be a false report. The exit-code contract stays D-004's `0`/`1`/`2`.
+PDF is deliberately not in this decision; it needs a layout and dependency choice, not just
+another serialisation.
+

@@ -7,6 +7,24 @@ pub enum Format {
     Human,
     Agent,
     Json,
+    Markdown,
+    Junit,
+    Sarif,
+    Ndjson,
+}
+
+impl Format {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Agent => "agent",
+            Self::Json => "json",
+            Self::Markdown => "markdown",
+            Self::Junit => "junit",
+            Self::Sarif => "sarif",
+            Self::Ndjson => "ndjson",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -26,6 +44,19 @@ impl Outcome {
             Self::Skipped => "SKIP",
             Self::Error => "ERROR",
         }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+            Self::Error => "error",
+        }
+    }
+
+    fn is_failure(self) -> bool {
+        matches!(self, Self::Failed | Self::Error)
     }
 }
 
@@ -116,6 +147,10 @@ impl Report {
             Format::Human => self.human(),
             Format::Agent => self.agent(),
             Format::Json => self.json(),
+            Format::Markdown => self.markdown(),
+            Format::Junit => self.junit(),
+            Format::Sarif => self.sarif(),
+            Format::Ndjson => self.ndjson(),
         }
     }
 
@@ -142,12 +177,7 @@ impl Report {
                 "\n{} {} ({}, {} ms, exit {})",
                 step.outcome.glyph(),
                 step.name,
-                match step.outcome {
-                    Outcome::Passed => "passed",
-                    Outcome::Failed => "failed",
-                    Outcome::Skipped => "skipped",
-                    Outcome::Error => "error",
-                },
+                step.outcome.word(),
                 step.duration_ms,
                 step.exit_code
                     .map(|code| code.to_string())
@@ -193,6 +223,332 @@ impl Report {
         out
     }
 
+    fn markdown(&self) -> String {
+        let mut out = String::new();
+
+        let _ = writeln!(out, "# {}", self.command);
+        let _ = writeln!(out);
+        let _ = writeln!(out, "**Status:** {}", self.status_word());
+
+        if !self.changed.is_empty() {
+            let _ = writeln!(
+                out,
+                "- **Changed files:** {}",
+                self.changed
+                    .iter()
+                    .map(|file| format!("`{file}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+
+        if !self.packages.is_empty() {
+            let _ = writeln!(
+                out,
+                "- **Packages:** {}",
+                self.packages
+                    .iter()
+                    .map(|package| format!("`{package}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+
+        let _ = writeln!(out, "\n## Steps\n");
+        let _ = writeln!(out, "| Step | Outcome | Exit | Duration |");
+        let _ = writeln!(out, "| --- | --- | --- | --- |");
+
+        for step in &self.steps {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} ms |",
+                md_cell(&step.name),
+                step.outcome.word(),
+                step.exit_code
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "n/a".to_string()),
+                step.duration_ms,
+            );
+        }
+
+        for step in &self.steps {
+            if let Some(detail) = &step.detail {
+                let fence = code_fence(detail);
+                let _ = writeln!(out, "\n### {}\n", step.name);
+                let _ = writeln!(out, "{fence}text");
+                let _ = writeln!(out, "{detail}");
+                let _ = writeln!(out, "{fence}");
+            }
+        }
+
+        let _ = writeln!(out, "\n**Result:** {}", self.summary());
+
+        out
+    }
+
+    fn junit(&self) -> String {
+        let failures = self
+            .steps
+            .iter()
+            .filter(|step| step.outcome == Outcome::Failed)
+            .count();
+        let errors = self
+            .steps
+            .iter()
+            .filter(|step| step.outcome == Outcome::Error)
+            .count();
+        let skipped = self
+            .steps
+            .iter()
+            .filter(|step| step.outcome == Outcome::Skipped)
+            .count();
+        let total = self.steps.iter().map(|step| step.duration_ms).sum::<u128>() as f64 / 1000.0;
+
+        let mut out = String::new();
+        let _ = writeln!(out, r#"<?xml version="1.0" encoding="UTF-8"?>"#);
+        let _ = writeln!(
+            out,
+            r#"<testsuites name="{}" tests="{}" failures="{}" errors="{}" skipped="{}" time="{:.3}">"#,
+            xml_attr(&self.command),
+            self.steps.len(),
+            failures,
+            errors,
+            skipped,
+            total,
+        );
+        let _ = writeln!(
+            out,
+            r#"  <testsuite name="{}" tests="{}" failures="{}" errors="{}" skipped="{}" time="{:.3}">"#,
+            xml_attr(&self.command),
+            self.steps.len(),
+            failures,
+            errors,
+            skipped,
+            total,
+        );
+
+        for step in &self.steps {
+            let time = step.duration_ms as f64 / 1000.0;
+
+            match step.outcome {
+                Outcome::Passed => {
+                    let _ = writeln!(
+                        out,
+                        r#"    <testcase name="{}" classname="cargo-crucible" time="{:.3}"/>"#,
+                        xml_attr(&step.name),
+                        time,
+                    );
+                }
+                Outcome::Skipped => {
+                    let _ = writeln!(
+                        out,
+                        r#"    <testcase name="{}" classname="cargo-crucible" time="{:.3}">"#,
+                        xml_attr(&step.name),
+                        time,
+                    );
+                    let _ = writeln!(out, "      <skipped/>");
+                    let _ = writeln!(out, "    </testcase>");
+                }
+                Outcome::Failed | Outcome::Error => {
+                    let tag = if step.outcome == Outcome::Failed {
+                        "failure"
+                    } else {
+                        "error"
+                    };
+                    let message = match step.exit_code {
+                        Some(code) => format!("{} (exit {code})", step.outcome.word()),
+                        None => step.outcome.word().to_string(),
+                    };
+
+                    let _ = writeln!(
+                        out,
+                        r#"    <testcase name="{}" classname="cargo-crucible" time="{:.3}">"#,
+                        xml_attr(&step.name),
+                        time,
+                    );
+
+                    match &step.detail {
+                        Some(detail) => {
+                            let _ = writeln!(
+                                out,
+                                r#"      <{tag} message="{}">{}</{tag}>"#,
+                                xml_attr(&message),
+                                xml_text(detail),
+                            );
+                        }
+                        None => {
+                            let _ = writeln!(
+                                out,
+                                r#"      <{tag} message="{}"/>"#,
+                                xml_attr(&message),
+                            );
+                        }
+                    }
+
+                    let _ = writeln!(out, "    </testcase>");
+                }
+            }
+        }
+
+        let _ = writeln!(out, "  </testsuite>");
+        let _ = writeln!(out, "</testsuites>");
+
+        out
+    }
+
+    fn sarif(&self) -> String {
+        let mut results = Vec::new();
+
+        for step in &self.steps {
+            if !step.outcome.is_failure() {
+                continue;
+            }
+
+            let rule = if step.outcome == Outcome::Failed {
+                "crucible/failed-step"
+            } else {
+                "crucible/error-step"
+            };
+            let mut text = format!("{} {}", step.name, step.outcome.word());
+
+            if let Some(code) = step.exit_code {
+                let _ = write!(text, " (exit {code})");
+            }
+
+            if let Some(detail) = &step.detail {
+                let _ = write!(text, ": {detail}");
+            }
+
+            results.push(serde_json::json!({
+                "ruleId": rule,
+                "level": "error",
+                "message": { "text": text },
+                "locations": [{
+                    "logicalLocations": [{
+                        "fullyQualifiedName": &step.name,
+                        "kind": "test"
+                    }]
+                }],
+                "properties": {
+                    "step": &step.name,
+                    "outcome": step.outcome.word(),
+                    "exitCode": step.exit_code,
+                    "durationMs": step.duration_ms,
+                    "detail": &step.detail
+                }
+            }));
+        }
+
+        let document = serde_json::json!({
+            "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+            "version": "2.1.0",
+            "runs": [{
+                "tool": {
+                    "driver": {
+                        "name": "cargo-crucible",
+                        "informationUri": "https://github.com/cruciblerust/crucible",
+                        "rules": [
+                            {
+                                "id": "crucible/failed-step",
+                                "name": "FailedStep",
+                                "shortDescription": { "text": "A Crucible step failed." },
+                                "helpUri": "https://github.com/cruciblerust/crucible"
+                            },
+                            {
+                                "id": "crucible/error-step",
+                                "name": "ErrorStep",
+                                "shortDescription": { "text": "A Crucible step could not run." },
+                                "helpUri": "https://github.com/cruciblerust/crucible"
+                            }
+                        ]
+                    }
+                },
+                "results": results,
+                "properties": {
+                    "command": &self.command,
+                    "changed": &self.changed,
+                    "packages": &self.packages,
+                    "summary": self.summary()
+                }
+            }]
+        });
+
+        serde_json::to_string_pretty(&document).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    fn ndjson(&self) -> String {
+        let failed = self
+            .steps
+            .iter()
+            .filter(|step| step.outcome == Outcome::Failed)
+            .count();
+        let errored = self
+            .steps
+            .iter()
+            .filter(|step| step.outcome == Outcome::Error)
+            .count();
+        let mut out = String::new();
+
+        let run = serde_json::json!({
+            "type": "run",
+            "version": 1,
+            "command": &self.command,
+            "changed": &self.changed,
+            "packages": &self.packages
+        });
+        let _ = writeln!(
+            out,
+            "{}",
+            serde_json::to_string(&run).unwrap_or_else(|_| "{}".to_string())
+        );
+
+        for step in &self.steps {
+            let mut value = serde_json::json!({
+                "type": "step",
+                "name": &step.name,
+                "outcome": step.outcome,
+                "duration_ms": step.duration_ms
+            });
+
+            if let Some(code) = step.exit_code {
+                value["exit_code"] = serde_json::json!(code);
+            }
+
+            if let Some(detail) = &step.detail {
+                value["detail"] = serde_json::json!(detail);
+            }
+
+            let _ = writeln!(
+                out,
+                "{}",
+                serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string())
+            );
+        }
+
+        let summary = serde_json::json!({
+            "type": "summary",
+            "status": self.status_word(),
+            "steps": self.steps.len(),
+            "failed": failed,
+            "errored": errored
+        });
+        let _ = writeln!(
+            out,
+            "{}",
+            serde_json::to_string(&summary).unwrap_or_else(|_| "{}".to_string())
+        );
+
+        out
+    }
+
+    fn status_word(&self) -> &'static str {
+        match self.exit_code() {
+            0 => "passed",
+            1 => "failed",
+            _ => "error",
+        }
+    }
+
     fn summary(&self) -> String {
         let failed = self
             .steps
@@ -207,16 +563,51 @@ impl Report {
 
         format!(
             "status={} steps={} failed={} errored={}",
-            match self.exit_code() {
-                0 => "passed",
-                1 => "failed",
-                _ => "error",
-            },
+            self.status_word(),
             self.steps.len(),
             failed,
             errored,
         )
     }
+}
+
+fn md_cell(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('\n', " ")
+}
+
+fn code_fence(value: &str) -> String {
+    let mut longest = 0;
+    let mut current = 0;
+
+    for character in value.chars() {
+        if character == '`' {
+            current += 1;
+            longest = longest.max(current);
+        } else {
+            current = 0;
+        }
+    }
+
+    "`".repeat(longest.max(2) + 1)
+}
+
+fn xml_attr(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn xml_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn escape(value: &str) -> String {
@@ -288,5 +679,82 @@ mod tests {
         assert!(human.contains("PASS tests"));
         assert!(human.contains("FAIL cpd"));
         assert!(human.contains("result: status=failed"));
+    }
+
+    #[test]
+    fn markdown_format_has_a_table_and_the_detail() {
+        let report = report(vec![
+            Step::passed("tests", Some(0), 2),
+            Step::failed("cpd", Some(1), "a clone", 3),
+        ]);
+        let markdown = report.render(Format::Markdown);
+
+        assert!(markdown.contains("# cargo crucible"));
+        assert!(markdown.contains("| tests | passed | 0 | 2 ms |"));
+        assert!(markdown.contains("### cpd"));
+        assert!(markdown.contains("```text\na clone\n```"));
+        assert!(markdown.contains("**Result:** status=failed"));
+    }
+
+    #[test]
+    fn junit_format_escapes_and_counts_outcomes() {
+        let report = report(vec![
+            Step::passed("tests", Some(0), 2),
+            Step::failed("cpd<&", Some(1), "a < b & c", 3),
+            Step::error("metadata", "no cargo", 4),
+        ]);
+        let junit = report.render(Format::Junit);
+
+        assert!(junit.contains(r#"tests="3" failures="1" errors="1""#));
+        assert!(junit.contains(r#"<testcase name="cpd&lt;&amp;""#));
+        assert!(junit.contains(r#"<failure message="failed (exit 1)">a &lt; b &amp; c</failure>"#));
+        assert!(junit.contains(r#"<error message="error">no cargo</error>"#));
+    }
+
+    #[test]
+    fn sarif_format_has_one_result_per_failure() {
+        let report = report(vec![
+            Step::passed("tests", Some(0), 2),
+            Step::failed("cpd", Some(1), "a clone", 3),
+        ]);
+        let sarif = report.render(Format::Sarif);
+        let parsed: serde_json::Value = serde_json::from_str(&sarif).expect("valid sarif");
+
+        assert_eq!("2.1.0", parsed["version"]);
+        assert_eq!(
+            "crucible/failed-step",
+            parsed["runs"][0]["results"][0]["ruleId"]
+        );
+        assert_eq!(
+            1,
+            parsed["runs"][0]["results"]
+                .as_array()
+                .expect("results")
+                .len()
+        );
+    }
+
+    #[test]
+    fn ndjson_format_is_one_object_per_line() {
+        let report = report(vec![
+            Step::passed("tests", Some(0), 2),
+            Step::failed("cpd", Some(1), "a clone", 3),
+        ]);
+        let ndjson = report.render(Format::Ndjson);
+        let lines = ndjson.lines().collect::<Vec<_>>();
+
+        assert_eq!(4, lines.len());
+        assert_eq!(
+            "run",
+            serde_json::from_str::<serde_json::Value>(lines[0]).expect("run")["type"]
+        );
+        assert_eq!(
+            "step",
+            serde_json::from_str::<serde_json::Value>(lines[1]).expect("step")["type"]
+        );
+        assert_eq!(
+            "summary",
+            serde_json::from_str::<serde_json::Value>(lines[3]).expect("summary")["type"]
+        );
     }
 }

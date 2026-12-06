@@ -41,6 +41,10 @@ enum OutputFormat {
     Human,
     Agent,
     Json,
+    Markdown,
+    Junit,
+    Sarif,
+    Ndjson,
 }
 
 impl From<OutputFormat> for Format {
@@ -49,6 +53,10 @@ impl From<OutputFormat> for Format {
             OutputFormat::Human => Format::Human,
             OutputFormat::Agent => Format::Agent,
             OutputFormat::Json => Format::Json,
+            OutputFormat::Markdown => Format::Markdown,
+            OutputFormat::Junit => Format::Junit,
+            OutputFormat::Sarif => Format::Sarif,
+            OutputFormat::Ndjson => Format::Ndjson,
         }
     }
 }
@@ -102,6 +110,12 @@ fn run() -> Result<()> {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({ "tests": tests }))?
+                );
+            }
+            other => {
+                anyhow::bail!(
+                    "`--list` supports --format human, agent or json, not `{}`",
+                    other.name()
                 );
             }
         }
