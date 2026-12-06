@@ -49,7 +49,8 @@ cargo crucible --changed=main
 cargo crucible --related src/lib.rs,crates/cart/src/lib.rs
 cargo crucible --last-failed
 cargo crucible --changed --format agent
-cargo crucible --changed --check cpd,fmt,clippy
+cargo crucible --changed --executor nextest --retries 2 --check cpd,fmt,clippy
+cargo crucible --changed --executor nextest --shard 1/4
 cargo crucible --list
 ```
 
@@ -57,13 +58,23 @@ The first command runs the whole workspace. `--changed` narrows to the packages 
 files changed since `HEAD` (staged, unstaged and untracked, with `target/` left out).
 `--dirty` is the same working-tree spelling; `--changed=<ref>` compares with a branch or commit
 instead. `--related` maps named files to packages; `--last-failed` reuses the packages of the
-last non-zero run. The report names the selection source, files and packages before the steps.
+last non-zero run. The report names the selection source, files, packages and executor before the
+steps.
+
+### Execution
+
+`--executor auto` is the default: it runs `cargo nextest run` when `cargo nextest` is installed
+and falls back to `cargo test` otherwise. `--executor cargo` and `--executor nextest` choose one
+explicitly; an explicit nextest that is not installed is an error, not a silent fallback.
+
+`--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
+uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
+shards. `--list` always uses `cargo test -- --list`; a listing is not a run.
 
 ## 4. Selection
 
 Selection is deliberately coarse in `0.1.0`: a changed file maps to the Cargo package whose
-directory contains it, using `cargo metadata`. The runner passes `-p <package>` to
-`cargo test`.
+directory contains it, using `cargo metadata`. The runner passes `-p <package>` to the executor.
 
 - `--changed` and `--dirty` compare the working tree with `HEAD`, including untracked files.
 - `--changed=<ref>` compares with a branch or commit as well, so a committed change since that
@@ -199,12 +210,12 @@ The decisions live in `DESIGN.md`:
 - **D-009** — clippy and fmt are checks beside cpd.
 - **D-010** — related files and the last failed run are selections too.
 - **D-011** — cpd stays the detector; Crucible reads its versioned JSON.
+- **D-012** — nextest is an executor, not a second report.
 
 ## 10. Current limits and next decisions
 
 Not yet:
 
-- `cargo nextest` integration (the machine-readable execution contract);
 - the Laravel for Rust adapter;
 - a PDF report writer;
 - test-level impact selection (the package is the unit);

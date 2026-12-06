@@ -26,7 +26,8 @@ cargo crucible --changed
 cargo crucible --changed=main
 cargo crucible --related src/lib.rs
 cargo crucible --last-failed
-cargo crucible --format agent --changed --check cpd,fmt,clippy
+cargo crucible --format agent --changed --executor nextest --retries 2 --check cpd,fmt,clippy
+cargo crucible --executor nextest --shard 1/4
 cargo crucible --format junit > junit.xml
 cargo crucible --list
 ```
@@ -43,7 +44,7 @@ express what a test needs.
   adapter labels app/unit tests and keeps the lifecycle it provides.
 - **`rstest`, `proptest`, `insta`, `tokio::test`** — composition inside a test,
   not a Crucible dialect.
-- **`cargo nextest`** — the machine-readable execution contract when available.
+- **`cargo nextest`** — the executor when installed; `--retries` and `--shard` are its options.
 - **`cargo cpd`** — a check, not a dependency.
 
 See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.

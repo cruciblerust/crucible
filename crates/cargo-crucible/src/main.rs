@@ -4,9 +4,9 @@ use std::time::Instant;
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use crucible_core::{
-    CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_test,
-    cargo_test_list, changed_files_since, clear_last_failed, cpd_summary, failure_detail,
-    last_failed_packages, packages_for, record_last_failed,
+    CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_nextest,
+    cargo_test, cargo_test_list, changed_files_since, clear_last_failed, cpd_summary,
+    failure_detail, last_failed_packages, nextest_available, packages_for, record_last_failed,
 };
 
 #[derive(Debug, Parser)]
@@ -20,6 +20,18 @@ struct Cli {
     /// Output format.
     #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
     format: OutputFormat,
+
+    /// Test executor. auto uses nextest when it is installed.
+    #[arg(long, value_enum, default_value_t = ExecutorChoice::Auto)]
+    executor: ExecutorChoice,
+
+    /// Retry failing tests N times; needs cargo nextest.
+    #[arg(long, value_name = "N", conflicts_with = "list")]
+    retries: Option<u32>,
+
+    /// Run the Mth of N hash-stable shards; needs cargo nextest.
+    #[arg(long, value_name = "M/N", value_parser = parse_shard, conflicts_with = "list")]
+    shard: Option<(u32, u32)>,
 
     /// Select the packages touched since HEAD, or since REF with --changed=REF.
     /// --dirty is the working-tree spelling.
@@ -81,6 +93,37 @@ impl From<OutputFormat> for Format {
             OutputFormat::Junit => Format::Junit,
             OutputFormat::Sarif => Format::Sarif,
             OutputFormat::Ndjson => Format::Ndjson,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ExecutorChoice {
+    Auto,
+    Cargo,
+    Nextest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Executor {
+    Cargo,
+    Nextest,
+}
+
+impl Executor {
+    fn label(self, retries: Option<u32>, shard: Option<(u32, u32)>) -> String {
+        let name = match self {
+            Self::Cargo => "cargo",
+            Self::Nextest => "nextest",
+        };
+
+        match (retries, shard) {
+            (Some(retries), Some((index, total))) => {
+                format!("{name} (retries={retries}, shard={index}/{total})")
+            }
+            (Some(retries), None) => format!("{name} (retries={retries})"),
+            (None, Some((index, total))) => format!("{name} (shard={index}/{total})"),
+            (None, None) => name.to_string(),
         }
     }
 }
@@ -169,8 +212,29 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
+    let executor = resolve_executor(&root, cli.executor)?;
+
+    if executor == Executor::Cargo && (cli.retries.is_some() || cli.shard.is_some()) {
+        anyhow::bail!(
+            "--retries and --shard need cargo nextest; install it or use --executor cargo without them"
+        );
+    }
+
+    report.executor = Some(executor.label(cli.retries, cli.shard));
+
     let started = Instant::now();
-    match cargo_test(&root, &report.packages, cli.filter.as_deref()) {
+    let test_output = match executor {
+        Executor::Cargo => cargo_test(&root, &report.packages, cli.filter.as_deref()),
+        Executor::Nextest => cargo_nextest(
+            &root,
+            &report.packages,
+            cli.filter.as_deref(),
+            cli.retries,
+            cli.shard,
+        ),
+    };
+
+    match test_output {
         Ok(output) => {
             let duration = started.elapsed().as_millis();
             report.steps.push(if output.success() {
@@ -261,6 +325,46 @@ fn run_check(root: &Path, check: &str, changed: Option<&str>) -> Result<CommandO
         "clippy" => cargo_clippy(root),
         other => anyhow::bail!("unknown check `{other}`; supported: cpd, fmt, clippy"),
     }
+}
+
+fn resolve_executor(root: &Path, choice: ExecutorChoice) -> Result<Executor> {
+    match choice {
+        ExecutorChoice::Cargo => Ok(Executor::Cargo),
+        ExecutorChoice::Nextest => {
+            if nextest_available(root) {
+                Ok(Executor::Nextest)
+            } else {
+                anyhow::bail!(
+                    "cargo nextest is not installed; install cargo-nextest or use --executor cargo"
+                )
+            }
+        }
+        ExecutorChoice::Auto => {
+            if nextest_available(root) {
+                Ok(Executor::Nextest)
+            } else {
+                Ok(Executor::Cargo)
+            }
+        }
+    }
+}
+
+fn parse_shard(value: &str) -> Result<(u32, u32), String> {
+    let (index, total) = value
+        .split_once('/')
+        .ok_or_else(|| "expected M/N, for example 1/4".to_string())?;
+    let index = index
+        .parse::<u32>()
+        .map_err(|_| "M must be a positive integer".to_string())?;
+    let total = total
+        .parse::<u32>()
+        .map_err(|_| "N must be a positive integer".to_string())?;
+
+    if index == 0 || total == 0 || index > total {
+        return Err("expected 1 <= M <= N".to_string());
+    }
+
+    Ok((index, total))
 }
 
 /// Cargo invokes `cargo-crucible crucible ...`; a direct invocation does not.
@@ -354,6 +458,34 @@ tests::agent_escapes_a_test_name: test
 
         let dirty = Cli::try_parse_from(["cargo-crucible", "--dirty"]).expect("dirty");
         assert_eq!(Some("HEAD".to_string()), dirty.changed);
+    }
+
+    #[test]
+    fn shard_accepts_a_valid_slice_and_rejects_the_rest() {
+        assert_eq!(Ok((1, 4)), parse_shard("1/4"));
+        assert_eq!(Ok((4, 4)), parse_shard("4/4"));
+        assert!(parse_shard("0/4").is_err());
+        assert!(parse_shard("5/4").is_err());
+        assert!(parse_shard("1/0").is_err());
+        assert!(parse_shard("one/four").is_err());
+    }
+
+    #[test]
+    fn executor_and_retry_options_parse() {
+        let cli = Cli::try_parse_from([
+            "cargo-crucible",
+            "--executor",
+            "nextest",
+            "--retries",
+            "2",
+            "--shard",
+            "1/4",
+        ])
+        .expect("executor options");
+
+        assert_eq!(ExecutorChoice::Nextest, cli.executor);
+        assert_eq!(Some(2), cli.retries);
+        assert_eq!(Some((1, 4)), cli.shard);
     }
 
     #[test]

@@ -16,6 +16,9 @@ cargo crucible [OPTIONS] [FILTER]
 | Option | Meaning |
 |---|---|
 | `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson>` | Output format. Default: `human`. |
+| `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
+| `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
+| `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
@@ -76,8 +79,11 @@ cargo crucible --related src/lib.rs,crates/cart/src/lib.rs
 # Only the packages that failed last time
 cargo crucible --last-failed
 
-# The agent view, with the copy/paste and static checks folded in
-cargo crucible --changed --format agent --check cpd,fmt,clippy
+# The agent view, with nextest and the checks folded in
+cargo crucible --changed --format agent --executor nextest --retries 2 --check cpd,fmt,clippy
+
+# One hash-stable shard of the selected packages
+cargo crucible --changed --executor nextest --shard 1/4
 
 # One test name, in the human view
 cargo crucible cart::adds
@@ -86,6 +92,18 @@ cargo crucible cart::adds
 cargo crucible --list
 cargo crucible --list --format json
 ```
+
+## Execution
+
+`--executor auto` (the default) runs `cargo nextest run` when `cargo nextest` is installed and
+falls back to `cargo test` otherwise. `--executor cargo` and `--executor nextest` choose one
+explicitly; an explicit nextest that is not installed is an error, not a silent fallback.
+
+`--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
+uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
+shards.
+
+`--list` always uses `cargo test -- --list`; a listing is not a run.
 
 ## Checks
 

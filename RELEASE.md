@@ -18,9 +18,12 @@
   `cargo clippy --workspace --all-targets -- -D warnings`. Both are steps in the same report.
 - `--check cpd` passes the same `--changed=<ref>` and reads cpd's `schema_version: 1` JSON for a
   one-line summary; an unknown schema falls back to the raw tail. cpd owns the detector.
-- D-007 through D-011 record the decisions. The PDF writer remains open.
-- Nineteen tests cover the renderers, escaping, exit codes, selection, last-failed state, cpd
-  summary parsing and CLI argument handling; fmt, clippy and the workspace tests are clean.
+- `--executor auto|cargo|nextest` uses nextest when installed; `--retries` and `--shard` are
+  nextest options. The report names the executor and keeps the same `tests` step.
+- D-007 through D-012 record the decisions. The PDF writer remains open.
+- Twenty-three tests cover the renderers, escaping, exit codes, selection, last-failed state,
+  cpd summary parsing, nextest arguments and CLI argument handling; fmt, clippy and the
+  workspace tests are clean.
 
 ## v0.1.0 — 2026-12-06
 

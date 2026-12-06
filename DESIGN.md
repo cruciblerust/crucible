@@ -133,3 +133,17 @@ cycles for a contract that a versioned document already expresses.
 Rejected: reimplementing clone detection in Crucible. cpd owns the measurements and the
 Laravel for Rust preset; a second implementation would drift and give two answers.
 
+### D-012: nextest is an executor, not a second report
+
+`--executor auto` uses `cargo nextest run` when nextest is installed and falls back to
+`cargo test`; `--executor cargo` and `--executor nextest` choose explicitly. An explicit
+nextest that is missing is an error, not a silent fallback: the caller asked for an executor
+that cannot run.
+
+`--retries` and `--shard` are nextest options, not Crucible reimplementations. `--shard` maps to
+nextest's `hash:M/N` partition, which is stable when tests are added. `--list` stays
+`cargo test -- --list`; a listing is not a run.
+
+The report's shape does not change: the executor is a label and the same `tests` step. The
+execution contract is nextest's; the report, selection and exit code stay Crucible's.
+

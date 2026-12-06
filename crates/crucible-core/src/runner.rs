@@ -43,6 +43,63 @@ pub fn cargo_cpd(root: &Path, changed: Option<&str>) -> Result<CommandOutput> {
     run(root, "cargo", &args)
 }
 
+/// Whether `cargo nextest` can be invoked in this project.
+pub fn nextest_available(root: &Path) -> bool {
+    run(
+        root,
+        "cargo",
+        &["nextest".to_string(), "--version".to_string()],
+    )
+    .map(|output| output.success())
+    .unwrap_or(false)
+}
+
+/// The nextest argument list, kept separate so it is testable without a
+/// nextest installation.
+pub fn nextest_args(
+    packages: &[String],
+    filter: Option<&str>,
+    retries: Option<u32>,
+    shard: Option<(u32, u32)>,
+) -> Vec<String> {
+    let mut args = vec!["nextest".to_string(), "run".to_string()];
+
+    for package in packages {
+        args.push("-p".to_string());
+        args.push(package.clone());
+    }
+
+    if let Some(retries) = retries {
+        args.push("--retries".to_string());
+        args.push(retries.to_string());
+    }
+
+    if let Some((index, total)) = shard {
+        args.push("--partition".to_string());
+        args.push(format!("hash:{index}/{total}"));
+    }
+
+    if let Some(filter) = filter {
+        args.push(filter.to_string());
+    }
+
+    args
+}
+
+pub fn cargo_nextest(
+    root: &Path,
+    packages: &[String],
+    filter: Option<&str>,
+    retries: Option<u32>,
+    shard: Option<(u32, u32)>,
+) -> Result<CommandOutput> {
+    run(
+        root,
+        "cargo",
+        &nextest_args(packages, filter, retries, shard),
+    )
+}
+
 pub fn cargo_fmt(root: &Path) -> Result<CommandOutput> {
     run(
         root,
@@ -88,5 +145,42 @@ pub fn failure_detail(output: &CommandOutput) -> String {
         )
     } else {
         tail
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nextest_args_carry_packages_retries_shard_and_filter() {
+        let args = nextest_args(
+            &["cart".to_string(), "checkout".to_string()],
+            Some("adds"),
+            Some(2),
+            Some((1, 4)),
+        );
+
+        assert_eq!(
+            vec![
+                "nextest",
+                "run",
+                "-p",
+                "cart",
+                "-p",
+                "checkout",
+                "--retries",
+                "2",
+                "--partition",
+                "hash:1/4",
+                "adds",
+            ],
+            args
+        );
+    }
+
+    #[test]
+    fn nextest_args_omit_unset_options() {
+        assert_eq!(vec!["nextest", "run"], nextest_args(&[], None, None, None));
     }
 }

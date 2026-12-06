@@ -113,6 +113,8 @@ pub struct Report {
     pub command: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -127,6 +129,7 @@ impl Report {
         Self {
             command: command.into(),
             selection: None,
+            executor: None,
             changed: Vec::new(),
             related: Vec::new(),
             packages: Vec::new(),
@@ -171,6 +174,10 @@ impl Report {
 
         if let Some(selection) = &self.selection {
             let _ = writeln!(out, "selection: {selection}");
+        }
+
+        if let Some(executor) = &self.executor {
+            let _ = writeln!(out, "executor: {executor}");
         }
 
         if !self.changed.is_empty() {
@@ -246,6 +253,10 @@ impl Report {
 
         if let Some(selection) = &self.selection {
             let _ = writeln!(out, "- **Selection:** {selection}");
+        }
+
+        if let Some(executor) = &self.executor {
+            let _ = writeln!(out, "- **Executor:** {executor}");
         }
 
         if !self.changed.is_empty() {
@@ -497,6 +508,7 @@ impl Report {
                 "properties": {
                     "command": &self.command,
                     "selection": &self.selection,
+                    "executor": &self.executor,
                     "changed": &self.changed,
                     "related": &self.related,
                     "packages": &self.packages,
@@ -526,6 +538,7 @@ impl Report {
             "version": 1,
             "command": &self.command,
             "selection": &self.selection,
+            "executor": &self.executor,
             "changed": &self.changed,
             "related": &self.related,
             "packages": &self.packages

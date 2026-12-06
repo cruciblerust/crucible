@@ -35,6 +35,21 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+  nextest:
+    name: nextest executor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@nextest
+
+      - name: Run through nextest
+        run: cargo run -p cargo-crucible -- --executor nextest --format agent
+
   platform:
     name: tests on ${{ matrix.os }}
     strategy:
