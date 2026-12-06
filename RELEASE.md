@@ -6,8 +6,12 @@
 - `resource!(module)` and `resource!(module::{actions})` register the module's standard actions.
 - A public CRUD handler under `http::handlers` that no route or resource registers is reported as
   `unregistered-handler`. Template `route("module::handler")` strings are checked the same way.
+- A route file whose `routes` function no `app.routes(...)` call registers is reported as
+  `unregistered-route-file`.
 - Template route strings under `resources/views` are checked against the handler index.
-- Forty-four tests, fmt, clippy and the workspace suite are clean.
+- A `view("name")` string with no matching file under `resources/views` is reported as
+  `view-missing`; package-namespaced names are left alone.
+- Forty-eight tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06

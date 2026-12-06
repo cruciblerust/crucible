@@ -175,12 +175,16 @@ opt-in. Checks run after the tests and add a step to the same report.
 `coverage` and `mutants` are integrations, not reimplementations: they invoke `cargo llvm-cov`
 and `cargo mutants` as checks. They are opt-in and can be much slower than the tests themselves.
 
-`laravel` is the first framework-aware check. It currently finds a route handler that is not a
-function in the project, a `METHOD /uri` registered twice, a `.rs` file under `src/` that no
-`mod` line reaches, and a public CRUD handler in `http::handlers` that no route or `resource!`
-registers, plus a `route("module::handler")` string in a template that does not match a function.
-It is syntax-level and experimental: it does not replace Clippy, and it needs the project to
-depend on `laravel-rust`.
+`laravel` is the first framework-aware check. It is syntax-level and experimental: it does not
+replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
+
+- a route handler that is not a function in the project;
+- a `METHOD /uri` registered twice;
+- a `.rs` file under `src/` that no `mod` line reaches;
+- a public CRUD handler in `http::handlers` that no route or `resource!` registers;
+- a route file whose `routes` function no `app.routes(...)` call registers;
+- a `route("module::handler")` string in a template that does not resolve to a function;
+- a `view("name")` string with no matching file under `resources/views`.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's

@@ -53,6 +53,7 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
 
     let mut findings = index.check();
     findings.extend(template_route_findings(root, &index.functions)?);
+    findings.extend(missing_views(root, &index.views)?);
     findings.extend(orphan_modules(root)?);
 
     findings.sort_by(|left, right| {
@@ -95,6 +96,14 @@ struct Index {
     functions: Vec<Function>,
     routes: Vec<Route>,
     resources: Vec<Resource>,
+    registered_route_paths: Vec<String>,
+    views: Vec<ViewRef>,
+}
+
+struct ViewRef {
+    name: String,
+    file: PathBuf,
+    line: usize,
 }
 
 struct Function {
@@ -109,6 +118,7 @@ struct Route {
     method: String,
     uri: Option<String>,
     handler: String,
+    module: Vec<String>,
     file: PathBuf,
     line: usize,
 }
@@ -126,12 +136,17 @@ impl Index {
             functions: Vec::new(),
             routes: Vec::new(),
             resources: Vec::new(),
+            registered_route_paths: Vec::new(),
+            views: Vec::new(),
         };
         collector.visit_file(file);
 
         self.functions.extend(collector.functions);
         self.routes.extend(collector.routes);
         self.resources.extend(collector.resources);
+        self.registered_route_paths
+            .extend(collector.registered_route_paths);
+        self.views.extend(collector.views);
     }
 
     fn check(&self) -> Vec<Finding> {
@@ -172,6 +187,29 @@ impl Index {
                     message: format!(
                         "route handler `{}` is not a function in this project",
                         route.handler
+                    ),
+                });
+            }
+        }
+
+        for function in &self.functions {
+            if function.name == "routes"
+                && self
+                    .routes
+                    .iter()
+                    .any(|route| route.module == function.module)
+                && !self
+                    .registered_route_paths
+                    .iter()
+                    .any(|path| handler_matches(path, function))
+            {
+                findings.push(Finding {
+                    rule: "unregistered-route-file",
+                    file: function.file.clone(),
+                    line: function.line,
+                    message: format!(
+                        "route file `{}::routes` is not registered on the application",
+                        function.module.join("::")
                     ),
                 });
             }
@@ -221,6 +259,8 @@ struct Collector<'a> {
     functions: Vec<Function>,
     routes: Vec<Route>,
     resources: Vec<Resource>,
+    registered_route_paths: Vec<String>,
+    views: Vec<ViewRef>,
 }
 
 impl<'ast> Visit<'ast> for Collector<'_> {
@@ -275,15 +315,79 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             });
 
             self.routes.push(Route {
-                method,
+                method: method.clone(),
                 uri,
                 handler: path_string(&handler.path),
+                module: self.module.clone(),
                 file: self.file.to_path_buf(),
                 line: node.span().start().line,
             });
         }
 
+        if matches!(method.as_str(), "routes" | "with_routes") {
+            for argument in &node.args {
+                if let Expr::Path(path) = argument {
+                    self.registered_route_paths.push(path_string(&path.path));
+                }
+            }
+        }
+
+        if method == "view" {
+            let view = match (node.args.first(), node.args.get(1)) {
+                (Some(first), Some(second)) => {
+                    let first = string_literal(first);
+                    if first.as_deref().is_some_and(|value| value.starts_with('/')) {
+                        string_literal(second)
+                    } else {
+                        first
+                    }
+                }
+                (Some(first), None) => string_literal(first),
+                _ => None,
+            };
+
+            if let Some(name) = view {
+                self.views.push(ViewRef {
+                    name,
+                    file: self.file.to_path_buf(),
+                    line: node.span().start().line,
+                });
+            }
+        }
+
         visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        let is_view = match &*node.func {
+            Expr::Path(path) => path
+                .path
+                .segments
+                .last()
+                .map(|segment| segment.ident == "view")
+                .unwrap_or(false),
+            _ => false,
+        };
+
+        if is_view && let Some(name) = node.args.first().and_then(string_literal) {
+            self.views.push(ViewRef {
+                name,
+                file: self.file.to_path_buf(),
+                line: node.span().start().line,
+            });
+        }
+
+        visit::visit_expr_call(self, node);
+    }
+}
+
+fn string_literal(expression: &Expr) -> Option<String> {
+    match expression {
+        Expr::Lit(literal) => match &literal.lit {
+            Lit::Str(value) => Some(value.value()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -338,6 +442,35 @@ fn handler_matches(handler: &str, function: &Function) -> bool {
     }
 
     function.module.ends_with(&segments[..segments.len() - 1])
+}
+
+fn missing_views(root: &Path, views: &[ViewRef]) -> Result<Vec<Finding>> {
+    let directory = root.join("resources/views");
+    if !directory.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let mut files = Vec::new();
+    walk(&directory, &directory, &mut files)?;
+
+    let available = files
+        .iter()
+        .filter_map(|file| file.strip_prefix(&directory).ok())
+        .map(|relative| relative.with_extension(""))
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .collect::<BTreeSet<_>>();
+
+    Ok(views
+        .iter()
+        .filter(|view| !view.name.contains("::"))
+        .filter(|view| !available.contains(&view.name.replace('.', "/")))
+        .map(|view| Finding {
+            rule: "view-missing",
+            file: view.file.clone(),
+            line: view.line,
+            message: format!("view `{}` is not a file under resources/views", view.name),
+        })
+        .collect())
 }
 
 fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Finding>> {
@@ -839,6 +972,127 @@ laravel-rust = "0.2"
                 .iter()
                 .any(|finding| finding.rule == "unregistered-handler")
         );
+    }
+
+    fn indexed(files: &[(&str, &str, &[&str])]) -> Vec<Finding> {
+        let mut index = Index::default();
+        for (source, path, module) in files {
+            let parsed = syn::parse_file(source).expect("fixture parses");
+            let module = module
+                .iter()
+                .map(|part| (*part).to_string())
+                .collect::<Vec<_>>();
+            index.collect(&parsed, Path::new(path), &module);
+        }
+        index.check()
+    }
+
+    #[test]
+    fn a_route_file_registered_on_the_application_is_not_a_finding() {
+        let findings = indexed(&[
+            (
+                "pub fn configure(app: &mut Application) { app.routes(web::routes); }",
+                "src/app.rs",
+                &["app"],
+            ),
+            (
+                "pub fn routes(route: &mut Router) { route.get(\"/users\", users::show); }",
+                "src/routes/web.rs",
+                &["routes", "web"],
+            ),
+            (
+                "pub async fn show() {}",
+                "src/http/handlers/users.rs",
+                &["http", "handlers", "users"],
+            ),
+        ]);
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "unregistered-route-file")
+        );
+    }
+
+    #[test]
+    fn a_route_file_no_application_registers_is_a_finding() {
+        let findings = indexed(&[
+            (
+                "pub fn configure(_app: &mut Application) {}",
+                "src/app.rs",
+                &["app"],
+            ),
+            (
+                "pub fn routes(route: &mut Router) { route.get(\"/users\", users::show); }",
+                "src/routes/web.rs",
+                &["routes", "web"],
+            ),
+            (
+                "pub async fn show() {}",
+                "src/http/handlers/users.rs",
+                &["http", "handlers", "users"],
+            ),
+        ]);
+
+        assert!(findings.iter().any(|finding| {
+            finding.rule == "unregistered-route-file" && finding.message.contains("routes::web")
+        }));
+    }
+
+    #[test]
+    fn a_view_name_must_have_a_file_under_resources_views() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("resources/views/admin")).expect("views");
+        fs::write(root.join("resources/views/admin/profile.html"), "").expect("view");
+
+        let views = vec![
+            ViewRef {
+                name: "admin.profile".to_string(),
+                file: PathBuf::from("src/http/handlers/admin.rs"),
+                line: 1,
+            },
+            ViewRef {
+                name: "admin.missing".to_string(),
+                file: PathBuf::from("src/http/handlers/admin.rs"),
+                line: 2,
+            },
+            ViewRef {
+                name: "billing::invoice".to_string(),
+                file: PathBuf::from("src/http/handlers/admin.rs"),
+                line: 3,
+            },
+        ];
+
+        let findings = missing_views(root, &views).expect("views");
+        assert_eq!(1, findings.len());
+        assert_eq!("view-missing", findings[0].rule);
+        assert_eq!(2, findings[0].line);
+        assert!(findings[0].message.contains("admin.missing"));
+    }
+
+    #[test]
+    fn view_calls_are_collected_from_code() {
+        let parsed = syn::parse_file(
+            r#"
+            fn handler() {
+                let _page = view("posts.show", ());
+                let _static = route.view("/about", "about");
+                let _dynamic = view(name);
+            }
+            "#,
+        )
+        .expect("fixture parses");
+
+        let mut index = Index::default();
+        index.collect(&parsed, Path::new("src/http/handlers/posts.rs"), &[]);
+
+        let names = index
+            .views
+            .iter()
+            .map(|view| view.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(vec!["posts.show", "about"], names);
     }
 
     #[test]

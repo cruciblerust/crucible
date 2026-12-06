@@ -197,15 +197,22 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 ### D-017: the Laravel check is the first in-process syntax pass
 
 `--check laravel` is the seed of the framework-aware engine. It uses `syn` to index the project
-and requires a `laravel-rust` dependency. Today it checks four things: a route handler that is
+and requires a `laravel-rust` dependency. Today it checks seven things: a route handler that is
 not a function in the project, a `METHOD /uri` registered twice, a `.rs` file under `src/` that no
-`mod` line reaches, and a public CRUD handler in `http::handlers` that no route or `resource!`
-registers, plus a template route string (`route("module::handler")`) that does not resolve to a
-function. Handler references are matched by module suffix, not just the last path segment.
+`mod` line reaches, a public CRUD handler in `http::handlers` that no route or `resource!`
+registers, a route file whose `routes` function no `app.routes(...)` call registers, a template
+route string (`route("module::handler")`) that does not resolve to a function, and a `view("name")`
+string with no matching file under `resources/views`. Handler references are matched by module
+suffix, not just the last path segment.
 Findings fail the step and go into the same report. For a project with `laravel-rust` and the
 standard `src/app.rs`, the pass is the default when `--check` is omitted; no external tool is
 required. The entry point is what keeps this repository from being
 mistaken for an application, because the tool itself links `laravel-rust`.
+
+The route-file and view rules were measured against a realistic `src/app.rs` +
+`src/routes/web.rs` + `src/http/handlers` fixture: each fired only when the wiring or the file
+was removed, and the application pass stayed clean with the wiring present. Package-namespaced
+view names are skipped because they resolve through an embedded package copy.
 
 This is deliberately syntax-level. It is not a Clippy replacement, does not compile or expand
 macros, and does not claim type-aware framework analysis. The next rules — route registration,

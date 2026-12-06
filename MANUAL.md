@@ -143,12 +143,16 @@ and falls back to the raw tail when the schema is unknown; it does not import cp
 duplicate its rules. The same `--changed` ref is passed to cpd, so both tools filter the same
 change while cpd still matches against the whole project.
 
-`laravel` is the first framework-aware check. It currently finds a route handler that is not a
-function in the project, a `METHOD /uri` registered twice, a `.rs` file under `src/` that no
-`mod` line reaches, and a public CRUD handler in `http::handlers` that no route or `resource!`
-registers, plus a `route("module::handler")` string in a template that does not match a function.
-It is syntax-level and experimental: it does not replace Clippy, and it needs the project to
-depend on `laravel-rust`.
+`laravel` is the first framework-aware check. It is syntax-level and experimental: it does not
+replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
+
+- a route handler that is not a function in the project;
+- a `METHOD /uri` registered twice;
+- a `.rs` file under `src/` that no `mod` line reaches;
+- a public CRUD handler in `http::handlers` that no route or `resource!` registers;
+- a route file whose `routes` function no `app.routes(...)` call registers;
+- a `route("module::handler")` string in a template that does not resolve to a function;
+- a `view("name")` string with no matching file under `resources/views`.
 
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.
