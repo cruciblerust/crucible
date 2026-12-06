@@ -12,19 +12,47 @@ pub fn cargo_test_list(root: &Path) -> Result<CommandOutput> {
     )
 }
 
-pub fn cargo_test(root: &Path, packages: &[String], filter: Option<&str>) -> Result<CommandOutput> {
+/// Test-runner options shared by cargo, nextest and the doctest step.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TestOptions<'a> {
+    pub filter: Option<&'a str>,
+    pub retries: Option<u32>,
+    pub shard: Option<(u32, u32)>,
+    pub test_threads: Option<u32>,
+    pub jobs: Option<u32>,
+}
+
+pub fn cargo_test_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
     let mut args = vec!["test".to_string(), "--no-fail-fast".to_string()];
+
+    if let Some(jobs) = options.jobs {
+        args.push("--jobs".to_string());
+        args.push(jobs.to_string());
+    }
 
     for package in packages {
         args.push("-p".to_string());
         args.push(package.clone());
     }
 
-    if let Some(filter) = filter {
+    if let Some(filter) = options.filter {
         args.push(filter.to_string());
     }
 
-    run(root, "cargo", &args)
+    if let Some(threads) = options.test_threads {
+        args.push("--".to_string());
+        args.push(format!("--test-threads={threads}"));
+    }
+
+    args
+}
+
+pub fn cargo_test(
+    root: &Path,
+    packages: &[String],
+    options: TestOptions<'_>,
+) -> Result<CommandOutput> {
+    run(root, "cargo", &cargo_test_args(packages, options))
 }
 
 /// `changed` is the same ref Crucible selected with, so cpd filters its
@@ -56,12 +84,7 @@ pub fn nextest_available(root: &Path) -> bool {
 
 /// The nextest argument list, kept separate so it is testable without a
 /// nextest installation.
-pub fn nextest_args(
-    packages: &[String],
-    filter: Option<&str>,
-    retries: Option<u32>,
-    shard: Option<(u32, u32)>,
-) -> Vec<String> {
+pub fn nextest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
     let mut args = vec!["nextest".to_string(), "run".to_string()];
 
     for package in packages {
@@ -69,17 +92,27 @@ pub fn nextest_args(
         args.push(package.clone());
     }
 
-    if let Some(retries) = retries {
+    if let Some(jobs) = options.jobs {
+        args.push("--build-jobs".to_string());
+        args.push(jobs.to_string());
+    }
+
+    if let Some(threads) = options.test_threads {
+        args.push("--test-threads".to_string());
+        args.push(threads.to_string());
+    }
+
+    if let Some(retries) = options.retries {
         args.push("--retries".to_string());
         args.push(retries.to_string());
     }
 
-    if let Some((index, total)) = shard {
+    if let Some((index, total)) = options.shard {
         args.push("--partition".to_string());
         args.push(format!("hash:{index}/{total}"));
     }
 
-    if let Some(filter) = filter {
+    if let Some(filter) = options.filter {
         args.push(filter.to_string());
     }
 
@@ -89,15 +122,9 @@ pub fn nextest_args(
 pub fn cargo_nextest(
     root: &Path,
     packages: &[String],
-    filter: Option<&str>,
-    retries: Option<u32>,
-    shard: Option<(u32, u32)>,
+    options: TestOptions<'_>,
 ) -> Result<CommandOutput> {
-    run(
-        root,
-        "cargo",
-        &nextest_args(packages, filter, retries, shard),
-    )
+    run(root, "cargo", &nextest_args(packages, options))
 }
 
 pub fn cargo_fmt(root: &Path) -> Result<CommandOutput> {
@@ -142,19 +169,37 @@ pub fn has_doctest_target(root: &Path, packages: &[String]) -> bool {
     })
 }
 
-pub fn cargo_doctest(root: &Path, packages: &[String]) -> Result<CommandOutput> {
+pub fn doctest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
     let mut args = vec![
         "test".to_string(),
         "--doc".to_string(),
         "--no-fail-fast".to_string(),
     ];
 
+    if let Some(jobs) = options.jobs {
+        args.push("--jobs".to_string());
+        args.push(jobs.to_string());
+    }
+
     for package in packages {
         args.push("-p".to_string());
         args.push(package.clone());
     }
 
-    run(root, "cargo", &args)
+    if let Some(threads) = options.test_threads {
+        args.push("--".to_string());
+        args.push(format!("--test-threads={threads}"));
+    }
+
+    args
+}
+
+pub fn cargo_doctest(
+    root: &Path,
+    packages: &[String],
+    options: TestOptions<'_>,
+) -> Result<CommandOutput> {
+    run(root, "cargo", &doctest_args(packages, options))
 }
 
 pub fn cargo_check(root: &Path, packages: &[String]) -> Result<CommandOutput> {
@@ -228,12 +273,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nextest_args_carry_packages_retries_shard_and_filter() {
+    fn nextest_args_carry_packages_threads_retries_shard_and_filter() {
         let args = nextest_args(
             &["cart".to_string(), "checkout".to_string()],
-            Some("adds"),
-            Some(2),
-            Some((1, 4)),
+            TestOptions {
+                filter: Some("adds"),
+                retries: Some(2),
+                shard: Some((1, 4)),
+                test_threads: Some(1),
+                jobs: Some(8),
+            },
         );
 
         assert_eq!(
@@ -244,6 +293,10 @@ mod tests {
                 "cart",
                 "-p",
                 "checkout",
+                "--build-jobs",
+                "8",
+                "--test-threads",
+                "1",
                 "--retries",
                 "2",
                 "--partition",
@@ -256,6 +309,37 @@ mod tests {
 
     #[test]
     fn nextest_args_omit_unset_options() {
-        assert_eq!(vec!["nextest", "run"], nextest_args(&[], None, None, None));
+        assert_eq!(
+            vec!["nextest", "run"],
+            nextest_args(&[], TestOptions::default())
+        );
+    }
+
+    #[test]
+    fn cargo_test_args_put_threads_after_the_filter() {
+        let args = cargo_test_args(
+            &["cart".to_string()],
+            TestOptions {
+                filter: Some("adds"),
+                test_threads: Some(1),
+                jobs: Some(4),
+                ..TestOptions::default()
+            },
+        );
+
+        assert_eq!(
+            vec![
+                "test",
+                "--no-fail-fast",
+                "--jobs",
+                "4",
+                "-p",
+                "cart",
+                "adds",
+                "--",
+                "--test-threads=1",
+            ],
+            args
+        );
     }
 }

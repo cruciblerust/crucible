@@ -1,5 +1,13 @@
 # Crucible for Rust — Released
 
+## v0.1.3 — unreleased
+
+- `--test-threads N` and `--jobs N` are forwarded to the executor: cargo gets
+  `-- --test-threads=N` and `--jobs N`, nextest gets `--test-threads N` and `--build-jobs N`,
+  and the doctest step follows both.
+- Seventy-nine tests, fmt, clippy and the workspace suite are clean.
+- Not published yet; `0.1.2` remains the crates.io release.
+
 ## v0.1.2 — 2026-12-06
 
 Published on crates.io as `cargo-crucible` 0.1.2.

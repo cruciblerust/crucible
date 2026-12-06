@@ -343,3 +343,15 @@ each iteration.
 
 Rejected: a single `--output` that replaces stdout (loses the human/agent view) and a config
 table for report paths (the command line already names the one run).
+
+### D-027: test parallelism and build jobs are pass-through options
+
+`--test-threads N` and `--jobs N` are forwarded to the executor instead of being interpreted:
+cargo gets `-- --test-threads=N` and `--jobs N`; nextest gets `--test-threads N` and
+`--build-jobs N`; the doctest step follows the same two options. The mapping is the only
+translation; Crucible does not pick a default beyond the executor's own.
+
+The flags conflict with `--list`, `--doctor` and `--no-tests` because they only describe a test
+run. A Laravel application with a shared test database often needs serial tests, and a large
+workspace often needs a bounded build; both are recurring CI needs, and a wrapper should not make
+the user drop back to raw cargo to get them.

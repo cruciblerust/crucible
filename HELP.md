@@ -20,6 +20,8 @@ cargo crucible [OPTIONS] [FILTER]
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
+| `--test-threads <N>` | Number of test threads. Serial tests: `--test-threads 1`. |
+| `--jobs <N>` | Number of build jobs. |
 | `--doctor` | Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests. |
 | `--watch` | Re-run when source files change. Ctrl-C stops it. |
 | `--no-tests` | Run only the checks; skip the test suite and doctests. Needs `--check` or a configured check. |
@@ -141,6 +143,11 @@ explicitly; an explicit nextest that is not installed is an error, not a silent 
 `--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
 uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
 shards.
+
+`--test-threads N` runs the test harness with N threads: cargo gets `-- --test-threads=N`,
+nextest gets `--test-threads N`. `--jobs N` bounds the build: cargo gets `--jobs N`, nextest gets
+`--build-jobs N`. The doctest step follows both. They conflict with `--list`, `--doctor` and
+`--no-tests`.
 
 `--list` always uses `cargo test -- --list`; a listing is not a run.
 

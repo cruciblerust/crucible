@@ -25,8 +25,8 @@ use doctor::diagnose;
 use laravel::{analyze as analyze_laravel, is_laravel_app};
 use report::{Finding, Format, Report, Step};
 use runner::{
-    cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov, cargo_mutants,
-    cargo_nextest, cargo_test, cargo_test_list, failure_detail, has_doctest_target,
+    TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov,
+    cargo_mutants, cargo_nextest, cargo_test, cargo_test_list, failure_detail, has_doctest_target,
     nextest_available,
 };
 use selection::{changed_files_since, packages_for};
@@ -93,6 +93,24 @@ struct Cli {
     /// Run the Mth of N hash-stable shards; needs cargo nextest.
     #[arg(long, value_name = "M/N", value_parser = parse_shard, conflicts_with = "list")]
     shard: Option<(u32, u32)>,
+
+    /// Number of test threads; passed to cargo or nextest.
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = parse_positive,
+        conflicts_with_all = ["list", "doctor", "no_tests"]
+    )]
+    test_threads: Option<u32>,
+
+    /// Number of build jobs; passed to cargo or nextest.
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = parse_positive,
+        conflicts_with_all = ["list", "doctor", "no_tests"]
+    )]
+    jobs: Option<u32>,
 
     /// Select the packages touched since HEAD, or since REF with --changed=REF.
     /// --dirty is the working-tree spelling.
@@ -471,16 +489,18 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
 }
 
 fn run_tests(cli: &Cli, root: &Path, report: &mut Report, executor: Executor) {
+    let options = TestOptions {
+        filter: cli.filter.as_deref(),
+        retries: cli.retries,
+        shard: cli.shard,
+        test_threads: cli.test_threads,
+        jobs: cli.jobs,
+    };
+
     let started = Instant::now();
     let test_output = match executor {
-        Executor::Cargo => cargo_test(root, &report.packages, cli.filter.as_deref()),
-        Executor::Nextest => cargo_nextest(
-            root,
-            &report.packages,
-            cli.filter.as_deref(),
-            cli.retries,
-            cli.shard,
-        ),
+        Executor::Cargo => cargo_test(root, &report.packages, options),
+        Executor::Nextest => cargo_nextest(root, &report.packages, options),
     };
 
     match test_output {
@@ -511,7 +531,7 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, executor: Executor) {
                 0,
             ));
         } else {
-            match cargo_doctest(root, &report.packages) {
+            match cargo_doctest(root, &report.packages, options) {
                 Ok(output) => {
                     let duration = started.elapsed().as_millis();
                     report.steps.push(if output.success() {
@@ -805,6 +825,13 @@ fn parse_shard(value: &str) -> Result<(u32, u32), String> {
     Ok((index, total))
 }
 
+fn parse_positive(value: &str) -> std::result::Result<u32, String> {
+    match value.parse::<u32>() {
+        Ok(number) if number > 0 => Ok(number),
+        _ => Err("expected a positive integer".to_string()),
+    }
+}
+
 /// Cargo invokes `cargo-crucible crucible ...`; a direct invocation does not.
 fn normalize_args(mut args: Vec<String>) -> Vec<String> {
     if args.get(1).map(String::as_str) == Some("crucible") {
@@ -1000,6 +1027,30 @@ tests::agent_escapes_a_test_name: test
         assert_eq!(ExecutorChoice::Nextest, cli.executor);
         assert_eq!(Some(2), cli.retries);
         assert_eq!(Some((1, 4)), cli.shard);
+    }
+
+    #[test]
+    fn test_threads_and_jobs_are_positive_and_test_only() {
+        let cli = Cli::try_parse_from(["cargo-crucible", "--test-threads", "1", "--jobs", "4"])
+            .expect("test options");
+
+        assert_eq!(Some(1), cli.test_threads);
+        assert_eq!(Some(4), cli.jobs);
+
+        assert!(Cli::try_parse_from(["cargo-crucible", "--test-threads", "0"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--jobs", "0"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--test-threads", "1", "--list"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "cargo-crucible",
+                "--jobs",
+                "4",
+                "--no-tests",
+                "--check",
+                "fmt"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

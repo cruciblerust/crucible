@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-crucible"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "cargo_metadata",

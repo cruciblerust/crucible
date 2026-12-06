@@ -1,7 +1,7 @@
 # Crucible for Rust — Manual
 
-**Status:** `0.1.2`, published on crates.io. This manual describes what the binary does today,
-and marks the next decisions separately. It is the document the website renders.
+**Status:** `0.1.2` is published; `main` is the `0.1.3` candidate. This manual describes what
+the binary does today, and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is
 
@@ -82,6 +82,11 @@ explicitly; an explicit nextest that is not installed is an error, not a silent 
 `--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
 uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
 shards. `--list` always uses `cargo test -- --list`; a listing is not a run.
+
+`--test-threads N` runs the test harness with N threads: cargo gets `-- --test-threads=N`,
+nextest gets `--test-threads N`. `--jobs N` bounds the build: cargo gets `--jobs N`, nextest gets
+`--build-jobs N`. The doctest step follows both. They conflict with `--list`, `--doctor` and
+`--no-tests`.
 
 nextest does not run doctests. With the nextest executor, Crucible adds a `doctests` step through
 `cargo test --doc`; a binary-only package gets a `SKIP` because Rustdoc has no library target to

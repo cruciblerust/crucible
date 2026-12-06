@@ -29,6 +29,8 @@ cargo crucible --related src/lib.rs
 cargo crucible --last-failed
 cargo crucible --format agent --changed --executor nextest --retries 2 --check cpd,fmt,clippy
 cargo crucible --executor nextest --shard 1/4
+# Serial tests and a bounded build
+cargo crucible --test-threads 1 --jobs 4
 cargo crucible --check coverage
 cargo crucible --check mutants
 cargo crucible --check laravel
@@ -62,8 +64,8 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
 
 ## Status
 
-Published on crates.io as `cargo-crucible` 0.1.2. One package, depending on `laravel-rust` 0.2
-and requiring Rust 1.99. The Laravel pass is the default for a Laravel for Rust project; nextest,
+Published on crates.io as `cargo-crucible` 0.1.2; `main` is the 0.1.3 candidate. One package,
+depending on `laravel-rust` 0.2 and requiring Rust 1.99. The Laravel pass is the default for a Laravel for Rust project; nextest,
 configured checks and structured findings are in place. More framework rules are next.
 
 ## License
