@@ -59,8 +59,12 @@ pub fn packages_for(root: &Path, files: &[String]) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
 
+    // macOS' tempdir is a symlink (/var -> /private/var), and cargo metadata
+    // reports the canonical path. Compare canonical paths so a file and its
+    // package cannot appear to live in different trees.
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let metadata = MetadataCommand::new()
-        .current_dir(root.to_path_buf())
+        .current_dir(root.clone())
         .no_deps()
         .exec()?;
 
@@ -71,12 +75,16 @@ pub fn packages_for(root: &Path, files: &[String]) -> Result<Vec<String>> {
             continue;
         };
 
-        let directory = directory.as_std_path();
+        let directory = directory
+            .as_std_path()
+            .canonicalize()
+            .unwrap_or_else(|_| directory.as_std_path().to_path_buf());
 
-        if files
-            .iter()
-            .any(|file| root.join(file).starts_with(directory))
-        {
+        if files.iter().any(|file| {
+            let path = root.join(file);
+            let path = path.canonicalize().unwrap_or(path);
+            path.starts_with(&directory)
+        }) {
             packages.push(package.name.to_string());
         }
     }
