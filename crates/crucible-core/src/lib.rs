@@ -6,6 +6,7 @@ pub mod report;
 pub mod runner;
 pub mod selection;
 pub mod state;
+pub mod watch;
 
 pub use command::{CommandOutput, run};
 pub use cpd::summarize as cpd_summary;
@@ -17,3 +18,4 @@ pub use runner::{
 };
 pub use selection::{changed_files, changed_files_since, packages_for};
 pub use state::{clear_last_failed, last_failed_packages, record_last_failed};
+pub use watch::snapshot;

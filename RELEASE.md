@@ -24,10 +24,12 @@
   timestamps, random identifiers, font files or PDF crate.
 - `--doctor` checks cargo, git, metadata, nextest, cpd, fmt and clippy in the same report;
   missing optional tools are `SKIP`, required failures are errors.
-- D-007 through D-014 record the decisions.
-- Twenty-eight tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
-  last-failed state, cpd summary parsing, nextest arguments, doctor checks and CLI argument
-  handling; fmt, clippy and the workspace tests are clean.
+- `--watch` polls tracked and untracked files and re-runs the selected packages on a change;
+  `target/` and `.git/` are ignored, and PDF is refused because it is a file, not a stream.
+- D-007 through D-015 record the decisions.
+- Thirty-one tests cover the renderers, escaping, PDF pages and escaping, exit codes, selection,
+  last-failed state, cpd summary parsing, nextest arguments, doctor checks, watch snapshots and
+  CLI argument handling; fmt, clippy and the workspace tests are clean.
 
 ## v0.1.0 — 2026-12-06
 

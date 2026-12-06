@@ -52,6 +52,7 @@ cargo crucible --changed --format agent
 cargo crucible --changed --executor nextest --retries 2 --check cpd,fmt,clippy
 cargo crucible --changed --executor nextest --shard 1/4
 cargo crucible --doctor
+cargo crucible --watch --changed --format agent
 cargo crucible --list
 ```
 
@@ -78,6 +79,13 @@ shards. `--list` always uses `cargo test -- --list`; a listing is not a run.
 required; `cargo nextest`, `cargo cpd`, `cargo fmt` and `cargo clippy` are optional and reported
 as `SKIP` when missing. A required failure is an error, so the exit code is `2`. The report uses
 the same `human`, `agent`, `json`, `markdown`, `junit`, `sarif`, `ndjson` and `pdf` writers.
+
+### Watch
+
+`--watch` runs once, then polls the tracked and untracked files for a size or modification-time
+change and runs again. `target/` and `.git/` are ignored. It is a polling watch, not a platform
+event watcher; Ctrl-C stops it. `--watch` refuses `--format pdf`, because the PDF is a file, not
+a stream, and supports the other formats.
 
 ## 4. Selection
 
@@ -223,6 +231,7 @@ The decisions live in `DESIGN.md`:
 - **D-012** — nextest is an executor, not a second report.
 - **D-013** — the PDF is a deterministic, dependency-free report view.
 - **D-014** — the doctor is a report of required and optional tools.
+- **D-015** — watch is a polling loop over the same selection and report.
 
 ## 10. Current limits and next decisions
 

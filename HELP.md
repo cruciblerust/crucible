@@ -20,6 +20,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
 | `--doctor` | Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests. |
+| `--watch` | Re-run when source files change. Ctrl-C stops it. |
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
@@ -92,6 +93,9 @@ cargo crucible --changed --executor nextest --shard 1/4
 cargo crucible --doctor
 cargo crucible --doctor --format json
 
+# Re-run the affected packages while editing
+cargo crucible --watch --changed --format agent
+
 # One test name, in the human view
 cargo crucible cart::adds
 
@@ -123,6 +127,20 @@ shards.
 
 The output uses the same report formats, so `--doctor --format json` is the machine-readable
 version.
+
+## Watch
+
+`--watch` runs once, then polls the tracked and untracked files for a size or modification-time
+change and runs again. `target/` and `.git/` are ignored. It is a polling watch, not a platform
+event watcher; Ctrl-C stops it.
+
+```bash
+cargo crucible --watch
+cargo crucible --watch --changed --format agent
+```
+
+`--watch` supports `human`, `agent`, `json`, `markdown`, `junit`, `sarif` and `ndjson`; it
+refuses `pdf`, because the PDF is a file, not a stream.
 
 ## Checks
 

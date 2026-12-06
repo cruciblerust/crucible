@@ -172,3 +172,15 @@ The result is the same `Report` in any format. The doctor never runs tests, chan
 records `--last-failed` state; it answers whether the loop can run and which parts will be
 skipped.
 
+### D-015: watch is a polling loop over the same selection and report
+
+`--watch` runs `run_report` once, then compares a fingerprint of the tracked and untracked files
+(size and modification time) every 700 ms; a difference runs it again. `target/` and `.git/` are
+excluded. It is deliberately a polling loop, not an OS event watcher: no new dependency, and the
+same behavior on every platform.
+
+The loop re-evaluates `--changed`, `--related` and `--last-failed` on each pass, keeps the same
+checks and executor, and prints through the chosen report format. It refuses PDF because that is
+a file, not a stream. Ctrl-C ends the process; there are no interactive keys in this first
+version.
+

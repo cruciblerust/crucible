@@ -1,5 +1,6 @@
 use std::path::Path;
-use std::time::Instant;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
@@ -7,6 +8,7 @@ use crucible_core::{
     CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_nextest,
     cargo_test, cargo_test_list, changed_files_since, clear_last_failed, cpd_summary, diagnose,
     failure_detail, last_failed_packages, nextest_available, packages_for, record_last_failed,
+    snapshot,
 };
 
 #[derive(Debug, Parser)]
@@ -36,10 +38,15 @@ struct Cli {
             "list",
             "retries",
             "shard",
-            "filter"
+            "filter",
+            "watch"
         ]
     )]
     doctor: bool,
+
+    /// Re-run when source files change. Ctrl-C stops it.
+    #[arg(long, conflicts_with_all = ["list", "doctor"])]
+    watch: bool,
 
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
@@ -165,11 +172,67 @@ fn run() -> Result<()> {
         std::process::exit(report.exit_code());
     }
 
+    if cli.list {
+        return run_list(&root, format);
+    }
+
+    if cli.watch {
+        return watch_loop(&cli, &root, format);
+    }
+
+    let report = run_report(&cli, &root)?;
+    print!("{}", report.render(format));
+    std::process::exit(report.exit_code());
+}
+
+fn run_list(root: &Path, format: Format) -> Result<()> {
+    let output = cargo_test_list(root)?;
+
+    if !output.success() {
+        let step = Step::failed("list", output.exit_code, failure_detail(&output), 0);
+        let mut report = Report::new("cargo crucible --list");
+        report.steps.push(step);
+        print!("{}", report.render(format));
+        std::process::exit(report.exit_code());
+    }
+
+    let tests = test_names(&output.stdout);
+
+    match format {
+        Format::Human => {
+            for test in &tests {
+                println!("{test}");
+            }
+        }
+        Format::Agent => {
+            for test in &tests {
+                println!("TEST name={}", escape(test));
+            }
+            println!("SUMMARY status=passed tests={}", tests.len());
+        }
+        Format::Json => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({ "tests": tests }))?
+            );
+        }
+        other => {
+            anyhow::bail!(
+                "`--list` supports --format human, agent or json, not `{}`",
+                other.name()
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
     let mut report = Report::new("cargo crucible");
 
     if let Some(reference) = &cli.changed {
-        let files = changed_files_since(&root, reference)?;
-        report.packages = packages_for(&root, &files)?;
+        let files = changed_files_since(root, reference)?;
+        report.packages = packages_for(root, &files)?;
         report.changed = files;
         report.selection = Some(selection_label(
             format!("changed since {reference}"),
@@ -181,11 +244,11 @@ fn run() -> Result<()> {
             .iter()
             .map(|file| file.strip_prefix("./").unwrap_or(file).to_string())
             .collect::<Vec<_>>();
-        report.packages = packages_for(&root, &files)?;
+        report.packages = packages_for(root, &files)?;
         report.selection = Some(selection_label("related files", &report.packages));
         report.related = files;
     } else if cli.last_failed {
-        let packages = last_failed_packages(&root);
+        let packages = last_failed_packages(root);
         let source = if packages.is_empty() {
             "last failed (no packages recorded)"
         } else {
@@ -195,49 +258,7 @@ fn run() -> Result<()> {
         report.packages = packages;
     }
 
-    if cli.list {
-        let output = cargo_test_list(&root)?;
-
-        if !output.success() {
-            let step = Step::failed("list", output.exit_code, failure_detail(&output), 0);
-            let mut report = Report::new("cargo crucible --list");
-            report.steps.push(step);
-            print!("{}", report.render(format));
-            std::process::exit(report.exit_code());
-        }
-
-        let tests = test_names(&output.stdout);
-
-        match format {
-            Format::Human => {
-                for test in &tests {
-                    println!("{test}");
-                }
-            }
-            Format::Agent => {
-                for test in &tests {
-                    println!("TEST name={}", escape(test));
-                }
-                println!("SUMMARY status=passed tests={}", tests.len());
-            }
-            Format::Json => {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({ "tests": tests }))?
-                );
-            }
-            other => {
-                anyhow::bail!(
-                    "`--list` supports --format human, agent or json, not `{}`",
-                    other.name()
-                );
-            }
-        }
-
-        return Ok(());
-    }
-
-    let executor = resolve_executor(&root, cli.executor)?;
+    let executor = resolve_executor(root, cli.executor)?;
 
     if executor == Executor::Cargo && (cli.retries.is_some() || cli.shard.is_some()) {
         anyhow::bail!(
@@ -249,9 +270,9 @@ fn run() -> Result<()> {
 
     let started = Instant::now();
     let test_output = match executor {
-        Executor::Cargo => cargo_test(&root, &report.packages, cli.filter.as_deref()),
+        Executor::Cargo => cargo_test(root, &report.packages, cli.filter.as_deref()),
         Executor::Nextest => cargo_nextest(
-            &root,
+            root,
             &report.packages,
             cli.filter.as_deref(),
             cli.retries,
@@ -281,7 +302,7 @@ fn run() -> Result<()> {
         let started = Instant::now();
 
         match check.as_str() {
-            "cpd" | "fmt" | "clippy" => match run_check(&root, check, cli.changed.as_deref()) {
+            "cpd" | "fmt" | "clippy" => match run_check(root, check, cli.changed.as_deref()) {
                 Ok(output) => {
                     let duration = started.elapsed().as_millis();
                     let summary = if check == "cpd" {
@@ -317,12 +338,48 @@ fn run() -> Result<()> {
         }
     }
 
-    if let Err(error) = update_last_failed(&root, &report) {
+    if let Err(error) = update_last_failed(root, &report) {
         eprintln!("crucible: could not record last-failed state: {error}");
     }
 
-    print!("{}", report.render(format));
-    std::process::exit(report.exit_code());
+    Ok(report)
+}
+
+fn watch_loop(cli: &Cli, root: &Path, format: Format) -> Result<()> {
+    if format == Format::Pdf {
+        anyhow::bail!(
+            "--watch does not stream PDF; use human, agent, json, markdown, junit, sarif or ndjson"
+        );
+    }
+
+    let mut observed = snapshot(root)?;
+
+    loop {
+        match run_report(cli, root) {
+            Ok(report) => {
+                let rendered = report.render(format);
+                print!("{rendered}");
+                if !rendered.ends_with('\n') {
+                    println!();
+                }
+            }
+            Err(error) => eprintln!("crucible: {error:#}"),
+        }
+
+        eprintln!("watching for changes (Ctrl-C to stop)");
+
+        loop {
+            sleep(Duration::from_millis(700));
+            let next = snapshot(root)?;
+
+            if next != observed {
+                observed = next;
+                break;
+            }
+        }
+
+        eprintln!("\nchange detected; running again");
+    }
 }
 
 fn selection_label(source: impl Into<String>, packages: &[String]) -> String {
@@ -483,6 +540,14 @@ tests::agent_escapes_a_test_name: test
 
         let dirty = Cli::try_parse_from(["cargo-crucible", "--dirty"]).expect("dirty");
         assert_eq!(Some("HEAD".to_string()), dirty.changed);
+    }
+
+    #[test]
+    fn watch_is_a_mode_of_its_own() {
+        let watch = Cli::try_parse_from(["cargo-crucible", "--watch"]).expect("watch");
+        assert!(watch.watch);
+        assert!(Cli::try_parse_from(["cargo-crucible", "--watch", "--list"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--watch", "--doctor"]).is_err());
     }
 
     #[test]

@@ -398,7 +398,8 @@ cargo crucible
 cargo crucible --changed --format agent
 cargo crucible --last-failed
 cargo crucible --executor nextest --retries 2 --shard 1/4
-cargo crucible --doctor</pre>
+cargo crucible --doctor
+cargo crucible --watch --changed --format agent</pre>
     <p class="section-lead reveal" style="margin-top:24px">
       From a published clone:
     </p>
@@ -429,6 +430,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
           <tr><td><code>--retries</code></td><td>Retry failing tests N times; needs nextest, for example <code>--retries 2</code>.</td></tr>
           <tr><td><code>--shard</code></td><td>Run the Mth of N hash-stable shards; needs nextest, for example <code>--shard 1/4</code>.</td></tr>
           <tr><td><code>--doctor</code></td><td>Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests.</td></tr>
+          <tr><td><code>--watch</code></td><td>Re-run the affected packages when files change; Ctrl-C stops it.</td></tr>
           <tr><td><code>--changed</code></td><td>Packages touched since <code>HEAD</code>, or since a ref with <code>--changed=main</code>; run all when the change is outside them. <code>--dirty</code> is the working-tree spelling.</td></tr>
           <tr><td><code>--related</code></td><td>Packages containing the named files, for example <code>--related src/lib.rs</code>. A file outside every package runs the whole workspace.</td></tr>
           <tr><td><code>--last-failed</code></td><td>Packages from the last non-zero run; with no record, the whole workspace.</td></tr>
@@ -553,7 +555,7 @@ a clone at src/cart.rs:41
     <div class="features" style="margin-top:24px">
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy</code>, <code class="inline">--doctor</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
+        <div><h3>Works now</h3><p><code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--check cpd,fmt,clippy</code>, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>
