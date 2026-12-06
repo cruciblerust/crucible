@@ -152,27 +152,34 @@ impl Index {
 
     fn check(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
-        let mut seen_routes: BTreeMap<(String, String), (PathBuf, usize)> = BTreeMap::new();
+        let mut seen_routes: BTreeMap<String, Vec<(String, PathBuf, usize)>> = BTreeMap::new();
 
         for route in &self.routes {
             if let Some(uri) = &route.uri {
-                let key = (route.method.clone(), uri.clone());
+                let methods = seen_routes.entry(normalize_uri(uri)).or_default();
+                let conflict = methods
+                    .iter()
+                    .find(|(method, _, _)| {
+                        method == &route.method || method == "any" || route.method == "any"
+                    })
+                    .cloned();
 
-                if let Some((first_file, first_line)) = seen_routes.get(&key) {
+                if let Some((first_method, first_file, first_line)) = conflict {
                     findings.push(Finding {
                         rule: "duplicate-route",
                         file: route.file.clone(),
                         line: route.line,
                         message: format!(
-                            "duplicate route `{} {}`; first at {}:{}",
+                            "duplicate route `{} {}`; first `{}` at {}:{}",
                             route.method.to_uppercase(),
                             uri,
+                            first_method.to_uppercase(),
                             first_file.display(),
                             first_line
                         ),
                     });
                 } else {
-                    seen_routes.insert(key, (route.file.clone(), route.line));
+                    methods.push((route.method.clone(), route.file.clone(), route.line));
                 }
             }
 
@@ -440,6 +447,28 @@ fn parse_resource(tokens: proc_macro2::TokenStream) -> (Vec<String>, Option<BTre
     }
 
     (module, actions)
+}
+
+/// Two URIs with different parameter names match the same request path, so
+/// `/users/{user}` and `/users/{id}` are the same route for duplicate purposes.
+fn normalize_uri(uri: &str) -> String {
+    let mut normalized = String::with_capacity(uri.len());
+    let mut depth = 0;
+
+    for character in uri.chars() {
+        match character {
+            '{' if depth == 0 => {
+                normalized.push_str("{}");
+                depth = 1;
+            }
+            '{' => depth += 1,
+            '}' if depth > 0 => depth -= 1,
+            _ if depth == 0 => normalized.push(character),
+            _ => {}
+        }
+    }
+
+    normalized
 }
 
 fn handler_matches(handler: &str, function: &Function) -> bool {
@@ -891,6 +920,64 @@ mod tests {
             fn routes(route: &mut Router) {
                 route.get("/users", show);
                 route.get("/users", show);
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn parameter_names_do_not_make_a_route_unique() {
+        let findings = findings(
+            r#"
+            async fn show() {}
+            fn routes(route: &mut Router) {
+                route.get("/users/{user}", show);
+                route.get("/users/{id}", show);
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn a_parameter_route_is_not_the_bare_path() {
+        let findings = findings(
+            r#"
+            async fn index() {}
+            async fn show() {}
+            fn routes(route: &mut Router) {
+                route.get("/users", index);
+                route.get("/users/{user}", show);
+            }
+            "#,
+        );
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn any_conflicts_with_a_specific_method() {
+        let findings = findings(
+            r#"
+            async fn handle() {}
+            fn routes(route: &mut Router) {
+                route.any("/status", handle);
+                route.get("/status", handle);
             }
             "#,
         );

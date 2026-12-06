@@ -198,7 +198,8 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 
 `--check laravel` is the seed of the framework-aware engine. It uses `syn` to index the project
 and requires a `laravel-rust` dependency. Today it checks seven things: a route handler that is
-not a function in the project, a `METHOD /uri` registered twice, a `.rs` file under `src/` that no
+not a function in the project, a `METHOD /uri` registered twice (parameter names are normalized,
+and `any` conflicts with every method), a `.rs` file under `src/` that no
 `mod` line reaches, a public CRUD handler in `http::handlers` that no route or `resource!`
 registers, a route file whose `routes` function no `app.routes(...)` call registers, a template
 route string (`route("module::handler")`) that does not resolve to a function, and a `view("name")`

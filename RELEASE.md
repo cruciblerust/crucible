@@ -15,7 +15,9 @@
   the step fails with `timed out after Ns`.
 - `route.view` and `route.inertia` count as GET routes for duplicate detection and are not asked
   for a handler.
-- Fifty-four tests, fmt, clippy and the workspace suite are clean.
+- Duplicate detection normalizes parameter names (`/users/{user}` and `/users/{id}` collide) and
+  treats `any` as conflicting with every method.
+- Fifty-seven tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.0` remains the crates.io release.
 
 ## v0.1.0 — 2026-12-06

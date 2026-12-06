@@ -147,7 +147,8 @@ change while cpd still matches against the whole project.
 replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
 
 - a route handler that is not a function in the project;
-- a `METHOD /uri` registered twice;
+- a `METHOD /uri` registered twice (parameter names are normalized, and `any`
+  conflicts with every method);
 - a `.rs` file under `src/` that no `mod` line reaches;
 - a public CRUD handler in `http::handlers` that no route or `resource!` registers;
 - a route file whose `routes` function no `app.routes(...)` call registers;
