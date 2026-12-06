@@ -202,6 +202,67 @@
     });
   })();
 
+  /* ---------- Nav overflow guard ---------- */
+  // The fixed hamburger breakpoint cannot know how wide the real link row
+  // is, and this page's row is longer than the PHP page's. Measure the
+  // last toolbar item against the nav's own right edge and switch to the
+  // same compact dropdown the mobile breakpoint uses when it does not fit.
+  (function initNavOverflowGuard() {
+    const nav = document.querySelector('.nav');
+    const wrap = nav ? nav.querySelector('.wrap') : null;
+    const tail = document.getElementById('search-trigger');
+    if (!nav || !wrap || !tail) return;
+
+    const fits = () => {
+      // In the expanded row, .links has overflow-x:auto, so its own
+      // scrollWidth is the honest "does the whole row fit" reading. Once
+      // .is-compact is applied the row is an absolute dropdown, and only
+      // the toolbar tail matters.
+      if (!nav.classList.contains('is-compact')) {
+        const links = document.getElementById('nav-links');
+        if (links && links.scrollWidth > links.clientWidth + 1) return false;
+      }
+      const navRight = nav.getBoundingClientRect().right;
+      const tailRect = tail.getBoundingClientRect();
+      // 2px of slack: this row is intentionally close to the edge so all
+      // its sections stay visible; the links' own scrollWidth above catches
+      // the case where the row itself is clipped.
+      return tailRect.width > 0 && tailRect.right <= navRight - 2;
+    };
+
+    let busy = false;
+    function measure() {
+      if (busy) return;
+      busy = true;
+      nav.classList.remove('is-compact', 'search-compact');
+      if (!fits()) {
+        nav.classList.add('is-compact');
+        if (!fits()) nav.classList.add('search-compact');
+      }
+      busy = false;
+    }
+
+    let raf = null;
+    function scheduled() {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        measure();
+      });
+    }
+
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(scheduled).observe(wrap);
+    } else {
+      window.addEventListener('resize', scheduled);
+    }
+    window.addEventListener('load', measure);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(measure);
+    }
+    measure();
+  })();
+
   /* ---------- Search / jump to (command palette) ---------- */
   /* Harvests h1/h2 (live DOM, re-read on every keystroke) and jumps to the
      nearest ancestor that carries an id (header#top, section#compare, ...)

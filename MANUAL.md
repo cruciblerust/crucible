@@ -160,7 +160,7 @@ Not in `0.1.0`:
 - `cargo nextest` integration (the machine-readable execution contract);
 - the Laravel for Rust adapter;
 - clippy and fmt as checks;
-- JUnit, NDJSON and other report writers;
+- JUnit, SARIF, NDJSON and Markdown/PDF report writers;
 - test-level impact selection (the package is the unit);
 - a custom harness or a `#[crucible::test]` dialect.
 

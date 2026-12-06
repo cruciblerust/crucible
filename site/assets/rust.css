@@ -3,16 +3,42 @@
  * two-column report view and its terminal panels are specific to this
  * project. */
 
+@media (min-width: 1101px) {
+  /* One extra section link than the PHP page; a slightly tighter row keeps
+     the full navigation visible on a 1366px laptop instead of collapsing
+     to the hamburger a little too eagerly. */
+  .nav .links {
+    gap: 0.9rem;
+  }
+}
+
 .hero h1 .accent {
   color: var(--accent);
 }
 
+/* Four buttons, one row: the shared .cta spacing was sized for three. */
+.hero .cta {
+  gap: 6px;
+}
+
+.hero .cta .btn {
+  padding-inline: 16px;
+}
+
+.hero-text {
+  max-width: 620px;
+}
+
 .two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 2rem;
   align-items: start;
   margin-top: 2rem;
+}
+
+.two-col > div {
+  min-width: 0;
 }
 
 .two-col h3 {
@@ -37,6 +63,83 @@
 
 .prompt {
   color: #f17510;
+}
+
+/* The options table is the one place where a wrapped first column reads
+   badly: keep the flag on one line and give the meaning the room it needs. */
+#options .options-table th:first-child,
+#options .options-table td:first-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+#options .options-table td:last-child {
+  min-width: 520px;
+}
+
+/* Support — the loudest part of the page, and deliberately so. */
+.btn-heart {
+  width: 1.05em;
+  height: 1.05em;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.btn--support:hover .btn-heart,
+.btn--primary .btn-heart {
+  fill: currentColor;
+}
+
+.nav a.link[href="#support"] {
+  color: var(--accent);
+}
+
+.support-card {
+  display: flex;
+  gap: 28px;
+  align-items: flex-start;
+  margin-top: 24px;
+  padding: 32px;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-subtle));
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+
+.support-mark {
+  flex: none;
+  width: 120px;
+  height: 120px;
+  padding: 12px;
+  border-radius: 22%;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-subtle));
+}
+
+.support-lead {
+  font-size: 1.125rem;
+  margin-top: 0;
+}
+
+.cta--left {
+  justify-content: flex-start;
+  margin-top: 18px;
+}
+
+@media (max-width: 640px) {
+  .support-card {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 22px;
+  }
+
+  .cta--left {
+    justify-content: center;
+  }
 }
 
 @media (max-width: 800px) {
