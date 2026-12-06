@@ -27,16 +27,20 @@ pub fn cargo_test(root: &Path, packages: &[String], filter: Option<&str>) -> Res
     run(root, "cargo", &args)
 }
 
-pub fn cargo_cpd(root: &Path) -> Result<CommandOutput> {
-    run(
-        root,
-        "cargo",
-        &[
-            "cpd".to_string(),
-            "--format".to_string(),
-            "json".to_string(),
-        ],
-    )
+/// `changed` is the same ref Crucible selected with, so cpd filters its
+/// findings to the same change instead of re-deriving the set.
+pub fn cargo_cpd(root: &Path, changed: Option<&str>) -> Result<CommandOutput> {
+    let mut args = vec![
+        "cpd".to_string(),
+        "--format".to_string(),
+        "json".to_string(),
+    ];
+
+    if let Some(reference) = changed {
+        args.push(format!("--changed={reference}"));
+    }
+
+    run(root, "cargo", &args)
 }
 
 pub fn cargo_fmt(root: &Path) -> Result<CommandOutput> {

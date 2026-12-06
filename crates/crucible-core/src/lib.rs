@@ -1,9 +1,13 @@
 pub mod command;
+pub mod cpd;
 pub mod report;
 pub mod runner;
 pub mod selection;
+pub mod state;
 
 pub use command::{CommandOutput, run};
+pub use cpd::summarize as cpd_summary;
 pub use report::{Format, Outcome, Report, Step};
 pub use runner::{cargo_clippy, cargo_cpd, cargo_fmt, cargo_test, cargo_test_list, failure_detail};
 pub use selection::{changed_files, changed_files_since, packages_for};
+pub use state::{clear_last_failed, last_failed_packages, record_last_failed};

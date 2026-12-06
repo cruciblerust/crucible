@@ -24,6 +24,8 @@ cargo install --path crates/cargo-crucible
 cargo crucible
 cargo crucible --changed
 cargo crucible --changed=main
+cargo crucible --related src/lib.rs
+cargo crucible --last-failed
 cargo crucible --format agent --changed --check cpd,fmt,clippy
 cargo crucible --format junit > junit.xml
 cargo crucible --list

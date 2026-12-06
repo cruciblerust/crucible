@@ -12,11 +12,15 @@
 - `--list` stays `human`, `agent` and `json`; a list is not a run.
 - `--changed[=<ref>]` compares with `HEAD` or a named ref; `--dirty` is the explicit working-tree
   spelling.
+- `--related <file,...>` maps named files to packages; `--last-failed` reuses the packages of
+  the last non-zero run from `target/crucible/last-failed.json`.
 - `--check fmt` runs `cargo fmt --all -- --check`; `--check clippy` runs
   `cargo clippy --workspace --all-targets -- -D warnings`. Both are steps in the same report.
-- D-007, D-008 and D-009 record the decisions. The PDF writer remains open.
-- Fifteen tests cover the renderers, escaping, exit codes, ref selection and CLI argument
-  handling; fmt, clippy and the workspace tests are clean.
+- `--check cpd` passes the same `--changed=<ref>` and reads cpd's `schema_version: 1` JSON for a
+  one-line summary; an unknown schema falls back to the raw tail. cpd owns the detector.
+- D-007 through D-011 record the decisions. The PDF writer remains open.
+- Nineteen tests cover the renderers, escaping, exit codes, selection, last-failed state, cpd
+  summary parsing and CLI argument handling; fmt, clippy and the workspace tests are clean.
 
 ## v0.1.0 — 2026-12-06
 

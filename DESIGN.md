@@ -107,3 +107,29 @@ failed step, not a silent pass.
 They are checks rather than a second engine: they run after the tests, share the exit-code rule
 and do not change how the tests are selected.
 
+### D-010: related files and the last failed run are selections too
+
+`--related <file,...>` maps the named files to packages with the same `cargo metadata` rule as
+`--changed`; a file outside every package runs the whole workspace. `--last-failed` reads the
+packages recorded by the last non-zero run from `target/crucible/last-failed.json`. A passing run
+clears the record; a failing run writes the selected packages, and an empty list means the whole
+workspace. A missing or malformed record runs the whole workspace.
+
+The report carries a `selection` label and, for related files, the `related` list. The output
+says where the set came from; a run that silently looks like a whole-workspace run when it was
+actually a stale selection would be the false green this project avoids.
+
+### D-011: cpd stays the detector; Crucible reads its versioned JSON
+
+`--check cpd` passes the same `--changed=<ref>` Crucible selected with, so both tools filter the
+same change; cpd still matches against the whole project. Crucible then reads cpd's
+`schema_version: 1` JSON and puts a one-line summary (`clones`, orphans, duplicated percentage,
+files, lines) on the step. An unknown schema or non-JSON output falls back to the raw tail.
+
+This is the interop boundary. Crucible does not import cpd's scanner, copy its rules, or depend
+on its crate; cpd does not learn Crucible's selection. A shared crate would couple two release
+cycles for a contract that a versioned document already expresses.
+
+Rejected: reimplementing clone detection in Crucible. cpd owns the measurements and the
+Laravel for Rust preset; a second implementation would drift and give two answers.
+

@@ -46,6 +46,8 @@ cargo crucible
 cargo crucible --changed
 cargo crucible --dirty
 cargo crucible --changed=main
+cargo crucible --related src/lib.rs,crates/cart/src/lib.rs
+cargo crucible --last-failed
 cargo crucible --changed --format agent
 cargo crucible --changed --check cpd,fmt,clippy
 cargo crucible --list
@@ -54,7 +56,8 @@ cargo crucible --list
 The first command runs the whole workspace. `--changed` narrows to the packages touched by
 files changed since `HEAD` (staged, unstaged and untracked, with `target/` left out).
 `--dirty` is the same working-tree spelling; `--changed=<ref>` compares with a branch or commit
-instead. The report names the files and packages it selected before the steps.
+instead. `--related` maps named files to packages; `--last-failed` reuses the packages of the
+last non-zero run. The report names the selection source, files and packages before the steps.
 
 ## 4. Selection
 
@@ -65,6 +68,10 @@ directory contains it, using `cargo metadata`. The runner passes `-p <package>` 
 - `--changed` and `--dirty` compare the working tree with `HEAD`, including untracked files.
 - `--changed=<ref>` compares with a branch or commit as well, so a committed change since that
   ref is selected too.
+- `--related` maps the named files to packages; a file outside every package runs the whole
+  workspace.
+- `--last-failed` reads `target/crucible/last-failed.json`. A passing run clears it; a failing
+  run records the selected packages, and an empty list means the whole workspace.
 - A change under `crates/foo` selects `foo` only.
 - A changed workspace `Cargo.toml` or `Cargo.lock` at the root selects no package, so the whole
   workspace runs.
@@ -81,9 +88,14 @@ Checks run after the tests and add a step to the same report. They are opt-in:
 
 | Check | Command |
 |---|---|
-| `cpd` | `cargo cpd --format json` |
+| `cpd` | `cargo cpd --format json`, plus the same `--changed=<ref>` when one was selected |
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+
+cpd stays the detector. Crucible reads the `schema_version: 1` JSON summary for the step detail
+and falls back to the raw tail when the schema is unknown; it does not import cpd's scanner or
+duplicate its rules. The same `--changed` ref is passed to cpd, so both tools filter the same
+change while cpd still matches against the whole project.
 
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 checks later (a Laravel check, a policy check) without changing the report shape.
@@ -185,6 +197,8 @@ The decisions live in `DESIGN.md`:
 - **D-007** — Markdown, JUnit, SARIF and NDJSON are readers of the same report.
 - **D-008** — a selection is a ref, or the working tree.
 - **D-009** — clippy and fmt are checks beside cpd.
+- **D-010** — related files and the last failed run are selections too.
+- **D-011** — cpd stays the detector; Crucible reads its versioned JSON.
 
 ## 10. Current limits and next decisions
 

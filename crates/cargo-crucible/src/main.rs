@@ -5,7 +5,8 @@ use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use crucible_core::{
     CommandOutput, Format, Report, Step, cargo_clippy, cargo_cpd, cargo_fmt, cargo_test,
-    cargo_test_list, changed_files_since, failure_detail, packages_for,
+    cargo_test_list, changed_files_since, clear_last_failed, cpd_summary, failure_detail,
+    last_failed_packages, packages_for, record_last_failed,
 };
 
 #[derive(Debug, Parser)]
@@ -28,9 +29,23 @@ struct Cli {
         value_name = "REF",
         num_args = 0..=1,
         default_missing_value = "HEAD",
-        require_equals = true
+        require_equals = true,
+        conflicts_with_all = ["related", "last_failed"]
     )]
     changed: Option<String>,
+
+    /// Select the packages containing these files; repeat or comma-separate.
+    #[arg(
+        long,
+        value_name = "FILE",
+        value_delimiter = ',',
+        conflicts_with_all = ["changed", "last_failed"]
+    )]
+    related: Vec<String>,
+
+    /// Select the packages that failed or errored in the last recorded run.
+    #[arg(long, conflicts_with_all = ["changed", "related"])]
+    last_failed: bool,
 
     /// Run checks after the tests; repeat or comma-separate. Supported: cpd, fmt, clippy.
     #[arg(long = "check", value_delimiter = ',')]
@@ -88,6 +103,28 @@ fn run() -> Result<()> {
         let files = changed_files_since(&root, reference)?;
         report.packages = packages_for(&root, &files)?;
         report.changed = files;
+        report.selection = Some(selection_label(
+            format!("changed since {reference}"),
+            &report.packages,
+        ));
+    } else if !cli.related.is_empty() {
+        let files = cli
+            .related
+            .iter()
+            .map(|file| file.strip_prefix("./").unwrap_or(file).to_string())
+            .collect::<Vec<_>>();
+        report.packages = packages_for(&root, &files)?;
+        report.selection = Some(selection_label("related files", &report.packages));
+        report.related = files;
+    } else if cli.last_failed {
+        let packages = last_failed_packages(&root);
+        let source = if packages.is_empty() {
+            "last failed (no packages recorded)"
+        } else {
+            "last failed"
+        };
+        report.selection = Some(selection_label(source, &packages));
+        report.packages = packages;
     }
 
     if cli.list {
@@ -155,19 +192,27 @@ fn run() -> Result<()> {
         let started = Instant::now();
 
         match check.as_str() {
-            "cpd" | "fmt" | "clippy" => match run_check(&root, check) {
+            "cpd" | "fmt" | "clippy" => match run_check(&root, check, cli.changed.as_deref()) {
                 Ok(output) => {
                     let duration = started.elapsed().as_millis();
-                    report.steps.push(if output.success() {
-                        Step::passed(check.clone(), output.exit_code, duration)
+                    let summary = if check == "cpd" {
+                        cpd_summary(&output.stdout)
                     } else {
-                        Step::failed(
+                        None
+                    };
+
+                    if output.success() {
+                        let mut step = Step::passed(check.clone(), output.exit_code, duration);
+                        step.detail = summary;
+                        report.steps.push(step);
+                    } else {
+                        report.steps.push(Step::failed(
                             check.clone(),
                             output.exit_code,
-                            failure_detail(&output),
+                            summary.unwrap_or_else(|| failure_detail(&output)),
                             duration,
-                        )
-                    });
+                        ));
+                    }
                 }
                 Err(error) => report.steps.push(Step::error(
                     check.clone(),
@@ -183,13 +228,35 @@ fn run() -> Result<()> {
         }
     }
 
+    if let Err(error) = update_last_failed(&root, &report) {
+        eprintln!("crucible: could not record last-failed state: {error}");
+    }
+
     print!("{}", report.render(format));
     std::process::exit(report.exit_code());
 }
 
-fn run_check(root: &Path, check: &str) -> Result<CommandOutput> {
+fn selection_label(source: impl Into<String>, packages: &[String]) -> String {
+    let source = source.into();
+
+    if packages.is_empty() {
+        format!("{source}; whole workspace")
+    } else {
+        source
+    }
+}
+
+fn update_last_failed(root: &Path, report: &Report) -> Result<()> {
+    if report.exit_code() == 0 {
+        clear_last_failed(root)
+    } else {
+        record_last_failed(root, &report.packages)
+    }
+}
+
+fn run_check(root: &Path, check: &str, changed: Option<&str>) -> Result<CommandOutput> {
     match check {
-        "cpd" => cargo_cpd(root),
+        "cpd" => cargo_cpd(root, changed),
         "fmt" => cargo_fmt(root),
         "clippy" => cargo_clippy(root),
         other => anyhow::bail!("unknown check `{other}`; supported: cpd, fmt, clippy"),
@@ -287,5 +354,28 @@ tests::agent_escapes_a_test_name: test
 
         let dirty = Cli::try_parse_from(["cargo-crucible", "--dirty"]).expect("dirty");
         assert_eq!(Some("HEAD".to_string()), dirty.changed);
+    }
+
+    #[test]
+    fn related_and_last_failed_select_without_changed() {
+        let related = Cli::try_parse_from([
+            "cargo-crucible",
+            "--related",
+            "src/lib.rs,crates/a/src/lib.rs",
+        ])
+        .expect("related");
+        assert_eq!(
+            vec!["src/lib.rs".to_string(), "crates/a/src/lib.rs".to_string()],
+            related.related
+        );
+
+        let last_failed =
+            Cli::try_parse_from(["cargo-crucible", "--last-failed"]).expect("last failed");
+        assert!(last_failed.last_failed);
+
+        assert!(
+            Cli::try_parse_from(["cargo-crucible", "--changed", "--related", "src/lib.rs"])
+                .is_err()
+        );
     }
 }

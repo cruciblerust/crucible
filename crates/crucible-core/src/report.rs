@@ -111,8 +111,12 @@ impl Step {
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<String>,
     pub steps: Vec<Step>,
@@ -122,7 +126,9 @@ impl Report {
     pub fn new(command: impl Into<String>) -> Self {
         Self {
             command: command.into(),
+            selection: None,
             changed: Vec::new(),
+            related: Vec::new(),
             packages: Vec::new(),
             steps: Vec::new(),
         }
@@ -163,8 +169,16 @@ impl Report {
 
         let _ = writeln!(out, "crucible: {}", self.command);
 
+        if let Some(selection) = &self.selection {
+            let _ = writeln!(out, "selection: {selection}");
+        }
+
         if !self.changed.is_empty() {
             let _ = writeln!(out, "changed: {} file(s)", self.changed.len());
+        }
+
+        if !self.related.is_empty() {
+            let _ = writeln!(out, "related: {} file(s)", self.related.len());
         }
 
         if !self.packages.is_empty() {
@@ -230,11 +244,27 @@ impl Report {
         let _ = writeln!(out);
         let _ = writeln!(out, "**Status:** {}", self.status_word());
 
+        if let Some(selection) = &self.selection {
+            let _ = writeln!(out, "- **Selection:** {selection}");
+        }
+
         if !self.changed.is_empty() {
             let _ = writeln!(
                 out,
                 "- **Changed files:** {}",
                 self.changed
+                    .iter()
+                    .map(|file| format!("`{file}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+
+        if !self.related.is_empty() {
+            let _ = writeln!(
+                out,
+                "- **Related files:** {}",
+                self.related
                     .iter()
                     .map(|file| format!("`{file}`"))
                     .collect::<Vec<_>>()
@@ -466,7 +496,9 @@ impl Report {
                 "results": results,
                 "properties": {
                     "command": &self.command,
+                    "selection": &self.selection,
                     "changed": &self.changed,
+                    "related": &self.related,
                     "packages": &self.packages,
                     "summary": self.summary()
                 }
@@ -493,7 +525,9 @@ impl Report {
             "type": "run",
             "version": 1,
             "command": &self.command,
+            "selection": &self.selection,
             "changed": &self.changed,
+            "related": &self.related,
             "packages": &self.packages
         });
         let _ = writeln!(
