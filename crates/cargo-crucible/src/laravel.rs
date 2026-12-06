@@ -98,9 +98,16 @@ struct Index {
     resources: Vec<Resource>,
     registered_route_paths: Vec<String>,
     views: Vec<ViewRef>,
+    commands: Vec<Command>,
 }
 
 struct ViewRef {
+    name: String,
+    file: PathBuf,
+    line: usize,
+}
+
+struct Command {
     name: String,
     file: PathBuf,
     line: usize,
@@ -139,6 +146,7 @@ impl Index {
             resources: Vec::new(),
             registered_route_paths: Vec::new(),
             views: Vec::new(),
+            commands: Vec::new(),
         };
         collector.visit_file(file);
 
@@ -148,6 +156,7 @@ impl Index {
         self.registered_route_paths
             .extend(collector.registered_route_paths);
         self.views.extend(collector.views);
+        self.commands.extend(collector.commands);
     }
 
     fn check(&self) -> Vec<Finding> {
@@ -195,6 +204,26 @@ impl Index {
                     line: route.line,
                     message: format!("route handler `{handler}` is not a function in this project"),
                 });
+            }
+        }
+
+        let mut seen_commands: BTreeMap<&str, (PathBuf, usize)> = BTreeMap::new();
+
+        for command in &self.commands {
+            if let Some((first_file, first_line)) = seen_commands.get(command.name.as_str()) {
+                findings.push(Finding {
+                    rule: "duplicate-command",
+                    file: command.file.clone(),
+                    line: command.line,
+                    message: format!(
+                        "duplicate command `{}`; first at {}:{}",
+                        command.name,
+                        first_file.display(),
+                        first_line
+                    ),
+                });
+            } else {
+                seen_commands.insert(&command.name, (command.file.clone(), command.line));
             }
         }
 
@@ -269,6 +298,7 @@ struct Collector<'a> {
     resources: Vec<Resource>,
     registered_route_paths: Vec<String>,
     views: Vec<ViewRef>,
+    commands: Vec<Command>,
 }
 
 impl<'ast> Visit<'ast> for Collector<'_> {
@@ -283,13 +313,25 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
+        let line = node.sig.ident.span().start().line;
+
         self.functions.push(Function {
             name: node.sig.ident.to_string(),
             module: self.module.clone(),
             public: matches!(node.vis, syn::Visibility::Public(_)),
             file: self.file.to_path_buf(),
-            line: node.sig.ident.span().start().line,
+            line,
         });
+
+        for attribute in &node.attrs {
+            if let Some(name) = command_name(attribute) {
+                self.commands.push(Command {
+                    name,
+                    file: self.file.to_path_buf(),
+                    line,
+                });
+            }
+        }
 
         visit::visit_item_fn(self, node);
     }
@@ -312,20 +354,19 @@ impl<'ast> Visit<'ast> for Collector<'_> {
 
         if is_route_receiver(&node.receiver)
             && is_http_method(&method)
-            && let Some(Expr::Path(handler)) = node.args.iter().nth(1)
+            && let Some(second) = node.args.get(1)
         {
-            let uri = node.args.first().and_then(|argument| match argument {
-                Expr::Lit(literal) => match &literal.lit {
-                    Lit::Str(value) => Some(value.value()),
-                    _ => None,
-                },
+            // An inline closure is a real route but has no path to resolve.
+            let handler = match second {
+                Expr::Path(handler) => Some(path_string(&handler.path)),
                 _ => None,
-            });
+            };
+            let uri = node.args.first().and_then(string_literal);
 
             self.routes.push(Route {
                 method: method.clone(),
                 uri,
-                handler: Some(path_string(&handler.path)),
+                handler,
                 module: self.module.clone(),
                 file: self.file.to_path_buf(),
                 line: node.span().start().line,
@@ -403,6 +444,29 @@ impl<'ast> Visit<'ast> for Collector<'_> {
     }
 }
 
+/// The name in a `#[command("posts:publish")]` attribute. Command structs use
+/// the attribute on an `impl` block and are registered explicitly, so only the
+/// literal function form is read here.
+fn command_name(attribute: &syn::Attribute) -> Option<String> {
+    let is_command = attribute
+        .path()
+        .segments
+        .last()
+        .map(|segment| segment.ident == "command")
+        .unwrap_or(false);
+
+    if !is_command {
+        return None;
+    }
+
+    match &attribute.meta {
+        syn::Meta::List(list) => syn::parse2::<syn::LitStr>(list.tokens.clone())
+            .ok()
+            .map(|name| name.value()),
+        _ => None,
+    }
+}
+
 fn string_literal(expression: &Expr) -> Option<String> {
     match expression {
         Expr::Lit(literal) => match &literal.lit {
@@ -472,7 +536,11 @@ fn normalize_uri(uri: &str) -> String {
 }
 
 fn handler_matches(handler: &str, function: &Function) -> bool {
-    let segments = handler.split("::").map(str::to_string).collect::<Vec<_>>();
+    let segments = handler
+        .split("::")
+        .filter(|segment| !matches!(*segment, "crate" | "self"))
+        .map(str::to_string)
+        .collect::<Vec<_>>();
     let Some(name) = segments.last() else {
         return false;
     };
@@ -986,6 +1054,93 @@ mod tests {
             findings
                 .iter()
                 .any(|finding| finding.rule == "duplicate-route")
+        );
+    }
+
+    #[test]
+    fn an_inline_route_handler_is_a_route_without_a_path() {
+        let findings = findings(
+            r#"
+            async fn handler() {}
+            fn routes(route: &mut Router) {
+                route.get("/status", || async { "ok" });
+                route.get("/status", handler);
+            }
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-route")
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "route-handler")
+        );
+    }
+
+    #[test]
+    fn a_crate_qualified_handler_resolves() {
+        let findings = findings(
+            r#"
+            mod http {
+                pub mod handlers {
+                    pub mod users {
+                        pub async fn show() {}
+                    }
+                }
+            }
+
+            fn routes(route: &mut Router) {
+                route.get("/users", crate::http::handlers::users::show);
+            }
+            "#,
+        );
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "route-handler")
+        );
+    }
+
+    #[test]
+    fn two_commands_with_the_same_name_are_a_finding() {
+        let findings = findings(
+            r#"
+            #[command("posts:publish")]
+            async fn publish_one() {}
+
+            #[command("posts:publish")]
+            async fn publish_two() {}
+            "#,
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-command")
+        );
+    }
+
+    #[test]
+    fn distinct_commands_are_not_a_finding() {
+        let findings = findings(
+            r#"
+            #[command("posts:publish")]
+            async fn publish() {}
+
+            #[command("posts:prune")]
+            async fn prune() {}
+            "#,
+        );
+
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "duplicate-command")
         );
     }
 

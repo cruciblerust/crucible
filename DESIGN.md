@@ -197,14 +197,16 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 ### D-017: the Laravel check is the first in-process syntax pass
 
 `--check laravel` is the seed of the framework-aware engine. It uses `syn` to index the project
-and requires a `laravel-rust` dependency. Today it checks seven things: a route handler that is
+and requires a `laravel-rust` dependency. Today it checks eight things: a route handler that is
 not a function in the project, a `METHOD /uri` registered twice (parameter names are normalized,
 and `any` conflicts with every method), a `.rs` file under `src/` that no
 `mod` line reaches, a public CRUD handler in `http::handlers` that no route or `resource!`
 registers, a route file whose `routes` function no `app.routes(...)` call registers, a template
 route string (`route("module::handler")`) that does not resolve to a function, and a `view("name")`
-string with no matching file under `resources/views`. Handler references are matched by module
-suffix, not just the last path segment. `route.view` and `route.inertia` register a GET route with
+string with no matching file under `resources/views`, and two `#[command("name")]` functions with
+the same command name. Handler references are matched by module suffix, not just the last path
+segment; a leading `crate::` or `self::` is ignored, and an inline closure is a route with no
+handler to resolve. `route.view` and `route.inertia` register a GET route with
 no handler, so duplicate detection sees them and the handler rule does not ask for one.
 Findings fail the step and go into the same report. For a project with `laravel-rust` and the
 standard `src/app.rs`, the pass is the default when `--check` is omitted; no external tool is

@@ -153,7 +153,8 @@ replace Clippy, and it needs the project to depend on `laravel-rust`. It current
 - a public CRUD handler in `http::handlers` that no route or `resource!` registers;
 - a route file whose `routes` function no `app.routes(...)` call registers;
 - a `route("module::handler")` string in a template that does not resolve to a function;
-- a `view("name")` string with no matching file under `resources/views`.
+- a `view("name")` string with no matching file under `resources/views`;
+- two `#[command("name")]` functions with the same command name.
 
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.
