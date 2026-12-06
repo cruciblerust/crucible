@@ -1,0 +1,191 @@
+# Crucible for Rust — Manual
+
+**Status:** prototype, `0.1.0`. This manual describes what the binary does today, and marks
+the next decisions separately. It is the document the website renders.
+
+## 1. What Crucible is
+
+Rust already has a test harness: `#[test]` and Cargo/libtest, plus `cargo nextest`, doctests,
+`rstest`, `proptest`, `insta` and Laravel for Rust's `#[laravel::test]`. Crucible does not
+replace that harness.
+
+Crucible is the loop around it:
+
+- run the tests the change affects, not the whole workspace;
+- run the checks that belong to the change;
+- fold every outcome into one deterministic report and one exit code;
+- speak a format an agent can read without spending its context.
+
+The same method as Crucible PHP: orchestrate the real thing, declare a foreign harness, and
+when uncertain, run more rather than silently select less.
+
+## 2. Requirements and install
+
+- Rust 1.85 or newer, with `cargo` on `PATH`.
+- Git, for `--changed`. Without it, the run selects the whole workspace.
+- `cargo-cpd` (optional), for `--check cpd`.
+
+From a checkout:
+
+```bash
+cargo install --path crates/cargo-crucible
+```
+
+From the published repository:
+
+```bash
+cargo install --git https://github.com/cruciblerust/crucible cargo-crucible
+```
+
+Both install the `cargo-crucible` binary, so Cargo exposes it as `cargo crucible`.
+
+## 3. The loop
+
+```bash
+cargo crucible
+cargo crucible --changed
+cargo crucible --changed --format agent
+cargo crucible --changed --check cpd
+cargo crucible --list
+```
+
+The first command runs the whole workspace. `--changed` narrows to the packages touched by
+files changed since `HEAD` (staged, unstaged and untracked, with `target/` left out). The report
+names the files and packages it selected before the steps.
+
+## 4. Selection
+
+Selection is deliberately coarse in `0.1.0`: a changed file maps to the Cargo package whose
+directory contains it, using `cargo metadata`. The runner passes `-p <package>` to
+`cargo test`.
+
+- A change under `crates/foo` selects `foo` only.
+- A changed workspace `Cargo.toml` or `Cargo.lock` at the root selects no package, so the whole
+  workspace runs.
+- A file outside every package also runs the whole workspace.
+- `target/` is ignored even when a project's `.gitignore` does not cover it.
+
+No file is ever passed to `cargo test` as a name filter. Cargo would silently match nothing,
+which is the false green this project exists to avoid.
+
+## 5. Checks
+
+`--check cpd` runs `cargo cpd --format json` after the tests and adds a step to the same report.
+A missing `cargo-cpd` is a failed step, not a silent pass. The check is opt-in.
+
+The design allows more checks later (`clippy`, `fmt`, a Laravel check) without changing the
+report shape. Until they exist, the manual does not claim them.
+
+## 6. Reports
+
+One `Report` is rendered three ways:
+
+| Format | For | Shape |
+|---|---|---|
+| `human` | A person | A heading, the selection, each step with its detail, one result line |
+| `agent` | An agent | One line per step plus one summary, with escaped detail |
+| `json` | A tool | The same report as a JSON document |
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| `0` | Every step passed |
+| `1` | A step failed |
+| `2` | The run could not proceed: metadata, git, or an invocation error |
+
+An agent step looks like:
+
+```text
+STEP name=tests outcome=pass exit=0 duration_ms=143
+STEP name=cpd outcome=fail exit=1 duration_ms=98 detail="a clone at src/cart.rs:41"
+SUMMARY status=failed steps=2 failed=1 errored=0
+```
+
+The JSON form carries the command, the selected files and packages, and the steps with their
+outcome, exit code, duration and optional detail.
+
+## 7. Laravel for Rust
+
+Laravel for Rust already has a test shape:
+
+- `#[laravel::test]` on a test function;
+- an optional `Application` parameter, which gives the test a fresh application;
+- `app = factory` to choose how that application is built;
+- `laravel::testing::prelude`, including in-process HTTP requests and assertions;
+- isolated services, database refresh, fakes and time travel, configured in `src/testing.rs`.
+
+Today those tests run under `cargo test`, so `cargo crucible` already runs them. The
+framework-aware adapter is the next decision: it will recognise the macro and the application
+parameter, label unit versus application tests, and preserve the environment and database
+lifecycle the framework provides.
+
+What Crucible will not do:
+
+- shadow `#[test]` or `#[laravel::test]`;
+- replace the framework's harness or its testing prelude;
+- infer a framework. The adapter is a separate crate and a declared dependency.
+
+## 8. Adapters, not dialects
+
+PHP Crucible's dialects differ in how a test is written (Pest, PHPUnit, inline). Rust's split is
+different: it is the harness and the macro family.
+
+| Family | Examples | Crucible's role |
+|---|---|---|
+| Native | `#[test]`, `#[should_panic]`, `#[ignore]`, doctests | Orchestrate Cargo/libtest |
+| Framework | `#[laravel::test]`, `Application`, `app = factory` | Adapter; the framework keeps the macro |
+| Composition | `rstest`, `proptest`, `insta`, `tokio::test` | Let them compose inside a test; report the outcome |
+| Orchestrated | A suite with its own binary or harness | Run the real binary and fold its result |
+
+There is no Rust Pest dialect planned. Rust tests are functions; a new functional vocabulary
+would sit on top of a macro system that already has one, and it would not be drop-in with
+`#[test]`.
+
+## 9. Design record
+
+The decisions live in `DESIGN.md`:
+
+- **D-001** — the engine is the loop, not a second Rust test harness.
+- **D-002** — selection starts at the package, then narrows.
+- **D-003** — checks are steps in the same report.
+- **D-004** — human, agent and JSON, 0/1/2.
+- **D-005** — the core is framework-agnostic.
+- **D-006** — the site and its documents live in this repository.
+
+## 10. Current limits and next decisions
+
+Not in `0.1.0`:
+
+- `cargo nextest` integration (the machine-readable execution contract);
+- the Laravel for Rust adapter;
+- clippy and fmt as checks;
+- JUnit, NDJSON and other report writers;
+- test-level impact selection (the package is the unit);
+- a custom harness or a `#[crucible::test]` dialect.
+
+Those are decisions, not accidental omissions. The package-level selection is honest until a
+dep-info or test-level measurement says otherwise.
+
+## 11. Development
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+The workspace:
+
+```text
+crates/crucible-core   selection, reports, command runner
+crates/cargo-crucible  the cargo subcommand
+```
+
+The tests cover the report formats and exit codes, the changed-file to package mapping, the
+workspace-file case, `--list` parsing and the cargo subcommand argument handling.
+
+## 12. License
+
+MIT. The Crucible name and logo are trademarks of Luciano Federico Pereira and are not covered
+by the licence.

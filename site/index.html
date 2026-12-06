@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script>
+document.documentElement.classList.add('js');
+setTimeout(function () { document.body && document.body.classList.add('loaded'); }, 1500);
+</script>
+<meta name="color-scheme" content="light dark" />
+<title>Crucible for Rust — one agent-first loop over the real test harness</title>
+<meta name="author" content="Luciano Federico Pereira" />
+<meta name="description" content="One loop over the real Rust test harness: run what changed, fold in cargo cpd, and get one report and one exit code. Laravel for Rust's #[laravel::test] stays the framework's." />
+<meta name="robots" content="index, follow" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Crucible for Rust" />
+<meta property="og:title" content="Crucible for Rust" />
+<meta property="og:description" content="Run what changed, fold in the checks, one report and one exit code — over cargo test and Laravel for Rust's own test shape." />
+<meta name="twitter:card" content="summary" />
+<meta name="theme-color" content="#faf8f1" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)" />
+<link rel="icon" href="assets/crucible.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="assets/site.css" />
+<link rel="stylesheet" href="assets/palettes.css" />
+<link rel="stylesheet" href="assets/rust.css" />
+</head>
+<body>
+
+<svg style="position:absolute; width:0; height:0; overflow:hidden" aria-hidden="true">
+  <symbol id="icon-search" viewBox="0 0 24 24">
+    <circle cx="11" cy="11" r="7" />
+    <path d="M20 20 16 16" />
+  </symbol>
+  <symbol id="icon-chevron-up" viewBox="0 0 24 24">
+    <path d="M5 15 12 8 19 15" />
+  </symbol>
+</svg>
+
+<a class="skip-link" href="#main-content">Skip to content</a>
+
+<div class="shell">
+
+<nav class="nav" aria-label="Primary">
+  <div class="wrap">
+    <a class="brand notranslate" href="#top">Crucible <span class="badge">Rust</span></a>
+    <div class="links" id="nav-links">
+      <a class="link" href="#loop">The loop</a>
+      <a class="link" href="#reports">Reports</a>
+      <a class="link" href="#laravel">Laravel for Rust</a>
+      <a class="link" href="#start">Install</a>
+      <a class="link" href="docs.html#/MANUAL">Manual</a>
+      <a class="link" href="https://github.com/cruciblerust/crucible">GitHub</a>
+    </div>
+    <button type="button" class="search-trigger" id="search-trigger" aria-haspopup="dialog" aria-label="Search or jump to&hellip;">
+      <svg class="search-trigger-icon" aria-hidden="true"><use href="#icon-search"/></svg>
+      <span class="search-trigger-label">Search</span>
+      <kbd class="search-kbd">S</kbd>
+    </button>
+    <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="nav-links" aria-label="Toggle menu">
+      <span class="nav-toggle-bar"></span>
+      <span class="nav-toggle-bar"></span>
+      <span class="nav-toggle-bar"></span>
+    </button>
+  </div>
+</nav>
+
+<dialog class="search-modal" id="search-modal" aria-label="Search or jump to">
+  <div class="search-input-wrap">
+    <svg aria-hidden="true"><use href="#icon-search"/></svg>
+    <input type="search" id="search-input" placeholder="Search or jump to&hellip;" autocomplete="off" aria-controls="search-results" aria-expanded="false" role="combobox" />
+  </div>
+  <ul class="search-results" id="search-results" role="listbox"></ul>
+</dialog>
+
+<main id="main-content">
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <div class="hero-inner">
+      <div class="hero-text">
+        <h1 class="notranslate">Crucible <span class="accent">for Rust</span></h1>
+        <p class="tagline">
+          One agent-first loop over the real Rust test harness. Run what changed, fold the
+          checks into the same run, and get one report and one exit code. Laravel for Rust's
+          <code class="inline">#[laravel::test]</code> stays the framework's.
+        </p>
+        <div class="badges notranslate">
+          <span class="badge">Rust 1.85+</span>
+          <span class="badge">cargo subcommand</span>
+          <span class="badge">code: MIT</span>
+        </div>
+        <div class="cta">
+          <a class="btn btn--primary" href="docs.html#/MANUAL">Read the manual</a>
+          <a class="btn btn--ghost" href="#start">Install</a>
+          <a class="btn btn--ghost" href="https://github.com/cruciblerust/crucible">GitHub</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section id="loop">
+  <div class="wrap">
+    <div class="eyebrow">The loop</div>
+    <h2>Run what changed, not the whole world</h2>
+    <p class="section-lead">
+      Cargo already compiles, discovers and runs the tests. Crucible adds the loop an agent
+      actually needs: select the packages a change touches, run the real harness, fold the
+      checks in, and answer with one report.
+    </p>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Changed packages</h3>
+        <p>A changed file maps to the Cargo package that contains it. A workspace change runs
+        the whole workspace — never silently less.</p>
+      </div>
+      <div class="card">
+        <h3>Checks in the same report</h3>
+        <p><code class="inline">--check cpd</code> runs <code class="inline">cargo cpd</code>
+        and adds its verdict beside the tests. A missing check is a failed step, not a green
+        run.</p>
+      </div>
+      <div class="card">
+        <h3>One report</h3>
+        <p>Human, agent and JSON formats over the same data. Exit <code class="inline">0</code>
+        passed, <code class="inline">1</code> a step failed, <code class="inline">2</code> the
+        run could not proceed.</p>
+      </div>
+      <div class="card">
+        <h3>No second harness</h3>
+        <p><code class="inline">#[test]</code>, <code class="inline">#[tokio::test]</code>,
+        <code class="inline">#[rstest]</code>, <code class="inline">proptest</code>,
+        <code class="inline">insta</code> and <code class="inline">#[laravel::test]</code> stay
+        what they are. Crucible orchestrates them.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="reports">
+  <div class="wrap">
+    <div class="eyebrow">Reports</div>
+    <h2>One report, three audiences</h2>
+    <p class="section-lead">
+      The same steps, the same exit code, the same facts. A person reads the human view; an
+      agent reads one line per step; a tool reads JSON.
+    </p>
+
+    <div class="two-col">
+      <div>
+        <h3 class="notranslate">Agent</h3>
+<pre class="terminal notranslate"><code>STEP name=tests outcome=pass exit=0 duration_ms=143
+STEP name=cpd outcome=fail exit=1 duration_ms=98 detail="a clone at src/cart.rs:41"
+SUMMARY status=failed steps=2 failed=1 errored=0</code></pre>
+      </div>
+      <div>
+        <h3 class="notranslate">Human</h3>
+<pre class="terminal notranslate"><code>crucible: cargo crucible
+changed: 2 file(s)
+packages: cart
+
+PASS tests (passed, 143 ms, exit 0)
+FAIL cpd (failed, 98 ms, exit 1)
+  a clone at src/cart.rs:41
+
+result: status=failed steps=2 failed=1 errored=0</code></pre>
+      </div>
+    </div>
+
+    <table class="compare-table">
+      <thead>
+        <tr><th>Format</th><th>For</th><th>Shape</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code class="inline">human</code></td><td>A person</td><td>Steps, details, one result line</td></tr>
+        <tr><td><code class="inline">agent</code></td><td>An agent</td><td>One line per step, escaped detail, one summary</td></tr>
+        <tr><td><code class="inline">json</code></td><td>A tool</td><td>The same report as a JSON document</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="laravel">
+  <div class="wrap">
+    <div class="eyebrow">Laravel for Rust</div>
+    <h2>The framework keeps its test shape</h2>
+    <p class="section-lead">
+      Laravel for Rust ships <code class="inline">#[laravel::test]</code>, an optional
+      <code class="inline">Application</code>, <code class="inline">app = factory</code>, the
+      testing prelude, in-process HTTP assertions, database refresh, fakes and time travel.
+      Crucible does not replace that macro or its harness.
+    </p>
+
+<pre class="terminal notranslate"><code>use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn posts_are_listed(app: Application) {
+    app.get(&quot;/posts&quot;).await.assert_ok().assert_see(&quot;Posts&quot;);
+}</code></pre>
+
+    <p>
+      Today those tests run under <code class="inline">cargo test</code> like any other test, so
+      <code class="inline">cargo crucible</code> already runs them. The framework-aware adapter
+      — labels, the testing environment, database refresh, the prelude — is the next decision,
+      not a claim about the current binary.
+    </p>
+  </div>
+</section>
+
+<section id="design">
+  <div class="wrap">
+    <div class="eyebrow">The shape</div>
+    <h2>Decisions, not a second framework</h2>
+    <p class="section-lead">
+      The Rust project follows the same method as Crucible PHP: orchestrate the real thing,
+      declare a foreign harness, and run more when uncertain.
+    </p>
+
+    <ol class="decision-list">
+      <li><strong>D-001</strong> — the engine is the loop, not a second Rust test harness.</li>
+      <li><strong>D-002</strong> — selection starts at the package; a workspace change runs all.</li>
+      <li><strong>D-003</strong> — checks are steps in the same report.</li>
+      <li><strong>D-004</strong> — human, agent and JSON, with 0/1/2 exit codes.</li>
+      <li><strong>D-005</strong> — the core is framework-agnostic; Laravel is an adapter.</li>
+      <li><strong>D-006</strong> — the site and its documents live in this repository.</li>
+    </ol>
+
+    <p><a class="btn btn--ghost" href="docs.html#/DESIGN">Read the design record</a></p>
+  </div>
+</section>
+
+<section id="start">
+  <div class="wrap">
+    <div class="eyebrow">Start</div>
+    <h2>Install, then run the loop</h2>
+
+<pre class="terminal notranslate"><code><span class="prompt">$</span> cargo install --path crates/cargo-crucible
+
+<span class="prompt">$</span> cargo crucible --changed
+<span class="prompt">$</span> cargo crucible --changed --format agent
+<span class="prompt">$</span> cargo crucible --changed --check cpd
+<span class="prompt">$</span> cargo crucible --list</code></pre>
+
+    <p class="muted">
+      From a published clone, <code class="inline">cargo install --git
+      https://github.com/cruciblerust/crucible cargo-crucible</code> is the same install.
+      <code class="inline">--check cpd</code> needs
+      <code class="inline">cargo-cpd</code> installed.
+    </p>
+  </div>
+</section>
+
+<section id="status">
+  <div class="wrap">
+    <div class="eyebrow">Status</div>
+    <h2>A working prototype, honestly scoped</h2>
+    <div class="two-col">
+      <div>
+        <h3>Works now</h3>
+        <ul class="status-list">
+          <li>Run the real <code class="inline">cargo test</code> and report it</li>
+          <li><code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--check cpd</code></li>
+          <li>Human, agent and JSON formats; 0/1/2 exit codes</li>
+          <li>Package selection from git and <code class="inline">cargo metadata</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Next decisions</h3>
+        <ul class="status-list">
+          <li><code class="inline">cargo nextest</code> as the execution contract</li>
+          <li>The <code class="inline">crucible-laravel</code> adapter</li>
+          <li>clippy and fmt as checks beside cpd</li>
+          <li>JUnit/NDJSON report writers</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+</div><!-- /.shell -->
+
+<footer>
+  <div class="wrap">
+    <p>
+      <a href="https://github.com/cruciblerust/crucible">GitHub</a> ·
+      <a href="docs.html#/MANUAL">Manual</a> ·
+      <a href="docs.html#/DESIGN">Design</a> ·
+      <a href="docs.html#/RELEASE">Released</a> ·
+      <a href="https://opencollective.com/crucible-free-software">Support</a> ·
+      <a href="https://github.com/cruciblerust/crucible/blob/main/LICENSE">License</a>
+    </p>
+    <p class="muted">
+      Crucible for Rust · by
+      <a href="https://github.com/lucianofedericopereira">Luciano Federico Pereira</a>.
+      The code is MIT; the name and logo are not covered by it.
+    </p>
+  </div>
+</footer>
+
+<button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top">
+  <svg aria-hidden="true"><use href="#icon-chevron-up"/></svg>
+</button>
+
+<script src="assets/site.js"></script>
+</body>
+</html>

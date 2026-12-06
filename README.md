@@ -2,6 +2,10 @@
 
 **One agent-first loop over the real Rust test harness.**
 
+Site: [cruciblerust.github.io/crucible](https://cruciblerust.github.io/crucible/) ·
+Docs: [the manual](https://cruciblerust.github.io/crucible/docs.html#/MANUAL) ·
+[DESIGN.md](DESIGN.md) · [MANUAL.md](MANUAL.md) · [HELP.md](HELP.md)
+
 Laravel for Rust already has its own test shape: `#[laravel::test]`, an optional
 `Application`, `app = factory`, the testing prelude, HTTP assertions, database
 refresh, fakes and time travel. It runs under `cargo test` and `cargo nextest`,

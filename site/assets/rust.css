@@ -1,0 +1,115 @@
+/* Crucible for Rust — a small layer on the shared site.css.
+ * No mascot: the wordmark and the code are the identity. */
+
+:root {
+  --rust: #b7410e;
+}
+
+.hero h1 {
+  font-size: clamp(2.6rem, 6vw, 4.6rem);
+  line-height: 1.02;
+  margin: 0 0 18px;
+}
+
+.hero h1 .accent {
+  color: var(--rust);
+}
+
+.hero .tagline {
+  max-width: 46rem;
+  margin: 0 auto 26px;
+  text-align: center;
+}
+
+.hero .badges,
+.hero .cta {
+  justify-content: center;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem;
+  margin-top: 2rem;
+}
+
+.card {
+  border: 1px solid var(--border, #d9d2c5);
+  border-radius: 12px;
+  padding: 1.3rem 1.4rem;
+  background: var(--bg-subtle, #fffdf8);
+}
+
+.card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.card p {
+  margin: 0;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2rem;
+  align-items: start;
+  margin-top: 2rem;
+}
+
+.two-col h3 {
+  margin-top: 0;
+}
+
+.terminal {
+  margin: 1rem 0;
+  padding: 1.1rem 1.25rem;
+  overflow-x: auto;
+  border-radius: 12px;
+  background: #161615;
+  color: #f5f1e6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.terminal code {
+  white-space: pre;
+}
+
+.prompt {
+  color: #f17510;
+}
+
+.decision-list {
+  margin: 2rem 0;
+  padding-left: 1.4rem;
+}
+
+.decision-list li {
+  margin: 0.55rem 0;
+}
+
+.status-list {
+  margin: 0.75rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.status-list li {
+  margin: 0.45rem 0;
+}
+
+.compare-table {
+  margin-top: 2rem;
+}
+
+.compare-table td:first-child,
+.compare-table th:first-child {
+  white-space: nowrap;
+}
+
+@media (max-width: 800px) {
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+}

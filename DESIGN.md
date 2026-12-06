@@ -62,3 +62,11 @@ could not proceed (metadata, git, or a broken invocation).
 
 The binary works against any Cargo project. The Laravel for Rust adapter is a
 separate crate and a separate decision; the core never depends on the framework.
+
+### D-006: the site and its documents live in this repository
+
+The website is `site/` in the same repository as the engine. `site/docs.html` reads the
+Markdown from this repository's raw files (`README.md`, `MANUAL.md`, `HELP.md`, `DESIGN.md`,
+`RELEASE.md`): one copy of each, checked beside the code, with no separate website repository
+to drift. The Pages workflow publishes `site/`; a document edit is live on the next page load.
+

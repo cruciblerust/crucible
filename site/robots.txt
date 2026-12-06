@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://cruciblerust.github.io/crucible/sitemap.xml
