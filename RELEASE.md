@@ -7,7 +7,7 @@ The first release: one agent-first loop for Laravel for Rust.
 - One crate, `cargo-crucible`, and the `cargo crucible` subcommand. It depends on
   `laravel-rust` 0.2 and requires Rust 1.99.
 - `cargo crucible` runs the real test harness and adds the in-process Laravel pass when the
-  project depends on `laravel-rust`.
+  project depends on `laravel-rust` and has the standard `src/app.rs`.
 - The Laravel pass uses `syn` to report a route handler that is not a function, a `METHOD /uri`
   registered twice, and a `.rs` file under `src/` that no `mod` line reaches.
 - `--changed[=<ref>]`, `--dirty`, `--related`, `--last-failed`; package-level selection from git
@@ -25,7 +25,7 @@ The first release: one agent-first loop for Laravel for Rust.
   linked `laravel::Application`; missing optional tools are `SKIP`.
 - `--watch` re-runs when tracked or untracked files change; `target/` and `.git/` are ignored.
 - Exit codes: `0` all steps passed, `1` a step failed, `2` the run could not proceed.
-- Thirty-eight tests, fmt, clippy and the workspace suite are clean. `cargo publish --dry-run`
+- Thirty-nine tests, fmt, clippy and the workspace suite are clean. `cargo publish --dry-run`
   packages and verifies the crate.
 
 Not in this release:

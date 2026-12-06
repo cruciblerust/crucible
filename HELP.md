@@ -155,7 +155,7 @@ refuses `pdf`, because the PDF is a file, not a stream.
 
 ## Checks
 
-The Laravel pass is the default when the project depends on `laravel-rust`; the rest are
+The Laravel pass is the default when the project depends on `laravel-rust` and has the standard `src/app.rs`; the rest are
 opt-in. Checks run after the tests and add a step to the same report.
 
 | Check | Command |

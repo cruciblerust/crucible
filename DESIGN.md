@@ -200,8 +200,9 @@ the same boundary as cpd: the integration is a command and a report, not a secon
 and requires a `laravel-rust` dependency. Today it checks three things: a route handler that is
 not a function in the project, a `METHOD /uri` registered twice, and a `.rs` file under `src/`
 that no `mod` line reaches. Findings fail the step and go into the same report. For a project
-with `laravel-rust`, the pass is the default when `--check` is omitted; no external tool is
-required.
+with `laravel-rust` and the standard `src/app.rs`, the pass is the default when `--check` is
+omitted; no external tool is required. The entry point is what keeps this repository from being
+mistaken for an application, because the tool itself links `laravel-rust`.
 
 This is deliberately syntax-level. It is not a Clippy replacement, does not compile or expand
 macros, and does not claim type-aware framework analysis. The next rules — route registration,

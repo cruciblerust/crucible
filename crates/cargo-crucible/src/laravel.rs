@@ -62,6 +62,17 @@ pub fn analyze(root: &Path) -> Result<Vec<Finding>> {
     Ok(findings)
 }
 
+/// The default pass is for an application, not for this repository itself:
+/// both a framework dependency and the standard `src/app.rs` entry point must
+/// be present. An explicit `--check laravel` is less strict.
+pub fn is_laravel_app(root: &Path) -> Result<bool> {
+    if !root.join("src/app.rs").is_file() {
+        return Ok(false);
+    }
+
+    has_laravel_dependency(root)
+}
+
 pub fn has_laravel_dependency(root: &Path) -> Result<bool> {
     let metadata = MetadataCommand::new()
         .current_dir(root.to_path_buf())
@@ -442,6 +453,31 @@ mod tests {
                 .iter()
                 .any(|finding| finding.rule == "duplicate-route")
         );
+    }
+
+    #[test]
+    fn the_default_pass_needs_the_application_entry_point() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::write(
+            root.join("Cargo.toml"),
+            r#"[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+laravel-rust = "0.2"
+"#,
+        )
+        .expect("manifest");
+        fs::write(root.join("src/lib.rs"), "pub fn one() {}\n").expect("source");
+
+        assert!(!is_laravel_app(root).expect("not an app"));
+
+        fs::write(root.join("src/app.rs"), "pub fn app() {}\n").expect("app");
+        assert!(is_laravel_app(root).expect("app"));
     }
 
     #[test]

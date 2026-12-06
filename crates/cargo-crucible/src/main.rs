@@ -22,7 +22,7 @@ use checks::{CheckFormat, load as load_checks, summarize_crucible_json};
 use command::{CommandOutput, run_with_env};
 use cpd::summarize as cpd_summary;
 use doctor::diagnose;
-use laravel::{analyze as analyze_laravel, has_laravel_dependency};
+use laravel::{analyze as analyze_laravel, is_laravel_app};
 use report::{Finding, Format, Report, Step};
 use runner::{
     cargo_clippy, cargo_cpd, cargo_fmt, cargo_llvm_cov, cargo_mutants, cargo_nextest, cargo_test,
@@ -323,7 +323,7 @@ fn run_report(cli: &Cli, root: &Path) -> Result<Report> {
         }
     }
 
-    let checks = if cli.checks.is_empty() && has_laravel_dependency(root).unwrap_or(false) {
+    let checks = if cli.checks.is_empty() && is_laravel_app(root).unwrap_or(false) {
         vec!["laravel".to_string()]
     } else {
         cli.checks.clone()

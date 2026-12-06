@@ -62,8 +62,8 @@ files changed since `HEAD` (staged, unstaged and untracked, with `target/` left 
 `--dirty` is the same working-tree spelling; `--changed=<ref>` compares with a branch or commit
 instead. `--related` maps named files to packages; `--last-failed` reuses the packages of the
 last non-zero run. The report names the selection source, files, packages and executor before the
-steps. When the project depends on `laravel-rust`, the default also runs the `laravel` check; it
-needs no external tool.
+steps. When the project depends on `laravel-rust` and has `src/app.rs`, the default also runs
+the `laravel` check; it needs no external tool.
 
 ### Execution
 
@@ -115,7 +115,7 @@ which is the false green this project exists to avoid.
 ## 5. Checks
 
 Checks run after the tests and add a step to the same report. The Laravel pass is the default
-when the project depends on `laravel-rust`; the rest are opt-in:
+when the project depends on `laravel-rust` and has `src/app.rs`; the rest are opt-in:
 
 | Check | Command |
 |---|---|
