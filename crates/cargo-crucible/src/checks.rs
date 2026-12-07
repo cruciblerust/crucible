@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use cargo_metadata::MetadataCommand;
@@ -38,6 +38,8 @@ pub struct ExternalCheck {
     pub changed: bool,
     /// Seconds before the check is stopped; `None` means no limit.
     pub timeout: Option<u64>,
+    /// A directory relative to the root to run in; `None` runs in the root.
+    pub working_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +51,8 @@ struct CheckSpec {
     changed: bool,
     #[serde(default)]
     timeout: Option<u64>,
+    #[serde(default)]
+    working_dir: Option<String>,
 }
 
 /// Checks configured in Cargo metadata. Workspace metadata first, then the
@@ -60,16 +64,17 @@ pub fn load(root: &Path) -> Result<Vec<ExternalCheck>> {
         .exec()?;
 
     let mut checks = BTreeMap::new();
-    collect(&metadata.workspace_metadata, &mut checks, "workspace")?;
+    collect(root, &metadata.workspace_metadata, &mut checks, "workspace")?;
 
     if let Some(package) = metadata.root_package() {
-        collect(&package.metadata, &mut checks, "package")?;
+        collect(root, &package.metadata, &mut checks, "package")?;
     }
 
     Ok(checks.into_values().collect())
 }
 
 fn collect(
+    root: &Path,
     metadata: &serde_json::Value,
     checks: &mut BTreeMap<String, ExternalCheck>,
     scope: &str,
@@ -103,6 +108,11 @@ fn collect(
         let format = CheckFormat::parse(spec.format.as_deref().unwrap_or("exit"))
             .with_context(|| format!("configured check `{name}`"))?;
 
+        let working_dir = spec
+            .working_dir
+            .map(|directory| working_dir(root, name, &directory))
+            .transpose()?;
+
         checks.insert(
             name.clone(),
             ExternalCheck {
@@ -111,11 +121,35 @@ fn collect(
                 format,
                 changed: spec.changed,
                 timeout: spec.timeout,
+                working_dir,
             },
         );
     }
 
     Ok(())
+}
+
+/// A check's `working_dir`: relative to the root, inside it, and existing.
+/// Anything else is a configuration error rather than a run from the wrong place.
+fn working_dir(root: &Path, name: &str, directory: &str) -> Result<PathBuf> {
+    let path = Path::new(directory);
+
+    if path.is_absolute()
+        || path.has_root()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        bail!(
+            "configured check `{name}` has working_dir `{directory}`; use a directory inside the root, relative to it"
+        );
+    }
+
+    if !root.join(path).is_dir() {
+        bail!("configured check `{name}` has working_dir `{directory}`, which is not a directory");
+    }
+
+    Ok(path.to_path_buf())
 }
 
 #[derive(Debug, Deserialize)]
@@ -199,6 +233,7 @@ changed = true
                 format: CheckFormat::Exit,
                 changed: true,
                 timeout: None,
+                working_dir: None,
             }],
             checks
         );

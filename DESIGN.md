@@ -254,6 +254,12 @@ third-party tool uses the same table.
 Rejected for now: a Rust dylib/ABI plugin system, a shared plugin crate, and a second config
 language. All three add coupling or a parser without improving the process contract.
 
+A configured check runs from the root unless it sets `working_dir`, a directory relative to the
+root, for a tool that must run inside one package or a non-Rust folder. A `working_dir` that is
+absolute, leaves the root or is not an existing directory is a configuration error, not a run
+from the wrong place. `CRUCIBLE_ROOT` and the other variables stay the same, and `changed = true`
+still appends the ref. PHP Crucible's command gate takes the same option (`workingDirectory`).
+
 ### D-019: a finding is structured data
 
 A `Finding` is `rule`, `file`, `line`, `message` and `severity`, not a line of text. The Laravel

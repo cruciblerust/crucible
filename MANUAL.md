@@ -236,7 +236,9 @@ The formats are `exit` (exit code only), `cpd-json` (cpd schema 1) and `crucible
 
 `changed = true` appends `--changed=<ref>` when one was selected. `timeout = <seconds>` stops a
 check that runs past its deadline; the step fails with `timed out after Ns`, and the whole process
-group is stopped so a hung build cannot outlive the run. Omit it for no limit. Crucible also sets
+group is stopped so a hung build cannot outlive the run. Omit it for no limit. `working_dir =
+"<dir>"` runs the check in a directory relative to the root; one that is absolute, leaves the root
+or does not exist is a configuration error. Crucible also sets
 `CRUCIBLE_ROOT`, `CRUCIBLE_CHANGED_REF`, `CRUCIBLE_PACKAGES`, `CRUCIBLE_CHANGED_FILES` and
 `CRUCIBLE_RELATED_FILES`; the arrays are JSON.
 

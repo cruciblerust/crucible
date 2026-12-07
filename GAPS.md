@@ -28,7 +28,6 @@ PHP has these; Rust has no decision either way:
 | Area | PHP Crucible | Rust Crucible |
 |---|---|---|
 | Plugin kinds | checks, report formats, subscribers, progress views, `extensions` listing | check plugins only; built-in views but no report/subscriber/progress-view registry |
-| Check options | `workingDirectory` on a command gate (`->command()`) | no `working_dir` for configured checks |
 | Live event stream | NDJSON, text and verbose events, telemetry | NDJSON as a finished report, not a live stream |
 | Selection ergonomics | suites, groups, `--exclude-filter`, test ids, file lists, `--todos` | package selectors and one Cargo/nextest filter |
 | Test listing | `--list-tests-json` with each test's id, file and line; `path:line` runs one test (PHP D-201) | `--list` prints names only |
@@ -54,7 +53,7 @@ PHP has these; Rust has no decision either way:
 - the duplication check uses the detector's own thresholds unless the project sets them (PHP
   D-214); Rust passes none to `cargo cpd`;
 - SARIF, JSON and Markdown reports;
-- a deadline on a configured check or command gate.
+- a deadline and a working directory on a configured check or command gate.
 
 ## Closed since 0.1.2
 

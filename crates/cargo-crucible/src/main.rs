@@ -747,7 +747,12 @@ fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report, progress: 
             continue;
         };
 
-        let output = match run_with_env_timeout(root, program, &argv[1..], &env, timeout) {
+        let directory = match &check.working_dir {
+            Some(working_dir) => root.join(working_dir),
+            None => root.to_path_buf(),
+        };
+
+        let output = match run_with_env_timeout(&directory, program, &argv[1..], &env, timeout) {
             Ok(output) => output,
             Err(error) => {
                 record(
@@ -1034,6 +1039,71 @@ fn escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A virtual workspace with one member, `app`, and a configured check
+    /// that runs `cargo pkgid`: it fails in the virtual root (exit 101) and
+    /// passes inside `app`, so its outcome says where it ran.
+    fn pkgid_workspace(working_dir: &str) -> tempfile::TempDir {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("app/src")).expect("app");
+        std::fs::write(
+            root.join("Cargo.toml"),
+            format!(
+                "[workspace]\nmembers = [\"app\"]\nresolver = \"3\"\n\n\
+                 [workspace.metadata.crucible.checks.pkgid]\n\
+                 argv = [\"cargo\", \"pkgid\"]\nworking_dir = \"{working_dir}\"\n"
+            ),
+        )
+        .expect("workspace manifest");
+        std::fs::write(
+            root.join("app/Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("package manifest");
+        std::fs::write(root.join("app/src/lib.rs"), "pub fn one() {}\n").expect("source");
+        let lockfile = std::process::Command::new("cargo")
+            .arg("generate-lockfile")
+            .current_dir(root)
+            .status()
+            .expect("cargo generate-lockfile");
+        assert!(lockfile.success());
+        directory
+    }
+
+    fn configured_steps(root: &Path) -> Vec<Step> {
+        let cli = Cli::try_parse_from(["cargo-crucible", "--no-tests"]).expect("cli");
+        let mut report = Report::new("cargo crucible");
+        run_configured_checks(&cli, root, &mut report, &Progress::disabled());
+        report.steps
+    }
+
+    #[test]
+    fn a_configured_check_runs_in_its_working_dir() {
+        let directory = pkgid_workspace("app");
+        let steps = configured_steps(directory.path());
+
+        assert_eq!(1, steps.len());
+        assert_eq!("pkgid", steps[0].name);
+        assert_eq!(
+            report::Outcome::Passed,
+            steps[0].outcome,
+            "{:?}",
+            steps[0].detail
+        );
+    }
+
+    #[test]
+    fn a_working_dir_outside_the_root_or_missing_is_a_config_error() {
+        for working_dir in ["..", "missing", "/"] {
+            let directory = pkgid_workspace(working_dir);
+            let steps = configured_steps(directory.path());
+
+            assert_eq!(1, steps.len(), "{working_dir}");
+            assert_eq!("config", steps[0].name, "{working_dir}");
+            assert_eq!(report::Outcome::Error, steps[0].outcome, "{working_dir}");
+        }
+    }
 
     #[test]
     fn cargo_strips_the_subcommand_name_once() {
