@@ -387,6 +387,17 @@ A known total is reserved before the work; an unknown or growing total appends c
 pages when the cells exceed the window, shows the current test and a bar, and keeps the final
 report unchanged. No experimental nextest flag is set and no JSON schema is required.
 
+One cell per test means one line per result. Measured on cargo-nextest 0.9.152 with the arguments
+Crucible passes: a test's result carries its `(n/N)` counter — `PASS`, `FAIL`, `TIMEOUT`, the
+signal that ended it (`SIGABRT`, `SIGSEGV`), `LEAK` for a test that passed but leaked handles
+(nextest counts it as passed) and `LEAK-FAIL` when the profile makes a leak fail; under `--retries`
+the final attempt is `TRY n PASS` or `TRY n FAIL`. An attempt that will be retried and a `SLOW` notice for a test still
+running carry `(───)` instead and fill no cell. After `Summary`, nextest repeats the lines of the
+slow, flaky and failed tests, so the stream stops reading there. A `SKIP` line carries `(───)`
+and still fills a skipped cell; it is printed only when the status level asks for it, and the
+`Starting N tests` total leaves skipped tests out, so those cells append. Cargo's libtest lines
+repeat nothing and are read as before. The captured runs are test fixtures.
+
 ### D-030: fullscreen owns the alternate screen, raw mode owns the keys
 
 `console-fullscreen` and `map-fullscreen` draw on the alternate screen: enter it, hide the

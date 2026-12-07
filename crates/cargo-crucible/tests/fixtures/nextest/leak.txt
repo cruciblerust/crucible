@@ -1,0 +1,5 @@
+ Nextest run ID 402f5c79-0f6d-4f17-a462-c72c7c95bbc0 with nextest profile: default
+    Starting 1 test across 1 binary (8 tests skipped)
+        LEAK [   0.218s] (1/1) nx leak::leaks
+────────────
+     Summary [   0.269s] 1 test run: 1 passed (1 leaky), 8 skipped

@@ -1,0 +1,50 @@
+ Nextest run ID a3f6fd49-e576-4f4b-a9a4-3aed5829607b with nextest profile: default
+    Starting 4 tests across 1 binary (3 tests skipped)
+        PASS [   0.018s] (1/4) nx tests::passes
+        FAIL [   0.020s] (2/4) nx tests::flaky
+  stdout ───
+
+    running 1 test
+    test tests::flaky ... FAILED
+
+    failures:
+
+    failures:
+        tests::flaky
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::flaky' (417311) panicked at src/lib.rs:16:9:
+    first attempt fails
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 2 tests still running
+        FAIL [   0.018s] (3/4) nx tests::fails
+  stdout ───
+
+    running 1 test
+    test tests::fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::fails' (417308) panicked at src/lib.rs:9:26:
+    no
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        SLOW [>  1.000s] (───) nx tests::slow
+        SLOW [>  2.000s] (───) nx tests::slow
+        PASS [   2.520s] (4/4) nx tests::slow
+────────────
+     Summary [   2.521s] 4 tests run: 2 passed (1 slow), 2 failed, 3 skipped
+        FAIL [   0.020s] (2/4) nx tests::flaky
+        FAIL [   0.018s] (3/4) nx tests::fails
+error: test run failed

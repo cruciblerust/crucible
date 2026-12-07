@@ -1,0 +1,14 @@
+ Nextest run ID 4c540572-1e35-4049-aede-04169c98f384 with nextest profile: default
+    Starting 1 test across 1 binary (6 tests skipped)
+     SIGABRT [   0.015s] (1/1) nx tests::aborts
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 6: SIGABRT)
+
+  Cancelling due to test failure
+────────────
+     Summary [   0.017s] 1 test run: 0 passed, 1 failed, 6 skipped
+     SIGABRT [   0.015s] (1/1) nx tests::aborts
+error: test run failed

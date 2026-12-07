@@ -1,0 +1,18 @@
+ Nextest run ID 4a737771-f266-4413-b189-57a9e6746d00 with nextest profile: leakfail
+    Starting 1 test across 1 binary (8 tests skipped)
+   LEAK-FAIL [   0.115s] (1/1) nx leak::leaks
+  stdout ───
+
+    running 1 test
+    test leak::leaks ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+
+    (test failed: exited with code 0, but leaked handles)
+
+  Cancelling due to test failure
+────────────
+     Summary [   0.185s] 1 test run: 0 passed, 1 failed (1 due to being leaky), 8 skipped
+   LEAK-FAIL [   0.115s] (1/1) nx leak::leaks
+error: test run failed

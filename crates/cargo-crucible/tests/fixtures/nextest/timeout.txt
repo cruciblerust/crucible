@@ -1,0 +1,15 @@
+ Nextest run ID fc0218bd-01bb-460b-8ffe-70a1b080a017 with nextest profile: timeout
+    Starting 1 test across 1 binary (6 tests skipped)
+ TERMINATING [>  1.000s] (───) nx tests::hangs
+     TIMEOUT [   1.003s] (1/1) nx tests::hangs
+  stdout ───
+
+    running 1 test
+
+    (test timed out)
+
+  Cancelling due to test failure
+────────────
+     Summary [   1.007s] 1 test run: 0 passed, 1 timed out, 6 skipped
+     TIMEOUT [   1.003s] (1/1) nx tests::hangs
+error: test run failed

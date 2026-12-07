@@ -66,8 +66,39 @@ impl Progress {
     }
 }
 
+/// nextest's human stderr stream, read one line at a time for the whole run.
+///
+/// After `Summary`, nextest repeats the lines of the slow, flaky and failed
+/// tests; those tests already have their cell, so reading stops there (D-029).
+#[derive(Debug, Default)]
+pub struct NextestStream {
+    summarised: bool,
+}
+
+impl NextestStream {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn event(&mut self, line: &str) -> Option<Event> {
+        if self.summarised {
+            return None;
+        }
+
+        if line.trim_start().starts_with("Summary ") {
+            self.summarised = true;
+            return None;
+        }
+
+        nextest_event(line)
+    }
+}
+
 /// One nextest human stderr line. The JSON form is block-buffered when
 /// piped, so the human stream is the live one.
+///
+/// A result carries its `(n/N)` counter. A retried attempt and a `SLOW`
+/// notice carry `(───)` and are not results; `SKIP` carries `(───)` and is.
 pub fn nextest_event(line: &str) -> Option<Event> {
     let line = line.trim();
 
@@ -78,18 +109,53 @@ pub fn nextest_event(line: &str) -> Option<Event> {
         return Some(Event::SuiteStarted { total });
     }
 
+    // `TRY 2 PASS [...]`: the same marks, on a retried test.
+    let line = match line.strip_prefix("TRY ") {
+        Some(rest) => rest.split_once(' ')?.1.trim_start(),
+        None => line,
+    };
+
     let (mark, rest) = line.split_once(' ')?;
     let outcome = match mark {
-        "PASS" | "SLOW" => Outcome::Passed,
-        "FAIL" | "LEAK" | "TIMEOUT" | "ABORT" => Outcome::Failed,
+        "PASS" | "LEAK" => Outcome::Passed,
+        "FAIL" | "LEAK-FAIL" | "TIMEOUT" => Outcome::Failed,
         "SKIP" => Outcome::Skipped,
+        signal if is_signal(signal) => Outcome::Failed,
         _ => return None,
     };
 
     // `PASS [   0.028s] ( 1/15) binary test::name`
+    if outcome != Outcome::Skipped && !has_counter(rest) {
+        return None;
+    }
+
     let name = rest.split_whitespace().last()?.to_string();
 
     Some(Event::TestFinished { name, outcome })
+}
+
+/// `SIGABRT`, `SIGSEGV`: the signal that ended the test.
+fn is_signal(mark: &str) -> bool {
+    mark.strip_prefix("SIG")
+        .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase()))
+}
+
+/// Whether `[duration] (n/N)` follows the mark, rather than `(───)`.
+fn has_counter(rest: &str) -> bool {
+    let Some((_, after)) = rest.split_once(']') else {
+        return false;
+    };
+    let Some(counter) = after.trim_start().strip_prefix('(') else {
+        return false;
+    };
+    let Some((counter, _)) = counter.split_once(')') else {
+        return false;
+    };
+    let Some((done, total)) = counter.split_once('/') else {
+        return false;
+    };
+
+    done.trim().parse::<usize>().is_ok() && total.trim().parse::<usize>().is_ok()
 }
 
 /// One cargo/libtest pretty-output line.
@@ -183,5 +249,121 @@ mod tests {
             })
         ));
         assert!(cargo_event("test result: ok. 3 passed").is_none());
+    }
+
+    /// Every test result a whole captured nextest run yields, in order.
+    fn results(capture: &str) -> Vec<(String, Outcome)> {
+        let mut stream = NextestStream::new();
+
+        capture
+            .lines()
+            .filter_map(|line| match stream.event(line) {
+                Some(Event::TestFinished { name, outcome }) => Some((name, outcome)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn expected(results: &[(&str, Outcome)]) -> Vec<(String, Outcome)> {
+        results
+            .iter()
+            .map(|(name, outcome)| (name.to_string(), *outcome))
+            .collect()
+    }
+
+    // The fixtures are cargo-nextest 0.9.152's stderr, captured with the
+    // arguments `nextest_args` builds, from the `Nextest run ID` line on.
+    // Each expected list is that run's own `Summary` line; the default
+    // status level prints no line for a skipped test.
+
+    #[test]
+    fn a_failing_run_fills_each_test_once() {
+        // Summary: 4 tests run: 2 passed (1 slow), 2 failed, 3 skipped
+        assert_eq!(
+            expected(&[
+                ("tests::passes", Outcome::Passed),
+                ("tests::flaky", Outcome::Failed),
+                ("tests::fails", Outcome::Failed),
+                ("tests::slow", Outcome::Passed),
+            ]),
+            results(include_str!("../tests/fixtures/nextest/default.txt"))
+        );
+    }
+
+    #[test]
+    fn a_retried_run_fills_each_test_once() {
+        // Summary: 4 tests run: 3 passed (1 slow, 1 flaky), 1 failed, 3 skipped
+        assert_eq!(
+            expected(&[
+                ("tests::passes", Outcome::Passed),
+                ("tests::flaky", Outcome::Passed),
+                ("tests::fails", Outcome::Failed),
+                ("tests::slow", Outcome::Passed),
+            ]),
+            results(include_str!("../tests/fixtures/nextest/retries.txt"))
+        );
+    }
+
+    #[test]
+    fn skipped_tests_are_read_when_nextest_prints_them() {
+        // Summary: 4 tests run: 2 passed (1 slow), 2 failed, 4 skipped
+        assert_eq!(
+            expected(&[
+                ("crash::segfaults", Outcome::Skipped),
+                ("tests::aborts", Outcome::Skipped),
+                ("tests::hangs", Outcome::Skipped),
+                ("tests::ignored", Outcome::Skipped),
+                ("tests::flaky", Outcome::Failed),
+                ("tests::passes", Outcome::Passed),
+                ("tests::fails", Outcome::Failed),
+                ("tests::slow", Outcome::Passed),
+            ]),
+            results(include_str!("../tests/fixtures/nextest/skips.txt"))
+        );
+    }
+
+    #[test]
+    fn a_timeout_is_a_failure() {
+        // Summary: 1 test run: 0 passed, 1 timed out, 6 skipped
+        assert_eq!(
+            expected(&[("tests::hangs", Outcome::Failed)]),
+            results(include_str!("../tests/fixtures/nextest/timeout.txt"))
+        );
+    }
+
+    #[test]
+    fn an_abort_is_a_failure() {
+        // Summary: 1 test run: 0 passed, 1 failed, 6 skipped
+        assert_eq!(
+            expected(&[("tests::aborts", Outcome::Failed)]),
+            results(include_str!("../tests/fixtures/nextest/abort.txt"))
+        );
+    }
+
+    #[test]
+    fn a_segfault_is_a_failure() {
+        // Summary: 1 test run: 0 passed, 1 failed, 7 skipped
+        assert_eq!(
+            expected(&[("crash::segfaults", Outcome::Failed)]),
+            results(include_str!("../tests/fixtures/nextest/segv.txt"))
+        );
+    }
+
+    #[test]
+    fn a_leak_is_a_pass() {
+        // Summary: 1 test run: 1 passed (1 leaky), 8 skipped
+        assert_eq!(
+            expected(&[("leak::leaks", Outcome::Passed)]),
+            results(include_str!("../tests/fixtures/nextest/leak.txt"))
+        );
+    }
+
+    #[test]
+    fn a_leak_configured_to_fail_is_a_failure() {
+        // Summary: 1 test run: 0 passed, 1 failed (1 due to being leaky), 8 skipped
+        assert_eq!(
+            expected(&[("leak::leaks", Outcome::Failed)]),
+            results(include_str!("../tests/fixtures/nextest/leakfail.txt"))
+        );
     }
 }

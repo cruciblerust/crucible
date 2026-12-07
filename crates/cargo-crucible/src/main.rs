@@ -25,7 +25,7 @@ use command::{CommandOutput, Stream, run_streaming, run_with_env_timeout};
 use cpd::summarize as cpd_summary;
 use doctor::diagnose;
 use laravel::{analyze as analyze_laravel, is_laravel_app};
-use progress::{Event, Phase, Progress, cargo_event, nextest_event};
+use progress::{Event, NextestStream, Phase, Progress, cargo_event};
 use report::{Finding, Format, Report, Step};
 use runner::{
     TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov,
@@ -598,10 +598,12 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     };
 
     let started = Instant::now();
+    type LineParser = Box<dyn FnMut(&str) -> Option<Event>>;
+
     struct LiveSource {
         args: Vec<String>,
         stream: Stream,
-        parser: fn(&str) -> Option<Event>,
+        parser: LineParser,
     }
 
     let test_output = if live {
@@ -609,18 +611,27 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
             Executor::Cargo => LiveSource {
                 args: cargo_test_args(&report.packages, options),
                 stream: Stream::Stdout,
-                parser: cargo_event,
+                parser: Box::new(cargo_event),
             },
             Executor::Nextest => LiveSource {
                 args: nextest_args(&report.packages, options),
                 stream: Stream::Stderr,
-                parser: nextest_event,
+                parser: {
+                    let mut stream = NextestStream::new();
+                    Box::new(move |line| stream.event(line))
+                },
             },
         };
 
-        run_streaming(root, "cargo", &source.args, &[], |stream, line| {
-            if stream == source.stream
-                && let Some(event) = (source.parser)(line)
+        let LiveSource {
+            args,
+            stream: live_stream,
+            mut parser,
+        } = source;
+
+        run_streaming(root, "cargo", &args, &[], |stream, line| {
+            if stream == live_stream
+                && let Some(event) = parser(line)
             {
                 progress.send(event);
             }

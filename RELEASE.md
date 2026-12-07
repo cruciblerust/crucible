@@ -1,5 +1,15 @@
 # Crucible for Rust — Released
 
+## v0.1.4 — unreleased
+
+- The map fills one cell per nextest result. A slow test was counted once per slow notice, every
+  failed, timed-out or slow test again from the lines nextest repeats after `Summary`, and a
+  retried test (`TRY n`) not at all. A leaky test that passed was drawn as failed, and a test
+  ended by a signal (`SIGABRT`, `SIGSEGV`) or by `LEAK-FAIL` was not drawn. The rules are in
+  D-029; captured nextest runs are the test fixtures.
+- One hundred and eight tests, fmt, clippy and the workspace suite are clean.
+- Not published yet; `0.1.3` remains the crates.io release.
+
 ## v0.1.3 — 2026-12-06
 
 Published on crates.io as `cargo-crucible` 0.1.3.
