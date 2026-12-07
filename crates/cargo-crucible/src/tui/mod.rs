@@ -114,6 +114,27 @@ fn install_panic_restore() {
     }));
 }
 
+/// When the view may draw its next frame (D-028).
+#[derive(Debug, Default)]
+struct Frames {
+    last: Option<Instant>,
+}
+
+impl Frames {
+    /// Whether a frame is due at `now`; a frame that is due is counted as drawn.
+    /// Events are still applied as they arrive; only the drawing waits.
+    fn due(&mut self, now: Instant) -> bool {
+        if let Some(last) = self.last
+            && now.saturating_duration_since(last) < Duration::from_millis(80)
+        {
+            return false;
+        }
+
+        self.last = Some(now);
+        true
+    }
+}
+
 /// Run `work` on a worker thread while the inline view redraws the current
 /// phase and the events already completed. The returned report is the real
 /// one; the view only observed it.
@@ -142,6 +163,7 @@ where
     #[cfg(not(any(unix, windows)))]
     let keys: Option<std::sync::mpsc::Receiver<raw::Key>> = None;
 
+    let mut frames = Frames::default();
     session.draw(&view, capabilities.color)?;
 
     loop {
@@ -167,9 +189,14 @@ where
             }
         }
 
-        session.draw(&view, capabilities.color)?;
+        if frames.due(Instant::now()) {
+            session.draw(&view, capabilities.color)?;
+        }
     }
 
+    // The last events may have arrived inside the window; the frame left on
+    // screen is the finished one.
+    session.draw(&view, capabilities.color)?;
     session.finish()?;
 
     worker
@@ -200,6 +227,31 @@ mod tests {
 
         let current = selection_cli(&base, SelectionMode::Current);
         assert_eq!(vec!["src/lib.rs".to_string()], current.related);
+    }
+
+    #[test]
+    fn the_first_frame_is_due() {
+        assert!(Frames::default().due(Instant::now()));
+    }
+
+    #[test]
+    fn a_frame_is_not_due_within_80_ms_of_the_last() {
+        let start = Instant::now();
+        let mut frames = Frames::default();
+
+        assert!(frames.due(start));
+        assert!(!frames.due(start + Duration::from_millis(79)));
+    }
+
+    #[test]
+    fn a_frame_is_due_80_ms_after_the_last() {
+        let start = Instant::now();
+        let mut frames = Frames::default();
+
+        assert!(frames.due(start));
+        assert!(!frames.due(start + Duration::from_millis(40)));
+        assert!(frames.due(start + Duration::from_millis(80)));
+        assert!(!frames.due(start + Duration::from_millis(120)));
     }
 }
 
@@ -268,6 +320,7 @@ pub fn watch(
         let progress = Progress::new(sender);
         let worker = thread::spawn(move || crate::run_report(&run_cli, &worker_root, &progress));
         let mut view = ActiveView::new(kind);
+        let mut frames = Frames::default();
 
         loop {
             match receiver.recv_timeout(Duration::from_millis(80)) {
@@ -293,7 +346,9 @@ pub fn watch(
                 _ => {}
             }
 
-            session.draw(&view, capabilities.color)?;
+            if frames.due(Instant::now()) {
+                session.draw(&view, capabilities.color)?;
+            }
         }
 
         let report = worker
