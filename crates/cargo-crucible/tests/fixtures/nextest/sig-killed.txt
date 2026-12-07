@@ -1,0 +1,14 @@
+ Nextest run ID f5a149a0-ae55-4140-906f-acbe9a3c0dee with nextest profile: default
+    Starting 1 test across 1 binary (11 tests skipped)
+     SIGKILL [   0.096s] (1/1) nx signals::killed
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 9: SIGKILL)
+
+  Cancelling due to test failure
+────────────
+     Summary [   0.100s] 1 test run: 0 passed, 1 failed, 11 skipped
+     SIGKILL [   0.096s] (1/1) nx signals::killed
+error: test run failed

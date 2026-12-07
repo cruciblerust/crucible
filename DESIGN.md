@@ -389,9 +389,11 @@ report unchanged. No experimental nextest flag is set and no JSON schema is requ
 
 One cell per test means one line per result. Measured on cargo-nextest 0.9.152 with the arguments
 Crucible passes: a test's result carries its `(n/N)` counter — `PASS`, `FAIL`, `TIMEOUT`, the
-signal that ended it (`SIGABRT`, `SIGSEGV`), `LEAK` for a test that passed but leaked handles
-(nextest counts it as passed) and `LEAK-FAIL` when the profile makes a leak fail; under `--retries`
-the final attempt is `TRY n PASS` or `TRY n FAIL`. An attempt that will be retried and a `SLOW` notice for a test still
+signal that ended it (`SIGABRT`, `SIGSEGV`, `SIGKILL`, `SIGTERM`), `LEAK` for a test that passed
+but leaked handles (nextest counts it as passed) and `LEAK-FAIL` when the profile makes a leak
+fail. Under `--retries` the final attempt is `TRY n` with an abbreviated mark: `PASS`, `FAIL`,
+`TMT` for a timeout, and `ABRT`, `SEGV`, `KILL`, `TERM` for those signals; `TRY n TRMNTG` is a
+notice. Only these measured marks fill a cell; a mark that was not measured fills none. An attempt that will be retried and a `SLOW` notice for a test still
 running carry `(───)` instead and fill no cell. After `Summary`, nextest repeats the lines of the
 slow, flaky and failed tests, so the stream stops reading there. A `SKIP` line carries `(───)`
 and still fills a skipped cell; it is printed only when the status level asks for it, and the

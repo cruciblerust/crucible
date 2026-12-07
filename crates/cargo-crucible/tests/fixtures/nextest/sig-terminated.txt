@@ -1,0 +1,14 @@
+ Nextest run ID 6edf4bef-710f-4390-a239-fe1617e2be4c with nextest profile: default
+    Starting 1 test across 1 binary (11 tests skipped)
+     SIGTERM [   0.016s] (1/1) nx signals::terminated
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 15: SIGTERM)
+
+  Cancelling due to test failure
+────────────
+     Summary [   0.019s] 1 test run: 0 passed, 1 failed, 11 skipped
+     SIGTERM [   0.016s] (1/1) nx signals::terminated
+error: test run failed

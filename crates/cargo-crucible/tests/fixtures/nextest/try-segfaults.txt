@@ -1,0 +1,21 @@
+ Nextest run ID 47242cfc-675e-40fa-9915-6c19c66148fc with nextest profile: default
+    Starting 1 test across 1 binary (11 tests skipped)
+  TRY 1 SEGV [   0.017s] (───) nx crash::segfaults
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 11: SIGSEGV)
+
+  TRY 2 SEGV [   0.016s] (1/1) nx crash::segfaults
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 11: SIGSEGV)
+
+  Cancelling due to test failure
+────────────
+     Summary [   0.037s] 1 test run: 0 passed, 1 failed, 11 skipped
+  TRY 2 SEGV [   0.016s] (1/1) nx crash::segfaults
+error: test run failed

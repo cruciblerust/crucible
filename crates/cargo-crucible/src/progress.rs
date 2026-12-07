@@ -109,19 +109,28 @@ pub fn nextest_event(line: &str) -> Option<Event> {
         return Some(Event::SuiteStarted { total });
     }
 
-    // `TRY 2 PASS [...]`: the same marks, on a retried test.
-    let line = match line.strip_prefix("TRY ") {
-        Some(rest) => rest.split_once(' ')?.1.trim_start(),
-        None => line,
-    };
-
-    let (mark, rest) = line.split_once(' ')?;
-    let outcome = match mark {
-        "PASS" | "LEAK" => Outcome::Passed,
-        "FAIL" | "LEAK-FAIL" | "TIMEOUT" => Outcome::Failed,
-        "SKIP" => Outcome::Skipped,
-        signal if is_signal(signal) => Outcome::Failed,
-        _ => return None,
+    // `TRY 2 PASS [...]`: a retried test, with nextest's abbreviated marks.
+    let (outcome, rest) = match line.strip_prefix("TRY ") {
+        Some(attempt) => {
+            let (mark, rest) = attempt.split_once(' ')?.1.trim_start().split_once(' ')?;
+            let outcome = match mark {
+                "PASS" => Outcome::Passed,
+                "FAIL" | "TMT" | "ABRT" | "SEGV" | "KILL" | "TERM" => Outcome::Failed,
+                _ => return None,
+            };
+            (outcome, rest)
+        }
+        None => {
+            let (mark, rest) = line.split_once(' ')?;
+            let outcome = match mark {
+                "PASS" | "LEAK" => Outcome::Passed,
+                "FAIL" | "LEAK-FAIL" | "TIMEOUT" | "SIGABRT" | "SIGSEGV" | "SIGKILL"
+                | "SIGTERM" => Outcome::Failed,
+                "SKIP" => Outcome::Skipped,
+                _ => return None,
+            };
+            (outcome, rest)
+        }
     };
 
     // `PASS [   0.028s] ( 1/15) binary test::name`
@@ -132,12 +141,6 @@ pub fn nextest_event(line: &str) -> Option<Event> {
     let name = rest.split_whitespace().last()?.to_string();
 
     Some(Event::TestFinished { name, outcome })
-}
-
-/// `SIGABRT`, `SIGSEGV`: the signal that ended the test.
-fn is_signal(mark: &str) -> bool {
-    mark.strip_prefix("SIG")
-        .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase()))
 }
 
 /// Whether `[duration] (n/N)` follows the mark, rather than `(───)`.
@@ -347,6 +350,57 @@ mod tests {
             expected(&[("crash::segfaults", Outcome::Failed)]),
             results(include_str!("../tests/fixtures/nextest/segv.txt"))
         );
+    }
+
+    #[test]
+    fn a_kill_and_a_term_are_failures() {
+        // Summary: 1 test run: 0 passed, 1 failed, 11 skipped (each)
+        assert_eq!(
+            expected(&[("signals::killed", Outcome::Failed)]),
+            results(include_str!("../tests/fixtures/nextest/sig-killed.txt"))
+        );
+        assert_eq!(
+            expected(&[("signals::terminated", Outcome::Failed)]),
+            results(include_str!("../tests/fixtures/nextest/sig-terminated.txt"))
+        );
+    }
+
+    #[test]
+    fn a_retried_timeout_is_a_failure() {
+        // `TRY 2 TMT`; Summary: 1 test run: 0 passed, 1 timed out, 11 skipped
+        assert_eq!(
+            expected(&[("tests::hangs", Outcome::Failed)]),
+            results(include_str!("../tests/fixtures/nextest/try-timeout.txt"))
+        );
+    }
+
+    #[test]
+    fn a_retried_signal_is_a_failure() {
+        // `TRY 2 ABRT`, `SEGV`, `KILL`, `TERM`; each Summary: 0 passed, 1 failed
+        for (capture, name) in [
+            (
+                include_str!("../tests/fixtures/nextest/try-signal.txt"),
+                "tests::aborts",
+            ),
+            (
+                include_str!("../tests/fixtures/nextest/try-segfaults.txt"),
+                "crash::segfaults",
+            ),
+            (
+                include_str!("../tests/fixtures/nextest/try-killed.txt"),
+                "signals::killed",
+            ),
+            (
+                include_str!("../tests/fixtures/nextest/try-terminated.txt"),
+                "signals::terminated",
+            ),
+        ] {
+            assert_eq!(
+                expected(&[(name, Outcome::Failed)]),
+                results(capture),
+                "{name}"
+            );
+        }
     }
 
     #[test]

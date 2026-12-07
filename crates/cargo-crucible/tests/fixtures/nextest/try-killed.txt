@@ -1,0 +1,21 @@
+ Nextest run ID baca5061-0ad0-4349-bb65-c720a4e86ce3 with nextest profile: default
+    Starting 1 test across 1 binary (11 tests skipped)
+  TRY 1 KILL [   0.019s] (───) nx signals::killed
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 9: SIGKILL)
+
+  TRY 2 KILL [   0.017s] (1/1) nx signals::killed
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 9: SIGKILL)
+
+  Cancelling due to test failure
+────────────
+     Summary [   0.039s] 1 test run: 0 passed, 1 failed, 11 skipped
+  TRY 2 KILL [   0.017s] (1/1) nx signals::killed
+error: test run failed

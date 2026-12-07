@@ -7,7 +7,10 @@
   retried test (`TRY n`) not at all. A leaky test that passed was drawn as failed, and a test
   ended by a signal (`SIGABRT`, `SIGSEGV`) or by `LEAK-FAIL` was not drawn. The rules are in
   D-029; captured nextest runs are the test fixtures.
-- One hundred and eight tests, fmt, clippy and the workspace suite are clean.
+- A retried test that times out or is ended by a signal fills its cell. Under `--retries` nextest
+  abbreviates those marks (`TRY n TMT`, `ABRT`, `SEGV`, `KILL`, `TERM`), and none was read. Only
+  measured marks fill a cell.
+- One hundred and eleven tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.3` remains the crates.io release.
 
 ## v0.1.3 — 2026-12-06
