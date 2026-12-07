@@ -16,6 +16,8 @@ pub fn cargo_test_list(root: &Path) -> Result<CommandOutput> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TestOptions<'a> {
     pub filter: Option<&'a str>,
+    /// Names to leave out, each passed as libtest's `--skip` (D-032).
+    pub skip: &'a [String],
     pub retries: Option<u32>,
     pub shard: Option<(u32, u32)>,
     pub test_threads: Option<u32>,
@@ -39,12 +41,30 @@ pub fn cargo_test_args(packages: &[String], options: TestOptions<'_>) -> Vec<Str
         args.push(filter.to_string());
     }
 
+    args.extend(libtest_args(options));
+    args
+}
+
+/// What cargo passes to libtest after `--`: the exclusions (D-032), then
+/// the thread count (D-027).
+fn libtest_args(options: TestOptions<'_>) -> Vec<String> {
+    let mut args = skip_args(options.skip);
+
     if let Some(threads) = options.test_threads {
-        args.push("--".to_string());
         args.push(format!("--test-threads={threads}"));
     }
 
+    if !args.is_empty() {
+        args.insert(0, "--".to_string());
+    }
+
     args
+}
+
+fn skip_args(skip: &[String]) -> Vec<String> {
+    skip.iter()
+        .flat_map(|name| ["--skip".to_string(), name.clone()])
+        .collect()
 }
 
 pub fn cargo_test(
@@ -114,6 +134,11 @@ pub fn nextest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String
 
     if let Some(filter) = options.filter {
         args.push(filter.to_string());
+    }
+
+    if !options.skip.is_empty() {
+        args.push("--".to_string());
+        args.extend(skip_args(options.skip));
     }
 
     args
@@ -186,11 +211,7 @@ pub fn doctest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String
         args.push(package.clone());
     }
 
-    if let Some(threads) = options.test_threads {
-        args.push("--".to_string());
-        args.push(format!("--test-threads={threads}"));
-    }
-
+    args.extend(libtest_args(options));
     args
 }
 
@@ -282,6 +303,7 @@ mod tests {
                 shard: Some((1, 4)),
                 test_threads: Some(1),
                 jobs: Some(8),
+                ..TestOptions::default()
             },
         );
 
@@ -340,6 +362,68 @@ mod tests {
                 "--test-threads=1",
             ],
             args
+        );
+    }
+
+    #[test]
+    fn exclusions_reach_every_runner_as_skip() {
+        let skip = ["slow".to_string(), "flaky".to_string()];
+        let options = TestOptions {
+            filter: Some("tests"),
+            skip: &skip,
+            test_threads: Some(1),
+            ..TestOptions::default()
+        };
+        let packages = ["nx".to_string()];
+
+        assert_eq!(
+            vec![
+                "test",
+                "--no-fail-fast",
+                "-p",
+                "nx",
+                "tests",
+                "--",
+                "--skip",
+                "slow",
+                "--skip",
+                "flaky",
+                "--test-threads=1",
+            ],
+            cargo_test_args(&packages, options)
+        );
+        assert_eq!(
+            vec![
+                "nextest",
+                "run",
+                "-p",
+                "nx",
+                "--test-threads",
+                "1",
+                "tests",
+                "--",
+                "--skip",
+                "slow",
+                "--skip",
+                "flaky",
+            ],
+            nextest_args(&packages, options)
+        );
+        assert_eq!(
+            vec![
+                "test",
+                "--doc",
+                "--no-fail-fast",
+                "-p",
+                "nx",
+                "--",
+                "--skip",
+                "slow",
+                "--skip",
+                "flaky",
+                "--test-threads=1",
+            ],
+            doctest_args(&packages, options)
         );
     }
 }

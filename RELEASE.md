@@ -15,7 +15,9 @@
   error (D-018).
 - `--rules` lists the Laravel rules and what each reports; `--explain <rule>` prints one. They
   read no project and support `human`, `agent` and `json`; an unknown rule is an error (D-031).
-- One hundred and sixteen tests, fmt, clippy and the workspace suite are clean.
+- `--exclude-filter NAME` leaves out tests whose name contains `NAME`, repeatable; cargo, nextest
+  and the doctest step each get libtest's `-- --skip NAME` (D-032).
+- One hundred and eighteen tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.3` remains the crates.io release.
 
 ## v0.1.3 — 2026-12-06

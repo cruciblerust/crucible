@@ -432,3 +432,18 @@ unknown rule is an error that lists the names, as it is for an ignore. The names
 are one table in the Laravel pass; the ignore check reads the same table, and HELP names each rule
 beside what it reports. PHP Crucible's `extensions` lists plugins and their details; this lists
 the rules of the one in-process pass.
+
+### D-032: an exclusion filter is passed through as libtest's `--skip`
+
+`--exclude-filter <name>` leaves out the tests whose name contains `<name>`; it repeats, like
+PHP Crucible's `--exclude-filter`. It is forwarded, not interpreted: every runner Crucible starts
+takes the same libtest argument after `--`, measured on Rust 1.100.1 and cargo-nextest
+0.9.152. Cargo gets `-- --skip <name>`, and its doctests are excluded with the rest; nextest gets
+`-- --skip <name>` and leaves the excluded tests out of its `Starting N` total, so the map stays
+right; the nextest doctest step gets `cargo test --doc -- --skip <name>`, so both executors run
+the same tests. It combines with the positional filter: the filter selects, then the exclusion
+removes.
+
+Like `--test-threads`, it describes a test run, so it conflicts with `--list`, `--doctor` and
+`--no-tests`. An exclusion that matches nothing excludes nothing; Crucible does not check the
+names, because the runner owns them.

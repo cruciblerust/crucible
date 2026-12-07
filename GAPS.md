@@ -29,7 +29,7 @@ PHP has these; Rust has no decision either way:
 |---|---|---|
 | Plugin kinds | checks, report formats, subscribers, progress views, `extensions` listing | check plugins only; built-in views but no report/subscriber/progress-view registry |
 | Live event stream | NDJSON, text and verbose events, telemetry | NDJSON as a finished report, not a live stream |
-| Selection ergonomics | suites, groups, `--exclude-filter`, test ids, file lists, `--todos` | package selectors and one Cargo/nextest filter |
+| Selection ergonomics | suites, groups, test ids, file lists, `--todos` | package selectors, one Cargo/nextest filter and `--exclude-filter` |
 | Test listing | `--list-tests-json` with each test's id, file and line; `path:line` runs one test (PHP D-201) | `--list` prints names only |
 | Ordering, flakiness | `--order-by`, random seed, `--repeat`, flakes, duration/defect history | nextest retries and shards only |
 | Coverage depth | built-in line/branch/path coverage, thresholds, Clover/Cobertura/HTML/XML/text | `cargo llvm-cov --summary-only` as a check |

@@ -111,6 +111,14 @@ struct Cli {
     )]
     test_threads: Option<u32>,
 
+    /// Leave out tests whose name contains NAME; repeatable. Passed as `--skip`.
+    #[arg(
+        long,
+        value_name = "NAME",
+        conflicts_with_all = ["list", "doctor", "no_tests"]
+    )]
+    exclude_filter: Vec<String>,
+
     /// Number of build jobs; passed to cargo or nextest.
     #[arg(
         long,
@@ -169,7 +177,7 @@ struct Cli {
 }
 
 /// `--rules` and `--explain` read no project and run nothing (D-031).
-const RULE_MODE_CONFLICTS: [&str; 16] = [
+const RULE_MODE_CONFLICTS: [&str; 17] = [
     "doctor",
     "watch",
     "no_tests",
@@ -177,6 +185,7 @@ const RULE_MODE_CONFLICTS: [&str; 16] = [
     "retries",
     "shard",
     "test_threads",
+    "exclude_filter",
     "jobs",
     "changed",
     "related",
@@ -674,6 +683,7 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     let live = progress.is_live();
     let options = TestOptions {
         filter: cli.filter.as_deref(),
+        skip: &cli.exclude_filter,
         retries: cli.retries,
         shard: cli.shard,
         test_threads: cli.test_threads,
@@ -1200,6 +1210,29 @@ mod tests {
         assert!(error.contains("view-missing"), "{error}");
 
         assert!(rules_listing(None, Format::Markdown).is_err());
+    }
+
+    #[test]
+    fn exclude_filter_repeats_and_is_test_only() {
+        let cli = Cli::try_parse_from([
+            "cargo-crucible",
+            "--exclude-filter",
+            "slow",
+            "--exclude-filter",
+            "flaky",
+        ])
+        .expect("exclusions");
+        assert_eq!(
+            vec!["slow".to_string(), "flaky".to_string()],
+            cli.exclude_filter
+        );
+
+        for mode in ["--list", "--doctor", "--no-tests", "--rules"] {
+            assert!(
+                Cli::try_parse_from(["cargo-crucible", "--exclude-filter", "x", mode]).is_err(),
+                "{mode}"
+            );
+        }
     }
 
     #[test]

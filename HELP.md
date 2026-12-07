@@ -22,6 +22,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
 | `--test-threads <N>` | Number of test threads. Serial tests: `--test-threads 1`. |
+| `--exclude-filter <name>` | Leave out tests whose name contains `<name>`; repeatable. Passed as `--skip`. |
 | `--jobs <N>` | Number of build jobs. |
 | `--doctor` | Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests. |
 | `--watch` | Re-run when source files change. Ctrl-C stops it. |
@@ -172,6 +173,11 @@ shards.
 nextest gets `--test-threads N`. `--jobs N` bounds the build: cargo gets `--jobs N`, nextest gets
 `--build-jobs N`. The doctest step follows both. They conflict with `--list`, `--doctor` and
 `--no-tests`.
+
+`--exclude-filter NAME` leaves out the tests whose name contains `NAME`; repeat it for more. Every
+runner gets it as libtest's `-- --skip NAME`: cargo (doctests included), nextest and the doctest
+step, so both executors run the same tests. It combines with `FILTER`, which selects first. It
+conflicts with `--list`, `--doctor` and `--no-tests`.
 
 `--list` always uses `cargo test -- --list`; a listing is not a run.
 
