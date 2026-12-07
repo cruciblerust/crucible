@@ -1,7 +1,7 @@
 # Crucible for Rust — Manual
 
-**Status:** `0.1.4`, published on crates.io. This manual describes what the binary does today,
-and marks the next decisions separately. It is the document the website renders.
+**Status:** `0.1.4` is published; `main` is the `0.1.5` candidate. This manual describes what
+the binary does today, and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is
 
@@ -78,6 +78,11 @@ the `laravel` check; it needs no external tool.
 `--executor auto` is the default: it runs `cargo nextest run` when `cargo nextest` is installed
 and falls back to `cargo test` otherwise. `--executor cargo` and `--executor nextest` choose one
 explicitly; an explicit nextest that is not installed is an error, not a silent fallback.
+
+A run that runs no test fails on both executors, whether the selection, `FILTER` or
+`--exclude-filter` left none or the project has only ignored tests. nextest fails it itself (exit
+4); with cargo, Crucible fails the `tests` step with `no tests to run` when libtest's results add
+up to no passed and no failed test. With a `FILTER`, `cargo test` runs no doctests.
 
 `--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
 uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
