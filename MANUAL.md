@@ -1,6 +1,6 @@
 # Crucible for Rust — Manual
 
-**Status:** `0.1.3`, published on crates.io. This manual describes what the binary does today,
+**Status:** `0.1.4`, published on crates.io. This manual describes what the binary does today,
 and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is

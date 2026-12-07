@@ -1,6 +1,8 @@
 # Crucible for Rust — Released
 
-## v0.1.4 — unreleased
+## v0.1.4 — 2026-12-07
+
+Published on crates.io as `cargo-crucible` 0.1.4.
 
 - The map fills one cell per nextest result. A slow test was counted once per slow notice, every
   failed, timed-out or slow test again from the lines nextest repeats after `Summary`, and a
@@ -18,7 +20,6 @@
 - `--exclude-filter NAME` leaves out tests whose name contains `NAME`, repeatable; cargo, nextest
   and the doctest step each get libtest's `-- --skip NAME` (D-032).
 - One hundred and eighteen tests, fmt, clippy and the workspace suite are clean.
-- Not published yet; `0.1.3` remains the crates.io release.
 
 ## v0.1.3 — 2026-12-06
 
