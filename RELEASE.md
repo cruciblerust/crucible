@@ -7,10 +7,7 @@
   retried test (`TRY n`) not at all. A leaky test that passed was drawn as failed, and a test
   ended by a signal (`SIGABRT`, `SIGSEGV`) or by `LEAK-FAIL` was not drawn. The rules are in
   D-029; captured nextest runs are the test fixtures.
-- The live view redraws at most every 80 ms, as D-028 says. It drew a frame for every event: a
-  run of 2,000 tests drew 2,018 frames in 9.1 s, and now draws 93 in 7.9 s. The finished frame is
-  always drawn.
-- One hundred and eleven tests, fmt, clippy and the workspace suite are clean.
+- One hundred and eight tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.3` remains the crates.io release.
 
 ## v0.1.3 — 2026-12-06
