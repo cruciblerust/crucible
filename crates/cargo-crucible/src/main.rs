@@ -155,10 +155,38 @@ struct Cli {
     #[arg(long)]
     list: bool,
 
+    /// List the Laravel rules and what each reports.
+    #[arg(long, conflicts_with_all = RULE_MODE_CONFLICTS, conflicts_with = "explain")]
+    rules: bool,
+
+    /// Explain one Laravel rule.
+    #[arg(long, value_name = "RULE", conflicts_with_all = RULE_MODE_CONFLICTS)]
+    explain: Option<String>,
+
     /// A test-name filter, passed to cargo test.
     #[arg(value_name = "FILTER")]
     filter: Option<String>,
 }
+
+/// `--rules` and `--explain` read no project and run nothing (D-031).
+const RULE_MODE_CONFLICTS: [&str; 16] = [
+    "doctor",
+    "watch",
+    "no_tests",
+    "reports",
+    "retries",
+    "shard",
+    "test_threads",
+    "jobs",
+    "changed",
+    "related",
+    "last_failed",
+    "checks",
+    "list",
+    "filter",
+    "view",
+    "executor",
+];
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum OutputFormat {
@@ -277,6 +305,11 @@ fn run() -> Result<()> {
         std::process::exit(report.exit_code());
     }
 
+    if cli.rules || cli.explain.is_some() {
+        print!("{}", rules_listing(cli.explain.as_deref(), format)?);
+        return Ok(());
+    }
+
     if cli.list {
         return run_list(&root, format);
     }
@@ -358,6 +391,56 @@ fn write_reports(report: &Report, reports: &[ReportTarget]) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The `--rules` listing, or one rule's line for `--explain` (D-031).
+fn rules_listing(explain: Option<&str>, format: Format) -> Result<String> {
+    let rules: Vec<(&str, &str)> = match explain {
+        Some(rule) => match laravel::RULES.iter().find(|(name, _)| *name == rule) {
+            Some(found) => vec![*found],
+            None => anyhow::bail!(
+                "unknown Laravel rule `{rule}`; known rules: {}",
+                laravel::rule_names().join(", ")
+            ),
+        },
+        None => laravel::RULES.to_vec(),
+    };
+
+    let mut output = String::new();
+
+    match format {
+        Format::Human => {
+            for (name, reports) in &rules {
+                output.push_str(&format!("{name}  {reports}\n"));
+            }
+        }
+        Format::Agent => {
+            for (name, reports) in &rules {
+                output.push_str(&format!(
+                    "RULE name={} reports=\"{}\"\n",
+                    escape(name),
+                    escape(reports)
+                ));
+            }
+            output.push_str(&format!("SUMMARY status=passed rules={}\n", rules.len()));
+        }
+        Format::Json => {
+            let rules: Vec<_> = rules
+                .iter()
+                .map(|(name, reports)| serde_json::json!({ "name": name, "reports": reports }))
+                .collect();
+            output.push_str(&serde_json::to_string_pretty(
+                &serde_json::json!({ "rules": rules }),
+            )?);
+            output.push('\n');
+        }
+        other => anyhow::bail!(
+            "`--rules` and `--explain` support --format human, agent or json, not `{}`",
+            other.name()
+        ),
+    }
+
+    Ok(output)
 }
 
 fn run_list(root: &Path, format: Format) -> Result<()> {
@@ -1076,6 +1159,57 @@ mod tests {
         let mut report = Report::new("cargo crucible");
         run_configured_checks(&cli, root, &mut report, &Progress::disabled());
         report.steps
+    }
+
+    #[test]
+    fn rules_lists_every_laravel_rule_with_what_it_reports() {
+        let human = rules_listing(None, Format::Human).expect("human");
+        assert_eq!(laravel::RULES.len(), human.lines().count(), "{human}");
+        assert!(human.contains("view-missing  a `view(\"name\")` string with no matching file"));
+
+        let agent = rules_listing(None, Format::Agent).expect("agent");
+        assert!(agent.contains("RULE name=orphan-module reports=\"a `.rs` file under `src/`"));
+        assert!(agent.ends_with(&format!(
+            "SUMMARY status=passed rules={}\n",
+            laravel::RULES.len()
+        )));
+
+        let json: serde_json::Value =
+            serde_json::from_str(&rules_listing(None, Format::Json).expect("json")).expect("parse");
+        assert_eq!(
+            laravel::RULES.len(),
+            json["rules"].as_array().expect("rules").len()
+        );
+        assert_eq!("duplicate-command", json["rules"][0]["name"]);
+    }
+
+    #[test]
+    fn explain_prints_one_rule_and_rejects_an_unknown_one() {
+        assert_eq!(
+            "route-handler  a route handler that is not a function in the project\n",
+            rules_listing(Some("route-handler"), Format::Human).expect("known")
+        );
+
+        let error = rules_listing(Some("route-handlr"), Format::Human)
+            .expect_err("unknown")
+            .to_string();
+        assert!(
+            error.contains("unknown Laravel rule `route-handlr`"),
+            "{error}"
+        );
+        assert!(error.contains("view-missing"), "{error}");
+
+        assert!(rules_listing(None, Format::Markdown).is_err());
+    }
+
+    #[test]
+    fn rules_and_explain_are_modes_of_their_own() {
+        assert!(Cli::try_parse_from(["cargo-crucible", "--rules"]).is_ok());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--explain", "view-missing"]).is_ok());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--rules", "--explain", "x"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--rules", "--list"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--rules", "--check", "laravel"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--explain", "x", "--doctor"]).is_err());
     }
 
     #[test]

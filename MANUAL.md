@@ -199,7 +199,8 @@ ignore = ["view-missing"]
 ```
 
 `[workspace.metadata.crucible.laravel]` works too; the two lists are combined. An unknown rule is
-an error, not a silent no-op.
+an error, not a silent no-op. `cargo crucible --rules` lists the names and what each reports;
+`--explain <rule>` prints one. Neither reads the project.
 
 A missing tool or a non-zero exit is a failed step, not a silent pass. The design allows more
 framework checks later without changing the report shape.

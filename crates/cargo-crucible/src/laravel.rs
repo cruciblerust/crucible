@@ -113,17 +113,48 @@ fn has_laravel_dependency_in(metadata: &cargo_metadata::Metadata) -> bool {
     })
 }
 
-const RULES: &[&str] = &[
-    "duplicate-command",
-    "duplicate-route",
-    "orphan-module",
-    "route-handler",
-    "template-route",
-    "template-target",
-    "unregistered-handler",
-    "unregistered-route-file",
-    "view-missing",
+/// Every rule the pass reports, with one line on what it reports (D-031).
+/// The ignore check, `--rules` and `--explain` read this table.
+pub const RULES: &[(&str, &str)] = &[
+    (
+        "duplicate-command",
+        "two `#[command(\"name\")]` functions with the same command name",
+    ),
+    ("duplicate-route", "a `METHOD /uri` registered twice"),
+    (
+        "orphan-module",
+        "a `.rs` file under `src/` that no `mod` line reaches",
+    ),
+    (
+        "route-handler",
+        "a route handler that is not a function in the project",
+    ),
+    (
+        "template-route",
+        "a `route(\"module::handler\")` string in a template that does not resolve to a function",
+    ),
+    (
+        "template-target",
+        "an `extends`, `include`, `import` or `from` template target with no matching file",
+    ),
+    (
+        "unregistered-handler",
+        "a public CRUD handler in `http::handlers` that no route or `resource!` registers",
+    ),
+    (
+        "unregistered-route-file",
+        "a route file whose `routes` function no builder registration reaches",
+    ),
+    (
+        "view-missing",
+        "a `view(\"name\")` string with no matching file under `resources/views`",
+    ),
 ];
+
+/// The rule names, in table order.
+pub fn rule_names() -> Vec<&'static str> {
+    RULES.iter().map(|(name, _)| *name).collect()
+}
 
 /// The union of the workspace and root-package `crucible.laravel.ignore` arrays.
 /// An unknown rule is an error: a typo must not look like a suppression.
@@ -136,10 +167,10 @@ fn ignored_rules(metadata: &cargo_metadata::Metadata) -> Result<BTreeSet<String>
     }
 
     for rule in &rules {
-        if !RULES.contains(&rule.as_str()) {
+        if !rule_names().contains(&rule.as_str()) {
             bail!(
                 "unknown Laravel rule `{rule}` in `crucible.laravel.ignore`; known rules: {}",
-                RULES.join(", ")
+                rule_names().join(", ")
             );
         }
     }

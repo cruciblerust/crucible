@@ -38,7 +38,6 @@ PHP has these; Rust has no decision either way:
 | Reproducible output | `--reproducible`, `SOURCE_DATE_EPOCH`, durations omitted | deterministic PDF only; no global switch |
 | Exit policy | fail-on risky/skipped/deprecation/notice/warning/flaky, stop-on-* | 0/1/2 only |
 | Slow-test profile | `--profile` with runtime shares | none |
-| Rule discovery | `extensions` lists plugins and details | no `--rules`/`--explain`; rule ignores exist |
 | DX | `--init`, `manual`, `completion`, migration tools | `--doctor` only |
 
 ## Where Rust is ahead
@@ -53,7 +52,9 @@ PHP has these; Rust has no decision either way:
 - the duplication check uses the detector's own thresholds unless the project sets them (PHP
   D-214); Rust passes none to `cargo cpd`;
 - SARIF, JSON and Markdown reports;
-- a deadline and a working directory on a configured check or command gate.
+- a deadline and a working directory on a configured check or command gate;
+- a listing of what can be named: PHP's `extensions` lists plugins, Rust's `--rules` and
+  `--explain` list the Laravel rules.
 
 ## Closed since 0.1.2
 

@@ -31,6 +31,8 @@ cargo crucible [OPTIONS] [FILTER]
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
+| `--rules` | List the Laravel rules and what each reports. Reads no project. Supports `human`, `agent` and `json`. |
+| `--explain <rule>` | Print what one Laravel rule reports. An unknown rule is an error. |
 | `-h`, `--help` | Print this help. |
 | `-V`, `--version` | Print the version. |
 
@@ -229,17 +231,21 @@ and `cargo mutants` as checks. They are opt-in and can be much slower than the t
 `laravel` is the first framework-aware check. It is syntax-level and experimental: it does not
 replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
 
-- a route handler that is not a function in the project;
-- a `METHOD /uri` registered twice (parameter names are normalized, `any` conflicts with
-  every method, and literal `.prefix(...)` groups are composed; a dynamic prefix skips the check);
-- a `.rs` file under `src/` that no `mod` line reaches;
-- a public CRUD handler in `http::handlers` that no route or `resource!` registers;
-- a route file whose `routes` function no builder registration (`routes`, `web`, `api`,
-  `channels`) reaches;
-- a `route("module::handler")` string in a template that does not resolve to a function;
-- a `view("name")` string with no matching file under `resources/views`;
-- two `#[command("name")]` functions with the same command name;
-- an `extends`, `include`, `import` or `from` template target with no matching file.
+- `route-handler`: a route handler that is not a function in the project;
+- `duplicate-route`: a `METHOD /uri` registered twice (parameter names are normalized, `any`
+  conflicts with every method, and literal `.prefix(...)` groups are composed; a dynamic prefix
+  skips the check);
+- `orphan-module`: a `.rs` file under `src/` that no `mod` line reaches;
+- `unregistered-handler`: a public CRUD handler in `http::handlers` that no route or `resource!`
+  registers;
+- `unregistered-route-file`: a route file whose `routes` function no builder registration
+  (`routes`, `web`, `api`, `channels`) reaches;
+- `template-route`: a `route("module::handler")` string in a template that does not resolve to
+  a function;
+- `view-missing`: a `view("name")` string with no matching file under `resources/views`;
+- `duplicate-command`: two `#[command("name")]` functions with the same command name;
+- `template-target`: an `extends`, `include`, `import` or `from` template target with no matching
+  file.
 
 Rules can be ignored in Cargo metadata; the step still reports how many findings it suppressed:
 
@@ -249,7 +255,7 @@ ignore = ["view-missing"]
 ```
 
 `[workspace.metadata.crucible.laravel]` works too; the two lists are combined. An unknown rule is
-an error, not a silent no-op.
+an error, not a silent no-op. `--rules` lists the names; `--explain <rule>` prints one.
 
 cpd remains the detector. Crucible reads the `schema_version: 1` JSON summary for the step
 detail and falls back to the raw tail when the schema is unknown; it does not import cpd's

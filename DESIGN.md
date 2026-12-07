@@ -420,3 +420,15 @@ the last report after `q`. `a` and `f` are one-shot selection overrides; `r` rer
 selection. POSIX uses termios; Windows uses the console API directly (`GetConsoleMode`,
 `SetConsoleMode`, virtual-terminal output and input, `GetConsoleScreenBufferInfo`), with no crate
 between. Other platforms use the inline view.
+
+### D-031: the Laravel rules list and explain themselves
+
+A rule name is what `crucible.laravel.ignore` takes and what a finding carries, yet the names were
+only in the source. `--rules` lists every rule with one line on what it reports, and
+`--explain <rule>` prints that line for one rule. Both are modes of their own, like `--list`: they
+read no project, run nothing, write no report and exit 0. They support `human` (`name  what it
+reports`), `agent` (`RULE name=… reports=…`) and `json` (`{"rules":[{"name","reports"}]}`). An
+unknown rule is an error that lists the names, as it is for an ignore. The names and their lines
+are one table in the Laravel pass; the ignore check reads the same table, and HELP names each rule
+beside what it reports. PHP Crucible's `extensions` lists plugins and their details; this lists
+the rules of the one in-process pass.
