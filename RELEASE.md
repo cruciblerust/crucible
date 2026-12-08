@@ -35,6 +35,9 @@
   second dropped the function it no longer reached and read 22/29 (75.86%) where the truth is
   22/32 (68.75%); after a `--coverage-branch` run, a plain run counted the nightly hits as
   covered. Crucible now runs `cargo llvm-cov clean --workspace` first.
+- The mutants step prints its score as PHP's `mutate` prints its MSI (D-035): one place and the
+  covered count, `MSI 81.8% over 11 covered mutants (…)`, and `MSI 0.0%` with nothing covered.
+  It printed `score 81.82%`, which 0.1.5's decision called PHP's score without checking.
 - One hundred and sixty-five tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 

@@ -154,8 +154,9 @@ pub struct MutationScore {
 }
 
 impl MutationScore {
-    /// `score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)`: detected
-    /// (caught plus timed out) over covered (those plus missed).
+    /// `MSI 81.8% over 11 covered mutants (9 caught, 0 timed out, 2 missed; 5 not
+    /// covered)`: detected (caught plus timed out) over covered (those plus
+    /// missed), printed as PHP's `mutate` prints its MSI; 0 with nothing covered (D-035).
     pub fn detail(&self) -> String {
         let mut notes = Vec::new();
         if self.not_covered > 0 {
@@ -171,19 +172,19 @@ impl MutationScore {
         let detected = self.caught + self.timeout;
         let judged = detected + self.missed;
 
-        if judged == 0 {
-            return format!("no mutant was judged ({})", notes.join(", "));
-        }
-
         let notes = if notes.is_empty() {
             String::new()
         } else {
             format!("; {}", notes.join(", "))
         };
-        let score = detected as f64 / judged as f64 * 100.0;
+        let score = if judged == 0 {
+            0.0
+        } else {
+            detected as f64 / judged as f64 * 100.0
+        };
 
         format!(
-            "score {score:.2}% ({} caught, {} timed out, {} missed{notes})",
+            "MSI {score:.1}% over {judged} covered mutants ({} caught, {} timed out, {} missed{notes})",
             self.caught, self.timeout, self.missed
         )
     }
@@ -342,7 +343,7 @@ mod tests {
     fn a_missed_mutant_on_a_line_no_test_ran_is_not_covered() {
         // 9 caught; 7 missed, 5 of them in `untested` (line 16, run 0 times): 9 / 11
         assert_eq!(
-            Some("score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)".to_string()),
+            Some("MSI 81.8% over 11 covered mutants (9 caught, 0 timed out, 2 missed; 5 not covered)".to_string()),
             mutation_score(OUTCOMES, Some(&hits())).map(|score| score.detail())
         );
     }
@@ -373,11 +374,14 @@ mod tests {
     fn the_mutation_score_is_detected_over_judged() {
         // No coverage data: every judged mutant counts, 9 / 16
         assert_eq!(
-            Some("score 56.25% (9 caught, 0 timed out, 7 missed; no coverage data)".to_string()),
+            Some("MSI 56.2% over 16 covered mutants (9 caught, 0 timed out, 7 missed; no coverage data)".to_string()),
             mutation_score(OUTCOMES, None).map(|score| score.detail())
         );
         assert_eq!(
-            Some("score 75.00% (2 caught, 1 timed out, 1 missed; 4 unviable)".to_string()),
+            Some(
+                "MSI 75.0% over 4 covered mutants (2 caught, 1 timed out, 1 missed; 4 unviable)"
+                    .to_string()
+            ),
             mutation_score(
                 r#"{"caught":2,"timeout":1,"missed":1,"unviable":4,"outcomes":[]}"#,
                 Some(&LineHits::new())
@@ -385,7 +389,10 @@ mod tests {
             .map(|score| score.detail())
         );
         assert_eq!(
-            Some("no mutant was judged (3 unviable)".to_string()),
+            Some(
+                "MSI 0.0% over 0 covered mutants (0 caught, 0 timed out, 0 missed; 3 unviable)"
+                    .to_string()
+            ),
             mutation_score(
                 r#"{"caught":0,"timeout":0,"missed":0,"unviable":3,"outcomes":[]}"#,
                 Some(&LineHits::new())

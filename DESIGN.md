@@ -583,8 +583,13 @@ and cargo-mutants 27.1.0.
   caught mutant stays caught, since a doctest llvm-cov did not instrument may have caught it. An
   `unviable` mutant does not compile, so the suite never judged it and it is left out, as PHP
   leaves out equivalent ones. Measured on a crate with an untested function: 9 caught, 7 missed,
-  5 of them on lines run 0 times, so the score is 9 ÷ 11, `81.82%`, not 9 ÷ 16. Without coverage
-  data the step says so and scores every judged mutant. cargo-mutants exits 2 when a mutant is
+  5 of them on lines run 0 times, so the score is 9 ÷ 11, not 9 ÷ 16. It prints as PHP's
+  `mutate` prints its MSI, one place with `printf`'s `%.1f`, then the breakdown:
+  `MSI 81.8% over 11 covered mutants (9 caught, 0 timed out, 2 missed; 5 not covered)`. With
+  nothing covered PHP's score is 0, so the detail reads `MSI 0.0% over 0 covered mutants`. Until
+  0.1.6 it printed two places as `score 81.82%`, which this entry called PHP's score without
+  reading how PHP prints it. Without coverage data the step says so and scores every judged
+  mutant. cargo-mutants exits 2 when a mutant is
   missed and 3 when one only timed out; on those two the step fails only if a covered mutant was
   missed, so a timeout (detected, in PHP) or a mutant on a line no test ran passes. Any other
   exit, such as a failing baseline, keeps the tool's verdict.

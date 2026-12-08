@@ -337,9 +337,10 @@ top of a file. The timestamp is UTC.
 
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those
-plus missed), as `score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)`. A missed
-mutant on a line llvm-cov counted 0 times is not covered and left out; an unviable mutant does
-not compile and is not judged. The step fails, as PHP's does, only when a covered mutant was
+plus missed), printed as PHP prints its MSI, `MSI 81.8% over 11 covered mutants (9 caught, 0 timed
+out, 2 missed; 5 not covered)`. A missed mutant on a line llvm-cov counted 0 times is not
+covered and left out; an unviable mutant does not compile and is not judged. The step fails, as
+PHP's does, only when a covered mutant was
 missed: a timeout or an uncovered mutant alone passes, although cargo-mutants exits 2 or 3.
 With `--changed`, Crucible writes the change, untracked files included, as one diff to
 `target/crucible/changed.diff` and cargo-mutants mutates only the lines it touches.
