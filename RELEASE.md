@@ -1,5 +1,16 @@
 # Crucible for Rust — Released
 
+## v0.1.6 — unreleased
+
+- Crucible reads tools' output without colour (D-038). With `CARGO_TERM_COLOR=always`, which CI
+  sets, a nextest run produced no `test:finish` event, so the live map and the event stream saw
+  no test; `--fail-on-empty-test-suite` and `--fail-on-flaky` could not read nextest's `Summary`,
+  so a run that ran no test passed; and report details carried escape codes. Colour is now
+  removed from every captured line at capture: the same run gives 2 events, fails the empty
+  suite and has a plain report.
+- One hundred and fifty tests, fmt, clippy and the workspace suite are clean.
+- Not published yet; `0.1.5` remains the crates.io release.
+
 ## v0.1.5 — 2026-12-08
 
 Published on crates.io as `cargo-crucible` 0.1.5.

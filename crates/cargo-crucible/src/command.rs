@@ -56,8 +56,8 @@ pub fn run_with_env(
 
     Ok(CommandOutput {
         exit_code: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stdout: without_ansi(&String::from_utf8_lossy(&output.stdout)),
+        stderr: without_ansi(&String::from_utf8_lossy(&output.stderr)),
     })
 }
 
@@ -131,7 +131,7 @@ fn spawn_reader(
                 break;
             };
 
-            if sender.send((kind, line)).is_err() {
+            if sender.send((kind, without_ansi(&line))).is_err() {
                 break;
             }
         }
@@ -191,8 +191,8 @@ pub fn run_with_env_timeout(
         std::thread::sleep(Duration::from_millis(20));
     };
 
-    let stdout = String::from_utf8_lossy(&stdout.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned();
+    let stdout = without_ansi(&String::from_utf8_lossy(&stdout.join().unwrap_or_default()));
+    let stderr = without_ansi(&String::from_utf8_lossy(&stderr.join().unwrap_or_default()));
 
     let Some(status) = status else {
         bail!("timed out after {}s and was stopped", timeout.as_secs_f64());
@@ -203,6 +203,28 @@ pub fn run_with_env_timeout(
         stdout,
         stderr,
     })
+}
+
+/// The text without ANSI CSI sequences (`ESC [ … final byte`): Crucible reads
+/// tools' output as data, never shows it raw (D-038).
+pub(crate) fn without_ansi(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        } else {
+            plain.push(c);
+        }
+    }
+
+    plain
 }
 
 fn configured(root: &Path, program: &str, args: &[String], env: &[(String, String)]) -> Command {
@@ -271,6 +293,50 @@ mod tests {
                 .iter()
                 .any(|(stream, line)| *stream == Stream::Stderr && line == "two")
         );
+    }
+
+    /// A coloured nextest run, captured verbatim with `CARGO_TERM_COLOR=always`.
+    const COLOURED: &str = "../../tests/fixtures/nextest/coloured.stderr";
+
+    fn coloured_args() -> Vec<String> {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nextest/coloured.stderr");
+        assert!(fixture.is_file(), "{COLOURED}");
+        vec!["-c".to_string(), format!("cat '{}' >&2", fixture.display())]
+    }
+
+    #[test]
+    fn captured_output_has_no_colour_whichever_way_it_is_read() {
+        let mut parser = crate::progress::NextestStream::new();
+        let mut events = 0;
+        let streamed = run_streaming(Path::new("."), "sh", &coloured_args(), &[], |_, line| {
+            assert!(!line.contains('\u{1b}'), "{line:?}");
+            events += usize::from(matches!(
+                parser.event(line),
+                Some(crate::progress::Event::TestFinished { .. })
+            ));
+        })
+        .expect("streamed");
+        let buffered = run(Path::new("."), "sh", &coloured_args()).expect("buffered");
+        let timed = run_with_env_timeout(
+            Path::new("."),
+            "sh",
+            &coloured_args(),
+            &[],
+            Some(Duration::from_secs(10)),
+        )
+        .expect("timed");
+
+        // One passing and one failing test, as the plain run reads them.
+        assert_eq!(2, events);
+        for output in [&streamed, &buffered, &timed] {
+            assert!(!output.stderr.contains('\u{1b}'), "{:?}", output.stderr);
+            assert!(
+                output
+                    .stderr
+                    .contains("Summary [   0.004s] 2 tests run: 1 passed, 1 failed, 0 skipped")
+            );
+        }
     }
 
     #[test]

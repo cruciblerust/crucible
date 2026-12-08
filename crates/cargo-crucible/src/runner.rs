@@ -276,7 +276,7 @@ pub fn missing_tool(subcommand: &str, install: &str) -> String {
 /// installed: cargo's or rustup's own words, both measured (D-037).
 pub fn tool_missing(output: &CommandOutput, subcommand: &str) -> bool {
     // CI colours both: cargo wraps `error`, rustup wraps `error:` (both measured).
-    let stderr = without_ansi(&output.stderr);
+    let stderr = crate::command::without_ansi(&output.stderr);
     let cargo = output.exit_code == Some(101)
         && stderr.contains(&format!("error: no such command: `{subcommand}`"));
     let rustup = stderr.contains(&format!(
@@ -284,27 +284,6 @@ pub fn tool_missing(output: &CommandOutput, subcommand: &str) -> bool {
     ));
 
     cargo || rustup
-}
-
-/// The text without ANSI CSI sequences (`ESC [ … final byte`).
-fn without_ansi(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            for c in chars.by_ref() {
-                if ('@'..='~').contains(&c) {
-                    break;
-                }
-            }
-        } else {
-            plain.push(c);
-        }
-    }
-
-    plain
 }
 
 /// How llvm-cov runs: on which toolchain, and whether it instruments branches (D-036).

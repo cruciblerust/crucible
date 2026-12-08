@@ -637,3 +637,19 @@ available", and its module comment promised that `--check cpd` itself would say 
   `missing`; JUnit writes an `<error message="missing">` and SARIF a `crucible/missing-tool`
   result. A missing executor is a step too, where it used to end the run with one line on stderr
   and no report, and the checks still run.
+
+### D-038: Crucible reads tools' output without colour
+
+Crucible reads what a runner or check prints as data, for the live view, the event stream, the
+exit policy and the report, and never shows it raw: streamed lines go to its parsers only. A
+tool that colours its output when asked (`CARGO_TERM_COLOR=always`, which CI sets) therefore
+broke that reading. Measured on cargo-nextest 0.9.152 with one passing and one failing test:
+plain, the run produced 2 `test:finish` events; coloured, 0, so the live map and the event
+stream saw no test, `--fail-on-empty-test-suite` passed a run that ran no test because the
+`Summary` line no longer parsed, and the report detail carried escape codes. libtest's output
+under cargo is not coloured and was unaffected.
+
+Every captured line and stream, buffered, streamed or under a timeout, has its ANSI CSI sequences
+(`ESC [ … final byte`) removed at capture, before any parser or report sees it. One place rather
+than a `--color never` per tool: not every tool has the switch, and a tool added later is covered
+by the same rule.
