@@ -147,6 +147,16 @@ nextest's `hash:M/N` partition, which is stable when tests are added. `--list` s
 The report's shape does not change: the executor is a label and the same `tests` step. The
 execution contract is nextest's; the report, selection and exit code stay Crucible's.
 
+The two contracts differ because the runners differ, and Crucible keeps each as it is (measured
+on Rust 1.100.1 and cargo-nextest 0.9.152). Cargo builds each target into its own test binary,
+and libtest always runs every test in a binary; cargo's fail-fast only skips the binaries after a
+failing one, and Crucible passes `--no-fail-fast`, so every selected binary runs. Nextest runs
+each test as its own process and by default cancels the tests not yet started after a failure: on
+four tests run serially, one failure left three unrun and a second failing test unreported, the
+`tests` step carries nextest's `3/4 tests were not run` warning, and the map stops short of 100%.
+A run with no test to run passes with cargo and fails with nextest (exit 4), including a selected
+package that has no tests, which is common in Rust: a binary or a proc-macro.
+
 ### D-013: the PDF is a deterministic, dependency-free report view
 
 `--format pdf` writes a plain A4 PDF with the built-in Courier font. It carries the same command,

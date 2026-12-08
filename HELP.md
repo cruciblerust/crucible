@@ -165,6 +165,11 @@ cargo crucible --list --format json
 falls back to `cargo test` otherwise. `--executor cargo` and `--executor nextest` choose one
 explicitly; an explicit nextest that is not installed is an error, not a silent fallback.
 
+The executors keep their own contracts (D-012). Cargo runs every test in every selected test
+binary. Nextest runs each test as its own process and, after a failure, cancels the tests not yet
+started; the `tests` step then carries its `N/M tests were not run` warning. A run with no test to
+run, such as a selected package without tests, passes with cargo and fails with nextest (exit 4).
+
 `--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
 uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
 shards.
