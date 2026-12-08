@@ -1441,15 +1441,10 @@ struct CoverageReports {
 
 /// Write Crucible's own coverage documents from the last instrumented run
 /// (D-039, D-040).
-fn write_clover(root: &Path, mode: &CoverageMode, clover: &[(PathBuf, Document)]) -> Result<()> {
-    let lcov = cargo_llvm_cov_report(root, mode, &["--lcov"])?;
-    if !lcov.success() {
-        anyhow::bail!("cargo llvm-cov report --lcov: {}", failure_detail(&lcov));
-    }
-
+fn write_clover(root: &Path, lcov: &str, clover: &[(PathBuf, Document)]) -> Result<()> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let packages = selection::package_directories(&canonical)?;
-    let files = clover::from_lcov(&lcov.stdout, &canonical, &packages);
+    let files = clover::from_lcov(lcov, &canonical, &packages);
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
@@ -1512,11 +1507,26 @@ fn coverage_step(
         );
     }
 
-    let Some(lines) = coverage::lines(&summary.stdout) else {
+    // A line counts once, as in PHP: llvm-cov's summary counts a line
+    // shared by a function and its closure twice; LCOV's records do not (D-035).
+    let lcov = match cargo_llvm_cov_report(root, mode, &["--lcov"]) {
+        Ok(output) if output.success() => output.stdout,
+        Ok(output) => {
+            return Step::failed(
+                "coverage",
+                output.exit_code,
+                failure_detail(&output),
+                elapsed(),
+            );
+        }
+        Err(error) => return Step::error("coverage", error.to_string(), elapsed()),
+    };
+
+    let Some(lines) = coverage::lcov_lines(&lcov) else {
         return Step::failed(
             "coverage",
             summary.exit_code,
-            "could not read cargo llvm-cov's JSON summary",
+            "could not read cargo llvm-cov's LCOV",
             elapsed(),
         );
     };
@@ -1548,7 +1558,7 @@ fn coverage_step(
     }
 
     if !reports.clover.is_empty()
-        && let Err(error) = write_clover(root, mode, &reports.clover)
+        && let Err(error) = write_clover(root, &lcov, &reports.clover)
     {
         return Step::error("coverage", error.to_string(), elapsed());
     }

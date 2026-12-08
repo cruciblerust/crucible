@@ -546,10 +546,20 @@ and cargo-mutants 27.1.0.
 - `--check coverage` runs the tests once instrumented, `cargo llvm-cov --workspace --no-report`,
   then reads `cargo llvm-cov report --json --summary-only`: the step detail is the line total,
   `lines 80.00% (16/20)`. One instrumented run feeds every report.
+- A line counts once, as in PHP. llvm-cov's summary (JSON, text and LCOV's `LF`/`LH`) counts a
+  line once per function with code on it, so a line where a function and its closure both
+  start counts twice: measured 26/33 there against 25/32 in the same run's LCOV line records
+  and its Cobertura `lines-valid`. The step and `--min` therefore read the distinct lines of
+  `cargo llvm-cov report --lcov`, which Cobertura, Clover and the coverage services also
+  count, and every number Crucible prints for a run agrees. The JSON summary still decides
+  that a scope with no executable line fails, and carries the branch totals.
 - `--min <percent>` fails the coverage step below that line coverage, and asks for the coverage
-  check by itself, as in PHP. The number judged is the one printed, rounded to two places:
-  llvm-cov prints `66.67%` for 2 of 3 lines but its own `--fail-under-lines 66.67` fails on
-  66.666…, the decimal nobody can see that PHP's rule refuses to fail on. A scope with no
+  check by itself, as in PHP. The number printed and judged is PHP's `CoveragePercent`: floored
+  at two places, never rounded up, after rounding to six places (8.07% is 806.999… hundredths
+  in binary); the typed floor is rounded to two places. So 2 of 3 lines read `66.66%` and fail
+  `--min 66.67`, and 19 999 of 20 000 read `99.99%` and fail `--min 100`: an uncovered line
+  never prints as 100%. Until 0.1.6 this entry rounded instead, printing `66.67%` and passing
+  `--min 66.67`, and called that PHP's rule without reading PHP's code. A scope with no
   executable line fails, as in PHP: llvm-cov finds no coverage data and exits 1.
 - `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
   llvm-cov's own reports from the same run (`cargo llvm-cov report --cobertura`, `--html`,
@@ -665,11 +675,10 @@ its first Clover wrong for carrying statement lines only, so the method structur
 
 - Lines: `cargo llvm-cov report --lcov` (`--branch` too under `--coverage-branch`) from the
   same instrumented run. `DA:<line>,<hits>` is a statement; `BRDA` records are the conditionals,
-  zero without `--coverage-branch`, as in PHP. Each line counts once, as LCOV has it. llvm-cov's
-  own summary counts a line once per function with code on it, so a line where a function and
-  its closure both start counts twice there: measured 32 lines in LCOV against 33 in the
-  summary, and 34 against 34 once the closure became a named function. The Clover statement
-  total can therefore sit below the coverage step's line total; neither is wrong.
+  zero without `--coverage-branch`, as in PHP. Each line counts once, as the coverage step
+  counts it (D-035): llvm-cov's summary counts a line where a function and its closure both
+  start twice, 33 against 32 distinct, and 34 against 34 once the closure became a named
+  function.
 - Methods: every `fn` item, free, in an `impl` or a trait default, read with `syn`. llvm-cov's
   own function records carry mangled names (`_RNvMCs…7Counter4bump`), and PHP judges a method
   from its lines anyway: covered when a line of its span ran. A closure folds into the function

@@ -14,8 +14,38 @@ pub struct Lines {
     pub percent: f64,
 }
 
+/// The distinct lines of a `cargo llvm-cov report --lcov` document, each
+/// counted once (D-035); `None` when it has no line.
+pub fn lcov_lines(lcov: &str) -> Option<Lines> {
+    let mut hits: HashMap<(&str, &str), bool> = HashMap::new();
+    let mut file = "";
+
+    for line in lcov.lines() {
+        if let Some(path) = line.strip_prefix("SF:") {
+            file = path;
+        } else if let Some((number, count)) = line
+            .strip_prefix("DA:")
+            .and_then(|record| record.split_once(','))
+        {
+            let ran = count.split(',').next().is_some_and(|count| count != "0");
+            *hits.entry((file, number)).or_default() |= ran;
+        }
+    }
+
+    let count = hits.len() as u64;
+    let covered = hits.values().filter(|ran| **ran).count() as u64;
+
+    (count > 0).then(|| Lines {
+        count,
+        covered,
+        percent: 100.0 * covered as f64 / count as f64,
+    })
+}
+
 /// The line totals of a `cargo llvm-cov report --json --summary-only` document.
-/// Anything not of llvm-cov's export type is not read.
+/// Anything not of llvm-cov's export type is not read. The step counts LCOV's
+/// distinct lines instead (D-035); tests read this to measure the two apart.
+#[cfg(test)]
 pub fn lines(json: &str) -> Option<Lines> {
     totals(json, "lines")
 }
@@ -42,27 +72,34 @@ pub fn branches(json: &str) -> Option<Lines> {
     totals(json, "branches")
 }
 
-/// The percentage as llvm-cov prints it: two places.
+/// The percentage as printed and as judged, PHP's `CoveragePercent` (D-035):
+/// floored at two places, never rounded up, after rounding to six places, since
+/// 8.07 × 100 is 806.999… in binary.
 pub fn printed(percent: f64) -> f64 {
-    format!("{percent:.2}").parse().unwrap_or(percent)
+    ((percent * 100.0 * 1e6).round() / 1e6).floor() / 100.0
 }
 
 /// Whether the printed line coverage is below the floor.
 pub fn below(lines: Lines, min: f64) -> bool {
-    printed(lines.percent) < min
+    // A typed floor is a number someone wrote, rounded to two places, as in PHP.
+    printed(lines.percent) < (min * 100.0).round() / 100.0
 }
 
 /// The coverage step's detail: `lines 80.00% (16/20)`, and the floor when one failed.
 pub fn detail(lines: Lines, branches: Option<Lines>, min: Option<f64>) -> String {
     let mut total = format!(
         "lines {:.2}% ({}/{})",
-        lines.percent, lines.covered, lines.count
+        printed(lines.percent),
+        lines.covered,
+        lines.count
     );
 
     if let Some(branches) = branches {
         total.push_str(&format!(
             ", branches {:.2}% ({}/{})",
-            branches.percent, branches.covered, branches.count
+            printed(branches.percent),
+            branches.covered,
+            branches.count
         ));
     }
 
@@ -207,6 +244,19 @@ pub fn mutants_passed(exit_code: Option<i32>, score: Option<&MutationScore>) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_counts_once_where_llvm_covs_summary_counts_it_twice() {
+        // Measured: this run's summary and LF/LH say 26/33; its DA records and
+        // Cobertura say 25/32, line 26 holding a function and its closure.
+        let lcov = include_str!("../tests/fixtures/clover/lcov.info");
+        assert!(lcov.contains("LF:33\nLH:26"));
+
+        let lines = super::lcov_lines(lcov).expect("lines");
+        assert_eq!((32, 25), (lines.count, lines.covered));
+        assert_eq!(78.12, super::printed(lines.percent));
+        assert_eq!(None, super::lcov_lines("SF:/a.rs\nend_of_record\n"));
+    }
+
     use super::*;
 
     const COV: &str = include_str!("../tests/fixtures/llvm-cov/cov.json");
@@ -231,23 +281,42 @@ mod tests {
     }
 
     #[test]
-    fn the_floor_judges_the_printed_number() {
+    fn the_floor_judges_the_printed_number_floored_as_in_php() {
         let third = lines(THIRD).expect("third");
 
-        // llvm-cov prints 66.67% and its own --fail-under-lines 66.67 fails.
-        assert_eq!(66.67, printed(third.percent));
-        assert!(!below(third, 66.67));
-        assert!(below(third, 66.68));
+        // PHP's CoveragePercent: 2 of 3 lines is 66.66%, never rounded up.
+        assert_eq!(66.66, printed(third.percent));
+        assert!(!below(third, 66.66));
+        assert!(below(third, 66.67));
         assert!(!below(lines(COV).expect("cov"), 80.0));
+
+        // An uncovered line never reads 100%, nor passes a floor of 100.
+        let almost = Lines {
+            count: 20_000,
+            covered: 19_999,
+            percent: 99.995,
+        };
+        assert_eq!(
+            "lines 99.99% (19999/20000), below --min 100",
+            detail(almost, None, Some(100.0))
+        );
+
+        // 8.07% is 806.999… hundredths in binary; PHP rounds to six places first.
+        let binary = Lines {
+            count: 10_000,
+            covered: 807,
+            percent: 8.07,
+        };
+        assert_eq!(8.07, printed(binary.percent));
     }
 
     #[test]
     fn the_detail_names_the_line_total_and_a_failed_floor() {
         let third = lines(THIRD).expect("third");
-        assert_eq!("lines 66.67% (2/3)", detail(third, None, None));
-        assert_eq!("lines 66.67% (2/3)", detail(third, None, Some(60.0)));
+        assert_eq!("lines 66.66% (2/3)", detail(third, None, None));
+        assert_eq!("lines 66.66% (2/3)", detail(third, None, Some(60.0)));
         assert_eq!(
-            "lines 66.67% (2/3), below --min 70",
+            "lines 66.66% (2/3), below --min 70",
             detail(third, None, Some(70.0))
         );
     }

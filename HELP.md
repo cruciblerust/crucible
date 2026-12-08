@@ -303,11 +303,11 @@ opt-in. Checks run after the tests and add a step to the same report.
 `coverage` and `mutants` are integrations, not reimplementations: they invoke `cargo llvm-cov`
 and `cargo mutants` as checks. They are opt-in and can be much slower than the tests themselves.
 
-The coverage step's detail is llvm-cov's line total, `lines 80.00% (16/20)`, read from its JSON
-summary (D-035). `--min <percent>` fails the step below that line coverage and asks for the check
-by itself. The number judged is the one printed, rounded to two places: llvm-cov prints `66.67%`
-for 2 of 3 lines, so `--min 66.67` passes, although llvm-cov's own `--fail-under-lines 66.67`
-fails on 66.666…. A scope with no executable line fails.
+The coverage step's detail is the line total, `lines 80.00% (16/20)`, each line counted once as
+in llvm-cov's LCOV and Cobertura (D-035). `--min <percent>` fails the step below that line
+coverage and asks for the check by itself. The number judged is the one printed, floored at two
+places as in PHP: 2 of 3 lines read `66.66%` and fail `--min 66.67`, and an uncovered line never
+reads 100%. A scope with no executable line fails.
 
 `--coverage-branch` adds llvm-cov's branch total, `lines 80.00% (16/20), branches 75.00% (3/4)`,
 and branch data in every report file; each operand of `&&` and `||` is a branch of its own, and

@@ -24,7 +24,13 @@
   passed; the nextest doctest step got no filter, so a failing doctest the filter left out
   failed the run. The filter now goes to libtest after `--` on every runner. The 0.1.x notes
   recorded both as executor differences; they were Crucible's.
-- One hundred and sixty-three tests, fmt, clippy and the workspace suite are clean.
+- The coverage step counts each line once and floors its percent, as PHP does (D-035). It read
+  llvm-cov's JSON summary, which counts a line holding a function and its closure twice: one
+  run printed `26/33` beside a Cobertura of `25/32`, and passed `--min 78.13` it now fails at
+  `78.12%`. It also rounded the percent, which 0.1.5's notes called PHP's rule; PHP floors, so
+  2 of 3 lines now read `66.66%` and fail `--min 66.67`, and an uncovered line can no longer
+  print `100.00%` and pass `--min 100`.
+- One hundred and sixty-four tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08
