@@ -75,11 +75,17 @@
 - The `cpd` check reads `.crucible.md` files, as PHP's duplication check does (D-043).
   `cargo cpd` scans Rust alone, so Crucible compiles each file's blocks to Rust on their own
   lines and scans them with a copy of the sources; a copy in Markdown of a function in
-  `src/lib.rs`, which passed the check before, now fails it as
-  `src/lib.rs:1-7 = tests/copy.crucible.md:4-10`.
-- Crucible's own duplication is down from 13 clones to 12: the test, doctest and nextest
-  argument builders, libtest's counters and Clover's method visit share their code.
-- One hundred and ninety-five tests, fmt, clippy and the workspace suite are clean.
+  `src/lib.rs`, which passed the check before, now fails it, counted in the step's `clones=`
+  and named on the line after it as `src/lib.rs:1-7 = tests/copy.crucible.md:4-10`.
+- `--changed` names files from the workspace root when the workspace sits below the repository
+  root. `git diff` named a tracked change from the repository root (`app/src/lib.rs`) and an
+  untracked one from the workspace (`src/new.rs`), so the changed package was not selected,
+  `cargo mutants --in-diff` got paths it does not hold, and the `cpd` check passed a Markdown
+  copy it fails at the repository root. A change outside the workspace is no longer listed.
+- Crucible's own duplication is down from 13 clones to 10: the test, doctest and nextest
+  argument builders, libtest's counters, Clover's method visit and the selection tests'
+  fixtures share their code.
+- One hundred and ninety-seven tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

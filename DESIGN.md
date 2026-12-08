@@ -906,7 +906,8 @@ PHP; there is no `crucible.md` scope.
   `--no-orphans`; the project's own scan keeps the orphans and the clones between `.rs` files,
   and the second adds the clones that touch a Markdown file, named by the `.md`. Under
   `--changed` it keeps those that touch a file changed since the reference, as cpd's
-  `--changed` does. The folder is removed after the scan.
+  `--changed` does. The folder is removed after the scan. The step's summary counts them in
+  `clones=` and names each on a line after it, so the summary agrees with the verdict.
 - ✓ Measured: with `tests/copy.crucible.md` copying `src/lib.rs`'s function, the check passed
   before the change (`clones=0`) and fails after it with `exit=1` and
   `src/lib.rs:1-7 = tests/copy.crucible.md:4-10`, the block's lines in the Markdown; with
