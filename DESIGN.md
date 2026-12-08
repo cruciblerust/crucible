@@ -812,3 +812,31 @@ detail.
   `1700000000` with it; their event streams differ only in durations. Without the flag the
   same run carries the real time and durations with `SOURCE_DATE_EPOCH` set, and the existing
   tests of the formats and of the event stream pass unchanged.
+
+### D-042: `--completion <shell>` prints the shell completion script
+
+PHP's `crucible completion <shell>`, as a flag: every mode of `cargo crucible` is one
+(`--doctor`, `--list`, `--rules`, `--watch`; README), and the one free word is the test
+filter. An unknown shell is a usage error, exit 2 (D-004).
+
+- `bash`, `zsh` and `fish`, as in PHP. Generated from the parser, clap's definition of the
+  options, never from a list kept beside it (PHP `CompletionCommand`). It completes the
+  options, as PHP's does; a free word is a test filter, left alone.
+- It must complete `cargo crucible`, the way the README runs it. Each shell hands over
+  differently:
+  - bash: rustup's cargo completion hands `cargo crucible --exe` to `cargo-crucible`'s
+    completion as `cargo-crucible --exe` (✓ measured, bash 5.2, bash-completion 2.16).
+  - fish: fish's cargo completion does not hand over (✓ measured: `cargo crucible --exe`
+    completes nothing, `cargo-crucible --exe` completes); the script registers on `cargo`
+    under `__fish_seen_subcommand_from crucible`, as fish's `cargo.fish` does for `cargo-asm`.
+  - zsh: cargo's `_cargo` calls `_cargo-crucible` (✓ read in rustup's `_cargo`, line 372); zsh
+    is not installed here, so this one is read, not run.
+- Crucible writes the three scripts, as PHP does. `clap_complete`'s fish script registers on
+  the binary it is generated for (✓ measured with 4.6.12: `complete -c cargo-crucible -l
+  executor -r`), and fish needs it on `cargo`. Aliases are offered too, as in PHP (`--dirty`).
+- ✓ Measured: before the change `--completion bash` was rejected; after it every long option
+  clap defines, 40 of them, is in each script, and an unknown shell exits 2. In bash 5.2 with
+  rustup's cargo completion loaded, `cargo crucible --exe` completes to `--executor`,
+  `cargo crucible --dir` to `--dirty` and `cargo-crucible --rep` to `--report --reproducible`.
+  In fish 4.0, sourced and from `conf.d`, `cargo crucible --exe` completes to `--executor`, and
+  `cargo build --` offers none of Crucible's options. The zsh script is not run here.

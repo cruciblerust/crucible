@@ -60,7 +60,12 @@
   carried each step's duration, so two runs of the same code never wrote the same bytes. They
   now promise what is measured: the same bytes under `--reproducible`. The PDF stays
   deterministic as D-013 says: the same report renders the same bytes.
-- One hundred and eighty-three tests, fmt, clippy and the workspace suite are clean.
+- `--completion <bash|zsh|fish>` prints the shell completion script, PHP Crucible's
+  `completion <shell>` (D-042), generated from the options themselves. It completes
+  `cargo crucible --…` as well as `cargo-crucible --…`: measured in bash 5.2 through rustup's
+  cargo completion and in fish 4.0, where it registers on `cargo` because fish's cargo
+  completion does not hand over. The zsh script is not run here.
+- One hundred and eighty-nine tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

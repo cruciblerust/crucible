@@ -34,6 +34,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--exclude-filter <name>` | Leave out tests whose name contains `<name>`; repeatable. Passed as `--skip`. |
 | `--jobs <N>` | Number of build jobs. |
 | `--doctor` | Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests. |
+| `--completion <bash\|zsh\|fish>` | Print the shell completion script and exit. |
 | `--watch` | Re-run when source files change. Ctrl-C stops it. |
 | `--no-tests` | Run only the checks; skip the test suite and doctests. Needs `--check` or a configured check. |
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
@@ -130,6 +131,22 @@ two runs of the same code write the same bytes and `cmp` answers whether behavio
 - `human`, JUnit and the live view keep real times: `human` and the live view are the console,
   and to JUnit's readers a duration is a result. A `--report human=PATH` file is not
   reproducible; use one of the formats above.
+
+## Shell completion
+
+`--completion <bash|zsh|fish>` prints the tab-completion script for the shell (D-042), generated
+from the options themselves, aliases included, so it cannot offer one the binary rejects. It
+completes `cargo crucible --…` and `cargo-crucible --…`:
+
+```sh
+eval "$(cargo crucible --completion bash)"      # ~/.bashrc; needs bash-completion 2.12+ for `cargo crucible`
+eval "$(cargo crucible --completion zsh)"       # ~/.zshrc, after compinit
+cargo crucible --completion fish > ~/.config/fish/conf.d/cargo-crucible.fish
+```
+
+fish's own cargo completion does not hand a subcommand over, so the fish script registers the
+options on `cargo` after `crucible`; it is loaded from `conf.d`, not `completions`, for that
+reason. The zsh script defines `_cargo-crucible`, the function cargo's zsh completion calls.
 
 ## Live view
 

@@ -1,6 +1,7 @@
 mod checks;
 mod clover;
 mod command;
+mod completion;
 mod coverage;
 mod cpd;
 mod doctor;
@@ -22,7 +23,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use clap::{Parser, ValueEnum};
+use clap::{CommandFactory, Parser, ValueEnum};
 
 use checks::{CheckFormat, load as load_checks, summarize_crucible_json};
 use command::{CommandOutput, Stream, run_streaming, run_with_env_timeout};
@@ -112,6 +113,10 @@ struct Cli {
     /// Write the live event stream as `seq event key=value` lines to FILE.
     #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
     log_events_verbose: Option<PathBuf>,
+
+    /// Print the tab-completion script for a shell and exit.
+    #[arg(long, value_enum, value_name = "SHELL")]
+    completion: Option<completion::Shell>,
 
     /// Leave out what the run's timing decides in what is written for machines, and stamp
     /// times with SOURCE_DATE_EPOCH (the epoch when unset), so two runs write the same bytes.
@@ -393,6 +398,11 @@ fn run() -> Result<()> {
     let cli = Cli::parse_from(normalize_args(std::env::args().collect()));
     let root = std::env::current_dir()?;
     let format = Format::from(cli.format);
+
+    if let Some(shell) = cli.completion {
+        print!("{}", completion::script(shell, &Cli::command()));
+        return Ok(());
+    }
 
     if cli.doctor {
         let mut report = Report::new("cargo crucible --doctor");
@@ -2201,6 +2211,42 @@ mod tests {
             let cli = Cli::try_parse_from(["cargo-crucible", option, "out/clover.xml"])
                 .unwrap_or_else(|error| panic!("{option}: {error}"));
             assert!(wants_coverage(&cli), "{option}");
+        }
+    }
+
+    #[test]
+    fn completion_prints_a_script_for_each_shell() {
+        for shell in ["bash", "zsh", "fish"] {
+            assert!(
+                Cli::try_parse_from(["cargo-crucible", "--completion", shell]).is_ok(),
+                "{shell}"
+            );
+        }
+        assert!(Cli::try_parse_from(["cargo-crucible", "--completion", "tcsh"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--completion"]).is_err());
+    }
+
+    #[test]
+    fn the_real_scripts_offer_every_long_option() {
+        let mut command = Cli::command();
+        command.build();
+        let options = command
+            .get_arguments()
+            .filter_map(|arg| arg.get_long())
+            .collect::<Vec<_>>();
+        for expected in ["executor", "completion", "reproducible", "help", "version"] {
+            assert!(options.contains(&expected), "{options:?}");
+        }
+
+        for shell in [
+            completion::Shell::Bash,
+            completion::Shell::Zsh,
+            completion::Shell::Fish,
+        ] {
+            let script = completion::script(shell, &Cli::command());
+            for option in &options {
+                assert!(script.contains(option), "{shell:?} lacks --{option}");
+            }
         }
     }
 

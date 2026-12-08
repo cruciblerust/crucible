@@ -35,7 +35,7 @@ PHP has these; Rust has no decision either way:
 | Mutation depth | `mutate`, mutation index, score over covered mutants, resume | `cargo mutants --workspace` after coverage: PHP's score and verdict, `--changed` via `--in-diff`; no resume |
 | Report depth | JSON, SARIF, Markdown, PDF, JUnit, OTR, testdox, TeamCity | human, agent, JSON, Markdown, JUnit, SARIF, NDJSON, PDF |
 | Slow-test profile | `--profile` with runtime shares | none |
-| DX | `--init`, `manual`, `completion`, migration tools | `--doctor` only |
+| DX | `--init`, `manual`, `completion`, migration tools | `--doctor` and `--completion` (D-042); no `--init`, manual command or migration tools |
 
 ## Where Rust is ahead
 
