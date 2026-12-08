@@ -223,7 +223,7 @@ impl MapView {
                         Outcome::Passed => ('#', Style::fg(Color::Green)),
                         Outcome::Failed => ('x', Style::fg(Color::Red)),
                         Outcome::Skipped => ('-', Style::fg(Color::Yellow)),
-                        Outcome::Error => ('!', Style::fg(Color::Magenta)),
+                        Outcome::Error | Outcome::Missing => ('!', Style::fg(Color::Magenta)),
                     }
                 } else {
                     ('.', Style::fg(Color::DarkGray))
@@ -278,6 +278,7 @@ fn draw_step(screen: &mut Screen, y: usize, width: usize, step: &Step, color: bo
         Outcome::Failed => ("FAIL", Style::fg(Color::Red)),
         Outcome::Skipped => ("SKIP", Style::fg(Color::Yellow)),
         Outcome::Error => ("ERR ", Style::fg(Color::Magenta)),
+        Outcome::Missing => ("MISS", Style::fg(Color::Magenta)),
     };
 
     screen.put(0, y, label, if color { style } else { Style::default() });

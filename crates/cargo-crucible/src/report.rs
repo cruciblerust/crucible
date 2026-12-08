@@ -37,6 +37,8 @@ pub enum Outcome {
     Failed,
     Skipped,
     Error,
+    /// The tool the step needs is not installed (D-037).
+    Missing,
 }
 
 impl Outcome {
@@ -46,6 +48,7 @@ impl Outcome {
             Self::Failed => "FAIL",
             Self::Skipped => "SKIP",
             Self::Error => "ERROR",
+            Self::Missing => "MISSING",
         }
     }
 
@@ -55,11 +58,12 @@ impl Outcome {
             Self::Failed => "failed",
             Self::Skipped => "skipped",
             Self::Error => "error",
+            Self::Missing => "missing",
         }
     }
 
     fn is_failure(self) -> bool {
-        matches!(self, Self::Failed | Self::Error)
+        matches!(self, Self::Failed | Self::Error | Self::Missing)
     }
 }
 
@@ -118,6 +122,18 @@ impl Step {
         }
     }
 
+    /// The tool is not installed; the detail names it and its install command (D-037).
+    pub fn missing(name: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            outcome: Outcome::Missing,
+            exit_code: None,
+            detail: Some(detail.into()),
+            findings: Vec::new(),
+            duration_ms: 0,
+        }
+    }
+
     pub fn error(name: impl Into<String>, detail: impl Into<String>, duration_ms: u128) -> Self {
         Self {
             name: name.into(),
@@ -171,7 +187,11 @@ impl Report {
     }
 
     pub fn exit_code(&self) -> i32 {
-        if self.steps.iter().any(|step| step.outcome == Outcome::Error) {
+        if self
+            .steps
+            .iter()
+            .any(|step| matches!(step.outcome, Outcome::Error | Outcome::Missing))
+        {
             2
         } else if self
             .steps
@@ -455,7 +475,7 @@ impl Report {
                     let _ = writeln!(out, "      <skipped/>");
                     let _ = writeln!(out, "    </testcase>");
                 }
-                Outcome::Failed | Outcome::Error => {
+                Outcome::Failed | Outcome::Error | Outcome::Missing => {
                     let tag = if step.outcome == Outcome::Failed {
                         "failure"
                     } else {
@@ -538,10 +558,10 @@ impl Report {
                 continue;
             }
 
-            let rule = if step.outcome == Outcome::Failed {
-                "crucible/failed-step"
-            } else {
-                "crucible/error-step"
+            let rule = match step.outcome {
+                Outcome::Failed => "crucible/failed-step",
+                Outcome::Missing => "crucible/missing-tool",
+                _ => "crucible/error-step",
             };
             let mut text = format!("{} {}", step.name, step.outcome.word());
 
@@ -584,6 +604,12 @@ impl Report {
                 "id": "crucible/error-step",
                 "name": "ErrorStep",
                 "shortDescription": { "text": "A Crucible step could not run." },
+                "helpUri": "https://github.com/cruciblerust/crucible"
+            }),
+            serde_json::json!({
+                "id": "crucible/missing-tool",
+                "name": "MissingTool",
+                "shortDescription": { "text": "A tool a Crucible step needs is not installed." },
                 "helpUri": "https://github.com/cruciblerust/crucible"
             }),
         ];
@@ -685,7 +711,8 @@ impl Report {
             "status": self.status_word(),
             "steps": self.steps.len(),
             "failed": failed,
-            "errored": errored
+            "errored": errored,
+            "missing": self.count(Outcome::Missing)
         });
         let _ = writeln!(
             out,
@@ -700,8 +727,16 @@ impl Report {
         match self.exit_code() {
             0 => "passed",
             1 => "failed",
+            _ if self.count(Outcome::Error) == 0 => "missing",
             _ => "error",
         }
+    }
+
+    fn count(&self, outcome: Outcome) -> usize {
+        self.steps
+            .iter()
+            .filter(|step| step.outcome == outcome)
+            .count()
     }
 
     pub(crate) fn summary(&self) -> String {
@@ -717,11 +752,12 @@ impl Report {
             .count();
 
         format!(
-            "status={} steps={} failed={} errored={}",
+            "status={} steps={} failed={} errored={} missing={}",
             self.status_word(),
             self.steps.len(),
             failed,
             errored,
+            self.count(Outcome::Missing),
         )
     }
 }

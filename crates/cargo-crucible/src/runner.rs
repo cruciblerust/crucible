@@ -255,6 +255,33 @@ pub fn cargo_check(root: &Path, packages: &[String]) -> Result<CommandOutput> {
     run(root, "cargo", &args)
 }
 
+/// The cargo subcommand a check runs and the command that installs it (D-037).
+pub fn check_tool(check: &str) -> Option<(&'static str, &'static str)> {
+    match check {
+        "coverage" => Some(("llvm-cov", "cargo install cargo-llvm-cov")),
+        "mutants" => Some(("mutants", "cargo install cargo-mutants")),
+        "cpd" => Some(("cpd", "cargo install cargo-cpd")),
+        "fmt" => Some(("fmt", "rustup component add rustfmt")),
+        "clippy" => Some(("clippy", "rustup component add clippy")),
+        _ => None,
+    }
+}
+
+/// The step for a tool that is not installed, naming it and its install command.
+pub fn missing_tool(subcommand: &str, install: &str) -> String {
+    format!("`cargo {subcommand}` is not installed; install it with `{install}`")
+}
+
+/// Whether `cargo <subcommand> --version` runs: the probe `--doctor` uses.
+pub fn tool_available(root: &Path, subcommand: &str) -> bool {
+    run(
+        root,
+        "cargo",
+        &[subcommand.to_string(), "--version".to_string()],
+    )
+    .is_ok_and(|output| output.success())
+}
+
 /// How llvm-cov runs: on which toolchain, and whether it instruments branches (D-036).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CoverageMode {
@@ -277,9 +304,11 @@ pub fn branch_toolchain(
         return Ok(Some("+nightly".to_string()));
     }
 
-    Err("branch coverage needs a nightly toolchain: \
-         rustup toolchain install nightly --component llvm-tools-preview"
-        .to_string())
+    Err(
+        "the nightly toolchain branch coverage needs is not installed; \
+         install it with `rustup toolchain install nightly --component llvm-tools-preview`"
+            .to_string(),
+    )
 }
 
 /// Probe the toolchains `branch_toolchain` chooses between.

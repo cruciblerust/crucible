@@ -36,6 +36,7 @@ use runner::{
     cargo_test_args, cargo_test_list, coverage_mode, failure_detail, has_doctest_target,
     nextest_args, nextest_available,
 };
+use runner::{check_tool, missing_tool, tool_available};
 use selection::{changed_files_since, packages_for};
 use state::{clear_last_failed, last_failed_packages, record_last_failed};
 use tui::Capabilities;
@@ -650,9 +651,20 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             .unwrap_or_else(|| "whole workspace".to_string()),
     ));
 
-    if !cli.no_tests {
-        let executor = resolve_executor(root, cli.executor)?;
+    // An executor that is not installed is missing; the checks still run (D-037).
+    let executor = if cli.no_tests {
+        None
+    } else {
+        match resolve_executor(root, cli.executor) {
+            Ok(executor) => Some(executor),
+            Err(step) => {
+                record(&mut report, progress, step);
+                None
+            }
+        }
+    };
 
+    if let Some(executor) = executor {
         if executor == Executor::Cargo && (cli.retries.is_some() || cli.shard.is_some()) {
             anyhow::bail!(
                 "--retries and --shard need cargo nextest; install it or use --executor cargo without them"
@@ -684,6 +696,18 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
 
     for check in &checks {
         let started = Instant::now();
+
+        // A tool that is not installed is missing, not a failure (D-037).
+        if let Some((subcommand, install)) = check_tool(check)
+            && !tool_available(root, subcommand)
+        {
+            record(
+                &mut report,
+                progress,
+                Step::missing(check.clone(), missing_tool(subcommand, install)),
+            );
+            continue;
+        }
 
         match check.as_str() {
             "laravel" => {
@@ -737,7 +761,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                         coverage_run = Some(mode);
                         step
                     }
-                    Err(message) => Step::error("coverage", message, started.elapsed().as_millis()),
+                    Err(message) => Step::missing("coverage", message),
                 };
 
                 // The mutants step reads which lines ran from this same run.
@@ -1520,16 +1544,21 @@ fn run_check(
     }
 }
 
-fn resolve_executor(root: &Path, choice: ExecutorChoice) -> Result<Executor> {
+/// The executor, or the `missing` step when the one asked for is not installed (D-037).
+fn resolve_executor(root: &Path, choice: ExecutorChoice) -> std::result::Result<Executor, Step> {
     match choice {
         ExecutorChoice::Cargo => Ok(Executor::Cargo),
         ExecutorChoice::Nextest => {
             if nextest_available(root) {
                 Ok(Executor::Nextest)
             } else {
-                anyhow::bail!(
-                    "cargo nextest is not installed; install cargo-nextest or use --executor cargo"
-                )
+                Err(Step::missing(
+                    "nextest",
+                    format!(
+                        "{}, or use --executor cargo",
+                        missing_tool("nextest", "cargo install cargo-nextest --locked")
+                    ),
+                ))
             }
         }
         ExecutorChoice::Auto => {

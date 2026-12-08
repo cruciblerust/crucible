@@ -238,7 +238,7 @@ mod tests {
         assert!(pdf.starts_with("%PDF-1.4\n"));
         assert!(pdf.contains("/BaseFont /Courier"));
         assert!(pdf.contains("(cargo crucible) Tj"));
-        assert!(pdf.contains("(Result: status=failed steps=2 failed=1 errored=0) Tj"));
+        assert!(pdf.contains("(Result: status=failed steps=2 failed=1 errored=0 missing=0) Tj"));
         assert!(pdf.ends_with("%%EOF\n"));
         assert!(pdf.contains("\nxref\n"));
     }

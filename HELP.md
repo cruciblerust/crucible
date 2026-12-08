@@ -135,7 +135,15 @@ view never touch each other.
 |---|---|
 | `0` | Every step passed. |
 | `1` | A step failed. |
-| `2` | The run could not proceed — metadata, git, or an invocation error. |
+| `2` | The run could not proceed — metadata, git, an invocation error, or a tool a step needs is not installed. |
+
+A step says which of three things happened: `failed` when its tool ran and found something,
+`error` when Crucible or the tool broke while running, and `missing` when the tool is not
+installed (D-037). A missing step names the tool and its install command, as
+`` `cargo llvm-cov` is not installed; install it with `cargo install cargo-llvm-cov` ``, and the
+tool is not run; Crucible never installs anything itself. The summary counts it apart,
+`missing=N`, with the status `missing` when nothing errored. `--executor nextest` without
+nextest is a missing step too, and the checks still run.
 
 By default only a failed step fails the run, as in PHP Crucible; an exit-policy option promotes
 something else (D-033):
@@ -252,7 +260,8 @@ library target to test.
 
 - `cargo --version`, `git --version` and `cargo metadata` are required;
 - `cargo nextest`, `cargo cpd`, `cargo fmt`, `cargo clippy`, `cargo llvm-cov` and
-  `cargo mutants` are optional and reported as `SKIP` when missing;
+  `cargo mutants` are optional and reported as `SKIP` when missing; a run that asks for one
+  reports it `missing`, with its install command;
 - a required failure is an error, so the exit code is `2`.
 
 The output uses the same report formats, so `--doctor --format json` is the machine-readable

@@ -55,7 +55,7 @@ impl EventLog {
             Event::TestFinished { name, outcome } => {
                 match outcome {
                     Outcome::Passed => self.passed += 1,
-                    Outcome::Failed | Outcome::Error => self.failed += 1,
+                    Outcome::Failed | Outcome::Error | Outcome::Missing => self.failed += 1,
                     Outcome::Skipped => self.skipped += 1,
                 }
                 self.emit(
@@ -133,6 +133,7 @@ fn word(outcome: Outcome) -> &'static str {
         Outcome::Failed => "fail",
         Outcome::Skipped => "skip",
         Outcome::Error => "error",
+        Outcome::Missing => "missing",
     }
 }
 

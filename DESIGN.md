@@ -602,3 +602,31 @@ with "the option `Z` is only accepted on the nightly compiler"). Measured on rus
 Not mapped: `--path-coverage`. rustc instruments blocks, branches and conditions only (`-Z
 coverage-options` accepts `block`, `branch` or `condition`); its MC/DC option was removed and
 fails to compile with "incorrect value `mcdc`", so no route-through-a-function measure exists.
+
+### D-037: a missing tool is `missing`, not a failure and not an error
+
+A step reports what happened to the work asked of it: `failed` when the tool ran and found
+something, `error` when Crucible or the tool broke while running, and now `missing` when the tool
+it needs is not installed. Measured before this entry, with no cargo plugins reachable: `--check
+coverage`, `--check mutants` and `--check cpd` each reported `fail exit=101` with cargo's raw
+"no such command" text, which reads exactly like a check that found problems, and a missing
+nightly for `--coverage-branch` reported `error`. `--doctor` already knew each tool as "not
+available", and its module comment promised that `--check cpd` itself would say what is missing.
+
+- Before a check runs, Crucible probes its tool the way `--doctor` does (`cargo <tool>
+  --version`). A failed probe records a `missing` step whose detail names the tool and the
+  command that installs it, and the tool is not run:
+  - `coverage`: `cargo install cargo-llvm-cov`; `mutants`: `cargo install cargo-mutants`;
+  - `cpd`: `cargo install cargo-cpd`; `fmt`: `rustup component add rustfmt`;
+  - `clippy`: `rustup component add clippy`;
+  - `--coverage-branch` without a nightly: `rustup toolchain install nightly --component
+    llvm-tools-preview`;
+  - `--executor nextest` without nextest: `cargo install cargo-nextest --locked`.
+- Crucible never installs anything itself, as PHP's browser tier says of Playwright.
+- `missing` exits 2, the code for a run that could not do what was asked, as PHP's missing
+  coverage driver does. The summary counts it apart, `missing=N`, and its status is `missing`
+  when nothing errored. The human report writes `MISSING` and the agent `outcome=missing`, the
+  live view `MISS` in its four-column slot; JSON, NDJSON and the event stream use the word
+  `missing`; JUnit writes an `<error message="missing">` and SARIF a `crucible/missing-tool`
+  result. A missing executor is a step too, where it used to end the run with one line on stderr
+  and no report, and the checks still run.

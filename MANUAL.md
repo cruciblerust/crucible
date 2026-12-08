@@ -136,7 +136,8 @@ last-failed test state.
 
 `--doctor` checks the project instead of running it. `cargo`, `git` and `cargo metadata` are
 required; `cargo nextest`, `cargo cpd`, `cargo fmt`, `cargo clippy`, `cargo llvm-cov` and
-`cargo mutants` are optional and reported as `SKIP` when missing. A required failure is an
+`cargo mutants` are optional and reported as `SKIP` when missing; a run that asks for one reports
+it `missing` with its install command, never `failed` (D-037). A required failure is an
 error, so the exit code is `2`. The report uses
 the same `human`, `agent`, `json`, `markdown`, `junit`, `sarif`, `ndjson` and `pdf` writers.
 
@@ -338,7 +339,7 @@ An agent step looks like:
 ```text
 STEP name=tests outcome=pass exit=0 duration_ms=143
 STEP name=cpd outcome=fail exit=1 duration_ms=98 detail="a clone at src/cart.rs:41"
-SUMMARY status=failed steps=2 failed=1 errored=0
+SUMMARY status=failed steps=2 failed=1 errored=0 missing=0
 ```
 
 The JSON form carries the command, the selected files and packages, and the steps with their
