@@ -1,13 +1,5 @@
 # Crucible for Rust — Released
 
-## v0.1.5 — unreleased
-
-- A test run that runs no test fails with the cargo executor too. A filter that matched nothing,
-  or a project with only ignored tests, passed with no test run; nextest already failed it (exit
-  4), and the cargo executor now fails the `tests` step with `no tests to run` (D-033).
-- One hundred and twenty-one tests, fmt, clippy and the workspace suite are clean.
-- Not published yet; `0.1.4` remains the crates.io release.
-
 ## v0.1.4 — 2026-12-07
 
 Published on crates.io as `cargo-crucible` 0.1.4.

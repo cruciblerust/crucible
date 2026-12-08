@@ -447,20 +447,3 @@ removes.
 Like `--test-threads`, it describes a test run, so it conflicts with `--list`, `--doctor` and
 `--no-tests`. An exclusion that matches nothing excludes nothing; Crucible does not check the
 names, because the runner owns them.
-
-### D-033: a test run that runs no test fails, on both executors
-
-A filter that matches nothing made the cargo executor report a passed run with no test run: the
-false green D-002 rejects. Measured on cargo-nextest 0.9.152, nextest already refuses it: with its
-default `--no-tests auto`, a run with no test to run fails with exit 4, whether the project has no
-tests, only ignored ones, or a filter or `--exclude-filter` left none. Crucible keeps that rule and
-gives the cargo executor the same one. Libtest prints one `test result:` line per test binary and
-per doctest crate (measured on Rust 1.100.1); when `cargo test` exits 0 and those lines add up to
-no passed and no failed test, the tests step fails with `no tests to run`. An ignored test is not a
-test that ran, as nextest counts it. Crucible does not pass `--no-tests` to nextest: its default is
-already this rule.
-
-Measured alongside, and not changed here: with a positional filter, `cargo test` runs no doctests
-at all, even one whose name contains the filter, while the nextest doctest step runs every doctest
-unfiltered. Under nextest, a package whose only tests are doctests fails its tests step by
-nextest's own rule.

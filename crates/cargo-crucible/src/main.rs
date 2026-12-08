@@ -738,7 +738,12 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
 
     match test_output {
         Ok(output) => {
-            let step = tests_step(executor, &output, started.elapsed().as_millis());
+            let duration = started.elapsed().as_millis();
+            let step = if output.success() {
+                Step::passed("tests", output.exit_code, duration)
+            } else {
+                Step::failed("tests", output.exit_code, failure_detail(&output), duration)
+            };
             record(report, progress, step);
         }
         Err(error) => record(
@@ -781,47 +786,6 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
             }
         }
     }
-}
-
-/// The tests step from the executor's finished output. A cargo run that
-/// exits 0 having run no test fails, as nextest's own default does (D-033).
-fn tests_step(executor: Executor, output: &CommandOutput, duration: u128) -> Step {
-    if !output.success() {
-        return Step::failed("tests", output.exit_code, failure_detail(output), duration);
-    }
-
-    if executor == Executor::Cargo && libtest_ran(&output.stdout) == Some(0) {
-        return Step::failed("tests", output.exit_code, "no tests to run", duration);
-    }
-
-    Step::passed("tests", output.exit_code, duration)
-}
-
-/// Passed plus failed tests over libtest's `test result:` lines, one per test
-/// binary and doctest crate; `None` when there is no such line to count.
-fn libtest_ran(stdout: &str) -> Option<usize> {
-    let mut ran = None;
-
-    for line in stdout.lines() {
-        let Some(result) = line.strip_prefix("test result: ") else {
-            continue;
-        };
-
-        for part in result.split(';') {
-            let mut words = part.split_whitespace().rev();
-            let (Some(kind), Some(count)) = (words.next(), words.next()) else {
-                continue;
-            };
-
-            if matches!(kind, "passed" | "failed")
-                && let Ok(count) = count.parse::<usize>()
-            {
-                *ran.get_or_insert(0) += count;
-            }
-        }
-    }
-
-    ran
 }
 
 fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress) {
@@ -1246,53 +1210,6 @@ mod tests {
         assert!(error.contains("view-missing"), "{error}");
 
         assert!(rules_listing(None, Format::Markdown).is_err());
-    }
-
-    fn exited_zero(stdout: &str) -> CommandOutput {
-        CommandOutput {
-            exit_code: Some(0),
-            stdout: stdout.to_string(),
-            stderr: String::new(),
-        }
-    }
-
-    #[test]
-    fn a_cargo_run_that_runs_no_test_fails() {
-        // `cargo test nomatch_zzz`: 0 passed; 0 failed; 12 filtered out; exit 0
-        // An ignored test is not a test that ran: 0 passed; 0 failed; 1 ignored; exit 0
-        for (capture, name) in [
-            (
-                include_str!("../tests/fixtures/cargo/no-match.txt"),
-                "no-match",
-            ),
-            (
-                include_str!("../tests/fixtures/cargo/only-ignored.txt"),
-                "only-ignored",
-            ),
-        ] {
-            let step = tests_step(Executor::Cargo, &exited_zero(capture), 1);
-            assert_eq!(report::Outcome::Failed, step.outcome, "{name}");
-            assert_eq!(Some("no tests to run"), step.detail.as_deref(), "{name}");
-        }
-    }
-
-    #[test]
-    fn a_cargo_run_with_a_passed_test_or_doctest_passes() {
-        // 1 passed in the unit tests; 1 passed in the doctests and 0 in the unit tests
-        for capture in [
-            include_str!("../tests/fixtures/cargo/one-passed.txt"),
-            include_str!("../tests/fixtures/cargo/doctest-only.txt"),
-        ] {
-            let step = tests_step(Executor::Cargo, &exited_zero(capture), 1);
-            assert_eq!(report::Outcome::Passed, step.outcome);
-        }
-    }
-
-    #[test]
-    fn nextest_keeps_its_own_no_tests_rule() {
-        // nextest reports on stderr and fails a run with no test itself (exit 4).
-        let step = tests_step(Executor::Nextest, &exited_zero(""), 1);
-        assert_eq!(report::Outcome::Passed, step.outcome);
     }
 
     #[test]
