@@ -132,6 +132,33 @@ two runs of the same code write the same bytes and `cmp` answers whether behavio
   and to JUnit's readers a duration is a result. A `--report human=PATH` file is not
   reproducible; use one of the formats above.
 
+## Markdown test files
+
+A `*.crucible.md` file in a package's directory is a test file (D-043): every code block in it
+is a test, Rust by default (a block tagged `text`, `sh` or another language is prose). Crucible
+finds the files by their suffix and runs each with `rustdoc --test` in a `markdown` step after
+the tests, linked with the package's library, dependencies and dev-dependencies, in the
+package's directory, as Cargo runs doctests:
+
+````md
+# Deps
+
+The library adds its helper's one to two.
+
+```
+assert_eq!(app::three(), 3);
+assert_eq!(helper::one(), 1);
+```
+````
+
+A test is named by its file, the heading above it and its line:
+`app/tests/deps.crucible.md - Deps (line 5)`. Each block is its own program; share setup
+through a function of the crate or rustdoc's hidden `# ` lines. `--list` lists them, and a
+filter selects them as it selects doctests. rustdoc splits a filter on spaces and runs a test
+any word matches, so select one with a fragment that has no space (`Deps`, `5)`).
+`target`, hidden directories and a nested package's directory are not searched. `cargo cpd`
+does not read `.crucible.md` files.
+
 ## Shell completion
 
 `--completion <bash|zsh|fish>` prints the tab-completion script for the shell (D-042), generated

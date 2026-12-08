@@ -13,6 +13,9 @@ These are not gaps to close without a new decision:
 - Cargo metadata instead of `crucible.php`;
 - no snapshots or browser tier;
 - no PHPUnit/Pest migration tools;
+- a `.crucible.md` test file is run by rustdoc, each block its own program, with no
+  `crucible.md` scope (**D-043**); PHP compiles a document's blocks into one file and reads a
+  `crucible.md` scope (PHP D-208, D-210, D-211, D-213);
 - checks run after the tests (**D-009**); PHP runs them before the tests and lets a stop option end
   the run at a failing check (PHP D-204).
 
@@ -20,13 +23,13 @@ These are not gaps to close without a new decision:
 
 PHP has these; Rust has no decision either way:
 
-- Markdown test files and Markdown suite scopes (PHP D-208, D-210, D-211, D-213);
 - JavaScript suites, run by a Vitest-compatible binary (PHP D-212).
 
 ## Open gaps
 
 | Area | PHP Crucible | Rust Crucible |
 |---|---|---|
+| Markdown tests and duplication | the duplication check reads `.crucible.md` (PHP D-208) | `cargo cpd` reads `.rs` only; the reading belongs in cpd (**D-043**) |
 | Plugin kinds | checks, report formats, subscribers, progress views, `extensions` listing | check plugins only; built-in views but no report/subscriber/progress-view registry |
 | Selection ergonomics | suites, groups, test ids, file lists, `--todos` | package selectors, one Cargo/nextest filter and `--exclude-filter` |
 | Test listing | `--list-tests-json` with each test's id, file and line; `path:line` runs one test (PHP D-201) | `--list` prints names only |

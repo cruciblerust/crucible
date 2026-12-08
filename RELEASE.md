@@ -66,7 +66,13 @@
   cargo completion and in fish 4.0, where it registers on `cargo` because fish's cargo
   completion does not hand over, and in zsh 5.9 through cargo's `_cargo`, evaluated or on
   `$fpath`.
-- One hundred and eighty-nine tests, fmt, clippy and the workspace suite are clean.
+- A `*.crucible.md` file is a test file, PHP Crucible's Markdown tests (D-043). Crucible
+  finds it by its suffix and runs every code block in it with rustdoc in a `markdown` step,
+  linked with the package's library, dependencies and dev-dependencies; Rust is the default
+  language of a block. A failing block fails the run and is named by its file, heading and
+  line; `--list`, the filter, the live map, the event stream and the exit policy include
+  them. `cargo cpd` does not read them yet.
+- One hundred and ninety-two tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

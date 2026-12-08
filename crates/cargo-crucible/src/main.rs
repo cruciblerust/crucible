@@ -8,6 +8,7 @@ mod doctor;
 mod events;
 mod framework;
 mod laravel;
+mod markdown;
 mod pdf;
 mod progress;
 mod report;
@@ -620,7 +621,25 @@ fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
         std::process::exit(report.exit_code());
     }
 
-    let tests = test_names(&output.stdout);
+    let mut tests = test_names(&output.stdout);
+
+    // The `.crucible.md` test files, listed by rustdoc (D-043).
+    let files = markdown_files(root, &[])?;
+    if !files.is_empty() {
+        let commands = markdown_commands(root, &[], files, None, TestOptions::default())
+            .map_err(|step| anyhow::anyhow!(step.detail.unwrap_or_default()))?;
+        let rustdoc = std::env::var("RUSTDOC").unwrap_or_else(|_| "rustdoc".to_string());
+
+        for mut args in commands {
+            args.push("--test-args".to_string());
+            args.push("--list".to_string());
+            let listed = command::run(root, &rustdoc, &args)?;
+            if !listed.success() {
+                anyhow::bail!("{}", failure_detail(&listed));
+            }
+            tests.extend(test_names(&listed.stdout));
+        }
+    }
 
     match format {
         Format::Human => {
@@ -1039,9 +1058,13 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
         }
     }
 
+    let (markdown_count, markdown_ignored) =
+        run_markdown(cli, root, report, progress, options, tests_failed);
+
     let ran = tests_count
         .zip(doctests_count)
-        .map(|(tests, doctests)| tests + doctests);
+        .zip(markdown_count)
+        .map(|((tests, doctests), markdown)| tests + doctests + markdown);
 
     let policy = FailOn::from_cli(cli);
 
@@ -1065,7 +1088,8 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
 
         let ignored = tests_ignored
             .zip(doctests_ignored)
-            .map(|(tests, doctests)| tests + doctests);
+            .zip(markdown_ignored)
+            .map(|((tests, doctests), markdown)| tests + doctests + markdown);
 
         if let Some(step) = skipped_step(true, ignored) {
             record(report, progress, step);
@@ -1239,6 +1263,195 @@ fn nextest_ran(stderr: &str) -> Option<usize> {
 }
 
 /// Whether the nextest doctest step runs after the tests step (D-033).
+/// The selected packages' `.crucible.md` test files, each with its package's directory (D-043).
+fn markdown_files(root: &Path, packages: &[String]) -> Result<Vec<(PathBuf, PathBuf)>> {
+    let mut found = Vec::new();
+
+    for (directory, name) in selection::package_directories(root)? {
+        if packages.is_empty() || packages.contains(&name) {
+            for file in markdown::files(&directory) {
+                found.push((directory.clone(), file));
+            }
+        }
+    }
+
+    Ok(found)
+}
+
+/// `rustdoc` arguments for each Markdown test file, after building the
+/// libraries they link against as Cargo builds them for tests (D-043); a step
+/// that says why when the build or the metadata fails.
+fn markdown_commands(
+    root: &Path,
+    packages: &[String],
+    files: Vec<(PathBuf, PathBuf)>,
+    jobs: Option<u32>,
+    options: TestOptions<'_>,
+) -> std::result::Result<Vec<Vec<String>>, Step> {
+    let mut build = vec![
+        "test".to_string(),
+        "--no-run".to_string(),
+        "--message-format=json-render-diagnostics".to_string(),
+    ];
+    if let Some(jobs) = jobs {
+        build.push("--jobs".to_string());
+        build.push(jobs.to_string());
+    }
+    for package in packages {
+        build.push("-p".to_string());
+        build.push(package.clone());
+    }
+
+    let built = command::run(root, "cargo", &build)
+        .map_err(|error| Step::error("markdown", error.to_string(), 0))?;
+    if !built.success() {
+        let detail = failure_detail(&CommandOutput {
+            exit_code: built.exit_code,
+            stdout: String::new(),
+            stderr: built.stderr,
+        });
+        return Err(Step::failed("markdown", built.exit_code, detail, 0));
+    }
+
+    let metadata = command::run(
+        root,
+        "cargo",
+        &[
+            "metadata".to_string(),
+            "--format-version".to_string(),
+            "1".to_string(),
+        ],
+    )
+    .map_err(|error| Step::error("markdown", error.to_string(), 0))?;
+    if !metadata.success() {
+        return Err(Step::error("markdown", failure_detail(&metadata), 0));
+    }
+
+    let crates = markdown::crates(&metadata.stdout, &built.stdout);
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+
+    Ok(files
+        .into_iter()
+        .map(|(directory, file)| {
+            let package = crates
+                .iter()
+                .find(|(manifest, _)| {
+                    manifest
+                        .canonicalize()
+                        .unwrap_or_else(|_| manifest.to_path_buf())
+                        == directory
+                })
+                .map(|(_, crates)| crates.clone())
+                .unwrap_or_default();
+            // Named from the workspace root, so two packages' files never share
+            // a name; run in the package's directory, as Cargo runs doctests.
+            let relative = file.strip_prefix(&canonical).unwrap_or(&file);
+            let run_in = directory.strip_prefix(&canonical).unwrap_or(&directory);
+            let run_in = if run_in.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                run_in
+            };
+            markdown::rustdoc_args(relative, run_in, &package, options)
+        })
+        .collect())
+}
+
+/// The `markdown` step: each `.crucible.md` run by `rustdoc --test` with the
+/// crates Cargo gives its package's doctests (D-043). No step when there is no
+/// such file; the counts feed the exit policy, as the doctests' do.
+fn run_markdown(
+    cli: &Cli,
+    root: &Path,
+    report: &mut Report,
+    progress: &Progress,
+    options: TestOptions<'_>,
+    tests_failed: bool,
+) -> (Option<usize>, Option<usize>) {
+    let started = Instant::now();
+    let elapsed = || started.elapsed().as_millis();
+
+    let files = match markdown_files(root, &report.packages) {
+        Ok(files) if files.is_empty() => return (Some(0), Some(0)),
+        Ok(files) => files,
+        Err(error) => {
+            record(
+                report,
+                progress,
+                Step::error("markdown", error.to_string(), 0),
+            );
+            return (None, None);
+        }
+    };
+
+    if !runs_doctests(cli.stop_on_failure, tests_failed) {
+        record(
+            report,
+            progress,
+            Step::skipped("markdown", "the run stopped at the first failure", 0),
+        );
+        return (Some(0), Some(0));
+    }
+
+    let commands = match markdown_commands(root, &report.packages, files, cli.jobs, options) {
+        Ok(commands) => commands,
+        Err(mut step) => {
+            step.duration_ms = elapsed();
+            record(report, progress, step);
+            return (None, None);
+        }
+    };
+    let rustdoc = std::env::var("RUSTDOC").unwrap_or_else(|_| "rustdoc".to_string());
+
+    let mut ran = Some(0);
+    let mut ignored = Some(0);
+    let mut failures = Vec::new();
+    let mut exit_code = Some(0);
+
+    for args in commands {
+        let output = run_streaming(root, &rustdoc, &args, &[], |stream, line| {
+            if stream == Stream::Stdout
+                && let Some(event) = cargo_event(line)
+            {
+                progress.send(event);
+            }
+        });
+
+        match output {
+            Ok(output) => {
+                ran = ran.zip(libtest_ran(&output.stdout)).map(|(a, b)| a + b);
+                ignored = ignored
+                    .zip(libtest_ignored(&output.stdout))
+                    .map(|(a, b)| a + b);
+                if !output.success() {
+                    exit_code = output.exit_code;
+                    failures.push(failure_detail(&output));
+                    if cli.stop_on_failure {
+                        break;
+                    }
+                }
+            }
+            Err(error) => {
+                record(
+                    report,
+                    progress,
+                    Step::error("markdown", error.to_string(), elapsed()),
+                );
+                return (None, None);
+            }
+        }
+    }
+
+    let step = if failures.is_empty() {
+        Step::passed("markdown", Some(0), elapsed())
+    } else {
+        Step::failed("markdown", exit_code, failures.join("\n"), elapsed())
+    };
+    record(report, progress, step);
+
+    (ran, ignored)
+}
+
 fn runs_doctests(stop_on_failure: bool, tests_failed: bool) -> bool {
     !(stop_on_failure && tests_failed)
 }

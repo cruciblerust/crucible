@@ -844,3 +844,59 @@ filter. An unknown shell is a usage error, exit 2 (D-004).
   `cargo crucible --exe` completes to `--executor`, `--dir` to `--dirty`, `--coverage-cr` to
   `--coverage-crap4j`, `cargo-crucible --rep` lists `--report --reproducible`, and
   `cargo build --coverage` completes nothing.
+
+### D-043: a `.crucible.md` file is a test file, run by rustdoc
+
+The owner, 2026-12-08: PHP Crucible's Markdown test files (D-208) come to Rust; rustdoc runs
+the code, as it already does well; the `.crucible.md` suffix is what finds a test file, as in
+PHP; there is no `crucible.md` scope.
+
+- **Found by its suffix.** Every `*.crucible.md` in a selected package's directory is a test
+  file, found by Crucible as PHP's discovery finds it, with no `include_str!` and nothing
+  written into the project. A file belongs to the package whose directory holds it (D-002).
+- **Run by rustdoc, never reimplemented** (D-001). Each file is `rustdoc --test <file>` in a
+  `markdown` step after the tests, linked with what Cargo gives the package's own doctests:
+  its library, its dependencies and dev-dependencies by their crate names, read from `cargo
+  metadata` and the `compiler-artifact` lines of `cargo test --no-run`. A file is named from
+  the workspace root and runs in its package's directory (`--test-run-directory`), as Cargo
+  runs doctests, so two packages' files never share a name. Every code block is a
+  test named by the file, the heading above it and its line. A block needs no `rust` tag:
+  Rust is the default, and a block tagged with another language (`text`, `sh`) is prose.
+  ✓ Measured: in one file an untagged block (line 5) and a `rust` block (line 17) ran as
+  tests, and a `text` block did not.
+  ✓ Measured on a crate with a passing and a failing block: `rustdoc --test
+  tests/orders.crucible.md --edition 2024 -L dependency=target/debug/deps --extern
+  mdt=target/debug/libmdt.rlib` ran `tests/orders.crucible.md - Orders (line 5) ... ok` and
+  `(line 11) ... FAILED`, with the library's path read from `cargo build
+  --message-format=json`.
+- **Each block is its own program**, as rustdoc compiles it; PHP joins a document's blocks
+  into one file. Setup shared across blocks is a function of the crate or rustdoc's hidden
+  `# ` lines, and the heading in each name plays D-211's anchor.
+- **No `crucible.md` scope** (D-210): the suffix finds a test file, and there is no `uses()`
+  for a directory to carry.
+- **A filter with a space selects more, never less.** rustdoc splits its test arguments on
+  whitespace and runs a test any word matches (✓ measured: `line 5` ran both blocks, `5)`
+  one). "When uncertain, run more, never silently select less" (this record's preamble), so
+  the filter is passed unchanged and the help says to select one with a fragment that has no
+  space.
+- A Markdown file the crate includes with `#[doc = include_str!(…)]` stays a doctest of the
+  crate, run by the doctest step as today.
+- The step takes the run's filter, exclusions and thread count as `--test-args`; an
+  exclusion with a space is not passed, since rustdoc would leave a word of it behind as a
+  filter and run less. It feeds the live map, the event stream and the exit policy's counts,
+  is skipped after a failure under `--stop-on-failure`, and is absent when no selected package
+  has a `.crucible.md`. `--list` lists the files' tests.
+- ✓ Measured on a workspace of four packages: before the change a failing `.crucible.md` left
+  the run passing with cargo and with nextest; after it the `markdown` step fails it and names
+  `app/tests/broken.crucible.md - Broken (line 3)`. A block using the package's dependency and
+  dev-dependency passes, as does one in a package with no library (std alone); a block reading
+  `Cargo.toml` reads its own package's; the event stream carries each test as `test:finish`;
+  the filter `Std_only` ran that file alone; `--list` lists the four; three `--reproducible`
+  runs give one report. On Crucible's own workspace, which has no `.crucible.md`, the run is
+  unchanged.
+- **Not read by the duplication check.** `cargo cpd` scans `.rs` files: with one function in
+  `src/lib.rs`, a copy in `src/copy.rs` and another in a `.crucible.md`, it counted 2 files
+  and the one clone between the `.rs` files. PHP's duplication check compiles a `.crucible.md`
+  and names a clone by its line (D-208). cpd owns detection (D-011), and a compiled `.rs`
+  handed to it would be an orphan file outside the module tree, so the reading belongs in
+  `cargo cpd`, not in a copy Crucible writes.
