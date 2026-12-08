@@ -61,6 +61,41 @@ pub fn run_with_env(
     })
 }
 
+/// Run a command with `input` on its standard input (D-044).
+pub fn run_with_input(
+    root: &Path,
+    program: &str,
+    args: &[String],
+    input: &str,
+) -> Result<CommandOutput> {
+    use std::io::Write;
+
+    let mut child = configured(root, program, args, &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("could not run `{program}`"))?;
+
+    // Written on its own thread, so a runner that prints before it reads
+    // cannot block on a full output pipe while Crucible blocks on its input.
+    let mut stdin = child.stdin.take().context("no standard input")?;
+    let input = input.to_string();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    let output = child
+        .wait_with_output()
+        .with_context(|| format!("could not run `{program}`"))?;
+    let _ = writer.join();
+
+    Ok(CommandOutput {
+        exit_code: output.status.code(),
+        stdout: without_ansi(&String::from_utf8_lossy(&output.stdout)),
+        stderr: without_ansi(&String::from_utf8_lossy(&output.stderr)),
+    })
+}
+
 /// Run a command and forward each output line as it arrives, while still
 /// returning the complete streams for the report. Both pipes are drained on
 /// their own threads, so a chatty child can never block on a full pipe.

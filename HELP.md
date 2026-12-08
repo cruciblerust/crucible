@@ -165,6 +165,37 @@ fails the check and is named at the Markdown's lines:
 `src/lib.rs:1-7 = tests/copy.crucible.md:4-10`. With `--changed`, only a clone that touches a
 changed file counts, as cpd's own `--changed` does.
 
+## Runners for other languages
+
+A block in another language runs through a runner configured for its tag (D-044), in
+`[package.metadata.crucible.runners.<name>]` or the workspace's table. A runner that reads
+standard input gets a document's blocks of its tag piped in, every other line blank, so a
+failure's line is the Markdown's. A runner that cannot, Vitest among them, is a report
+source: Crucible runs the tool's own tests as the tool defines them and reads its report, in a
+step of its own name.
+
+```toml
+[package.metadata.crucible.runners.js]
+argv = ["node", "--input-type=module", "--test-reporter=junit", "{options}", "-"]
+stdin = true
+source = "[eval1]"
+format = "junit"
+filter = ["--test-name-pattern={}"]
+skip = ["--test-skip-pattern={}"]
+
+[package.metadata.crucible.runners.vitest]
+argv = ["npx", "vitest", "run", "--reporter=json", "--includeTaskLocation", "--outputFile={results}"]
+format = "vitest-json"
+filter = ["-t", "{}"]
+list = ["npx", "vitest", "list", "--json={results}"]
+```
+
+`format` is `vitest-json`, `junit` or `crucible-tests-json`. The result is read from standard
+output, or from the file `{results}` names. `filter` and `skip` are argument templates, `{}`
+the value, placed at `{options}` or last; an option with no template is not passed. `source`
+is the name the runner gives piped code, so a failure's line is found in its text. A runner
+that exits non-zero without reporting a failing test fails its step.
+
 ## Shell completion
 
 `--completion <bash|zsh|fish>` prints the tab-completion script for the shell (D-042), generated

@@ -920,30 +920,44 @@ The owner, 2026-12-08: approved. PHP runs a document's `js` blocks through a Jav
 whose binary is any Vitest-compatible runner (PHP D-212). Rust makes the tag the key: a block in
 another language is run by the runner configured for its tag, so no language is built in.
 
-- **A runner is configured like a check plugin** (D-018), in `[package.metadata.crucible.runners.<tag>]`
-  or the workspace's table. It says two things: what to test, passed in, and the result, read
-  back. An untagged or `rust` block stays rustdoc's (D-043); a tag with no runner stays prose.
-- **What to test, passed in.** A document's blocks of one tag are compiled as PHP compiles
-  them (PHP D-208): one file, every other line blank, so line N is the Markdown's line N. The
-  file is named by the table's `file` template, `{name}` the document's path with every
-  character that is not a letter, digit or underscore made `_` (`test_{name}.py`: pytest
-  imports a file by a valid module name), in a folder of the run's own; its path is appended
-  to the `argv`, run in the package's directory. The run's options are argument templates,
-  `{}` the value: `filter`, `skip`; an option with no template is not passed, so the runner
-  runs more, never less. `list` is a whole `argv` of its own, as Vitest lists through a
-  subcommand; a runner with none is left out of `--list`.
+- **A runner is configured like a check plugin** (D-018), in `[package.metadata.crucible.runners.<name>]`
+  or the workspace's table. The promise is in two parts, by what the runner can take. An
+  untagged or `rust` block stays rustdoc's (D-043); a tag with no runner stays prose.
+- **A runner that reads standard input gets the Markdown** (`stdin = true`; `<name>` is the
+  block tag). A document's blocks of that tag are compiled as PHP compiles them (PHP D-208):
+  every other line blank, so line N is the Markdown's line N. The code is piped to the
+  `argv`, run in the package's directory; no file is written. A failure's line is the result
+  shape's own, else the first `<source>:N` in its text, `source` the name the runner gives
+  piped code (Node's test runner: `[eval1]`); a test is named by its `.md` and line.
+- **A runner that cannot is a report source** (no `stdin`; `<name>` names the suite). Crucible
+  does not hand it Markdown: its `argv` runs the tool's own tests, as the tool defines them,
+  in the directory of the table that configures it, and Crucible reads the report. Vitest is
+  one: it runs only files under its root that match its include pattern, never a stream.
+- **The run's options are argument templates**, `{}` the value: `filter`, `skip`; an option
+  with no template is not passed, so the runner runs more, never less. They go where the
+  `argv` holds `{options}`, else last: Node reads its script from `-`, and an argument after
+  it is the script's, not Node's. `list` is a whole
+  `argv` of its own, read as Vitest's `list --json` document; a runner with none is left out
+  of `--list`.
 - **The result, read back**, in one of the shapes Crucible accepts, named by `format`:
   `vitest-json` (PHP D-212's contract), `junit`, or `crucible-tests-json`, Crucible's own
-  per-test document (each test's name, file, line, outcome and output) for a runner that
-  writes neither; D-018's `crucible-json` stays a check's findings. It is read from standard
-  output, or from the file `{results}` names when the `argv` holds it. A test's line is the
-  shape's own (Vitest's `location`, given `--includeTaskLocation`), else the first
-  `<compiled file>:N` in its failure, so a test is named by its `.md` and line. The tests fold
-  into a `markdown` step's counts, the live map, the event stream, the report and the exit
-  policy, as D-043's rustdoc tests do; a failure's output is the step's detail.
-- ✓ Measured on a compiled `.crucible.md` with Vitest 3, Node 24's test runner and pytest 9.2:
-  each gives every test's name and outcome; Vitest's `location` is the Markdown's line, while
-  Node's and pytest's JUnit carry the line only in a failure (`:14`, `:12`, the Markdown's);
-  `-t {}`, `--test-name-pattern={}` and `-k {}` select, `--test-skip-pattern={}` skips; Vitest's
-  JSON and Node's JUnit read clean from standard output, pytest's from `--junitxml={results}`;
-  pytest refuses `py.crucible.md.py` and collects `test_py_crucible_md.py`.
+  per-test document (each test's name, file, line, outcome and output) for a tool that writes
+  neither; D-018's `crucible-json` stays a check's findings. It is read from standard output,
+  or from the file `{results}` names when the `argv` holds it. A runner that exits non-zero
+  without reporting a failing test fails its step, saying so: Vitest exits 1 with no test for
+  a file it refuses. Markdown runners fold into the `markdown` step, a report source into a
+  step of its own name; both feed the live map, the event stream, the report and the exit
+  policy.
+- ✓ Measured with Vitest 3, Node 24's test runner and pytest 9.2: Node runs piped code
+  (`node --input-type=module --test-reporter=junit -`), resolving its imports from the working
+  directory, its JUnit naming each test and a failure's line as `[eval1]:6`; Vitest (`run -`,
+  `run /dev/stdin`, a file outside its root) finds no test files and exits 1; pytest `-` runs
+  no test. Vitest's JSON carries each test's `location` given `--includeTaskLocation`;
+  `-t {}`, `--test-name-pattern={}` and `-k {}` select, `--test-skip-pattern={}` skips.
+- ✓ Built: before it, a failing `js` block left the run passing and a Vitest suite of the
+  package was not run; after it, Node gets a document's `js` blocks piped and fails the
+  `markdown` step at `tests/cart.crucible.md - breaks (line 13)`, the Markdown's line, its
+  `import "./src/cart.mjs"` resolved from the package; Vitest runs as a `vitest` step whose
+  `misses (line 4)` fails it; the filter `adds` runs that test alone in both, and
+  `--exclude-filter breaks` leaves it out; `--list` lists Vitest's tests; a runner exiting 1
+  with no test reported (Vitest refusing a file) fails its step instead of passing.

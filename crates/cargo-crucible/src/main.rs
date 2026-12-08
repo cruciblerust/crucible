@@ -16,6 +16,7 @@ mod progress;
 mod report;
 mod reproducible;
 mod runner;
+mod runners;
 mod selection;
 mod state;
 mod tui;
@@ -35,7 +36,7 @@ use doctor::diagnose;
 use events::{EventLog, Rendering};
 use laravel::{analyze as analyze_laravel, is_laravel_app};
 use progress::{Event, NextestStream, Phase, Progress, SharedLog, cargo_event};
-use report::{Finding, Format, Report, Step};
+use report::{Finding, Format, Outcome, Report, Step};
 use runner::{
     CoverageMode, TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt,
     cargo_llvm_cov, cargo_llvm_cov_report, cargo_mutants, cargo_nextest, cargo_nextest_ignored,
@@ -628,8 +629,9 @@ fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
     // The `.crucible.md` test files, listed by rustdoc (D-043).
     let files = markdown_files(root, &[])?;
     if !files.is_empty() {
-        let commands = markdown_commands(root, &[], files, None, TestOptions::default())
-            .map_err(|step| anyhow::anyhow!(step.detail.unwrap_or_default()))?;
+        let (commands, metadata) =
+            markdown_commands(root, &[], files.clone(), None, TestOptions::default())
+                .map_err(|step| anyhow::anyhow!(step.detail.unwrap_or_default()))?;
         let rustdoc = std::env::var("RUSTDOC").unwrap_or_else(|_| "rustdoc".to_string());
 
         for mut args in commands {
@@ -641,6 +643,8 @@ fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
             }
             tests.extend(test_names(&listed.stdout));
         }
+
+        tests.extend(list_runners(root, &metadata, &files)?);
     }
 
     match format {
@@ -1085,6 +1089,14 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
 
     let (markdown_count, markdown_ignored) =
         run_markdown(cli, root, report, progress, options, tests_failed);
+    let (sources_count, sources_ignored) =
+        run_report_sources(cli, root, report, progress, options, tests_failed);
+    let markdown_count = markdown_count
+        .zip(sources_count)
+        .map(|(markdown, sources)| markdown + sources);
+    let markdown_ignored = markdown_ignored
+        .zip(sources_ignored)
+        .map(|(markdown, sources)| markdown + sources);
 
     let ran = tests_count
         .zip(doctests_count)
@@ -1301,7 +1313,7 @@ fn markdown_commands(
     files: Vec<(PathBuf, PathBuf)>,
     jobs: Option<u32>,
     options: TestOptions<'_>,
-) -> std::result::Result<Vec<Vec<String>>, Step> {
+) -> std::result::Result<(Vec<Vec<String>>, String), Step> {
     let mut build = vec![
         "test".to_string(),
         "--no-run".to_string(),
@@ -1344,7 +1356,7 @@ fn markdown_commands(
     let crates = markdown::crates(&metadata.stdout, &built.stdout);
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
 
-    Ok(files
+    let commands = files
         .into_iter()
         .map(|(directory, file)| {
             let package = crates
@@ -1368,7 +1380,328 @@ fn markdown_commands(
             };
             markdown::rustdoc_args(relative, run_in, &package, options)
         })
-        .collect())
+        .collect();
+
+    Ok((commands, metadata.stdout))
+}
+
+/// A folder of the run's own for the result files runners write (D-044).
+fn runner_folder() -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    std::env::temp_dir().join(format!("crucible-runners-{}-{nanos}", std::process::id()))
+}
+
+/// The tests each runner with a `list` argv lists (D-044): a stdin runner
+/// for each document holding its blocks, a report source once.
+fn list_runners(root: &Path, metadata: &str, files: &[(PathBuf, PathBuf)]) -> Result<Vec<String>> {
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let folder = runner_folder();
+    let mut names = Vec::new();
+
+    let outcome = (|| -> Result<()> {
+        std::fs::create_dir_all(&folder)?;
+        let list = |runner: &runners::Runner,
+                    directory: &Path,
+                    input: Option<&str>|
+         -> Result<Vec<String>> {
+            let results = folder.join(format!("{}.list", runner.name));
+            let listing = runners::Runner {
+                argv: runner.list.clone(),
+                ..runner.clone()
+            };
+            let (_, text) = invoke(&listing, directory, input, &results, TestOptions::default())?;
+            runners::listed(&text)
+        };
+
+        for (directory, file) in files {
+            let markdown = std::fs::read_to_string(file)?;
+            let document = file.strip_prefix(&canonical).unwrap_or(file);
+            for runner in runners::for_package(metadata, directory)? {
+                if !runner.stdin || runner.list.is_empty() {
+                    continue;
+                }
+                if let Some(code) = runners::compile(&markdown, &runner.name) {
+                    for test in list(&runner, directory, Some(&code))? {
+                        names.push(format!("{} - {test}", document.display()));
+                    }
+                }
+            }
+        }
+
+        let directories = selection::package_directories(root)?
+            .into_iter()
+            .map(|(directory, _)| directory)
+            .collect::<Vec<_>>();
+        for (directory, runner) in runners::report_sources(metadata, &canonical, &directories)? {
+            if !runner.list.is_empty() {
+                for test in list(&runner, &directory, None)? {
+                    names.push(format!("{} - {test}", runner.name));
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    let _ = std::fs::remove_dir_all(&folder);
+    outcome.map(|()| names)
+}
+
+/// Run `runner` in `directory`, `input` piped in when given, and its result's
+/// text: the file `{results}` names when its argv holds it, else its stdout.
+fn invoke(
+    runner: &runners::Runner,
+    directory: &Path,
+    input: Option<&str>,
+    results: &Path,
+    options: TestOptions<'_>,
+) -> Result<(CommandOutput, String)> {
+    let args = runners::command(runner, results, options);
+    let output = match input {
+        Some(input) => command::run_with_input(directory, &args[0], &args[1..], input)?,
+        None => command::run(directory, &args[0], &args[1..])?,
+    };
+    let text = if runner.argv.iter().any(|arg| arg.contains("{results}")) {
+        std::fs::read_to_string(results).unwrap_or_default()
+    } else {
+        output.stdout.clone()
+    };
+    Ok((output, text))
+}
+
+/// What runners report, folded into a step (D-044).
+#[derive(Default)]
+struct RunnerTotals {
+    ran: usize,
+    skipped: usize,
+    failures: Vec<String>,
+    exit_code: Option<i32>,
+}
+
+/// Run one runner, `input` piped in when it takes standard input, and fold
+/// its result into `totals`, each test named after `label`.
+#[allow(clippy::too_many_arguments)]
+fn fold_runner(
+    runner: &runners::Runner,
+    directory: &Path,
+    input: Option<&str>,
+    label: &Path,
+    folder: &Path,
+    options: TestOptions<'_>,
+    progress: &Progress,
+    totals: &mut RunnerTotals,
+) -> Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let results = folder.join(format!("{}.results", runner.name));
+    let _ = std::fs::remove_file(&results);
+    let (output, text) = invoke(runner, directory, input, &results, options)?;
+
+    let tests = match runners::read(runner.format, &text, runner.source.as_deref()) {
+        Ok(tests) => tests,
+        Err(error) => {
+            totals.exit_code = output.exit_code.filter(|code| *code != 0).or(Some(1));
+            totals.failures.push(format!(
+                "---- {} ({}) ----\n{error}\n{}",
+                label.display(),
+                runner.name,
+                failure_detail(&output)
+            ));
+            return Ok(());
+        }
+    };
+
+    if runners::unexplained_failure(output.success(), &tests) {
+        // Standard output is the result document; the reason is on stderr.
+        let reason = if text == output.stdout {
+            CommandOutput {
+                exit_code: output.exit_code,
+                stdout: String::new(),
+                stderr: output.stderr.clone(),
+            }
+        } else {
+            output.clone()
+        };
+        totals.exit_code = output.exit_code.or(Some(1));
+        totals.failures.push(format!(
+            "---- {} ({}) ----\nthe runner exited {} reporting {} test(s) and no failure\n{}",
+            label.display(),
+            runner.name,
+            output
+                .exit_code
+                .map_or_else(|| "by a signal".to_string(), |code| code.to_string()),
+            tests.len(),
+            failure_detail(&reason)
+        ));
+    }
+
+    for test in tests {
+        let id = runners::test_id(label, &test);
+        let outcome = match test.outcome {
+            runners::TestOutcome::Passed => Outcome::Passed,
+            runners::TestOutcome::Failed => Outcome::Failed,
+            runners::TestOutcome::Skipped => Outcome::Skipped,
+        };
+        match outcome {
+            Outcome::Skipped => totals.skipped += 1,
+            _ => totals.ran += 1,
+        }
+        if outcome == Outcome::Failed {
+            totals.exit_code = output.exit_code.filter(|code| *code != 0).or(Some(1));
+            totals
+                .failures
+                .push(format!("---- {id} ----\n{}", test.output));
+        }
+        progress.send(Event::TestFinished { name: id, outcome });
+    }
+
+    Ok(())
+}
+
+/// Each document's blocks of a tag whose runner reads standard input, piped
+/// to it (D-044).
+fn run_runners(
+    root: &Path,
+    metadata: &str,
+    files: &[(PathBuf, PathBuf)],
+    options: TestOptions<'_>,
+    progress: &Progress,
+) -> Result<RunnerTotals> {
+    let mut totals = RunnerTotals::default();
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let folder = runner_folder();
+
+    let outcome = (|| -> Result<()> {
+        for (directory, file) in files {
+            let runners = runners::for_package(metadata, directory)?;
+            let markdown = std::fs::read_to_string(file)?;
+            let document = file.strip_prefix(&canonical).unwrap_or(file);
+
+            for runner in runners.iter().filter(|runner| runner.stdin) {
+                if let Some(code) = runners::compile(&markdown, &runner.name) {
+                    fold_runner(
+                        runner,
+                        directory,
+                        Some(&code),
+                        document,
+                        &folder,
+                        options,
+                        progress,
+                        &mut totals,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    let _ = std::fs::remove_dir_all(&folder);
+    outcome.map(|()| totals)
+}
+
+/// A step for each report source of the selected packages and the workspace:
+/// the tool's own tests, run as it defines them, its report read (D-044).
+fn run_report_sources(
+    cli: &Cli,
+    root: &Path,
+    report: &mut Report,
+    progress: &Progress,
+    options: TestOptions<'_>,
+    tests_failed: bool,
+) -> (Option<usize>, Option<usize>) {
+    let started = Instant::now();
+    let metadata = match command::run(
+        root,
+        "cargo",
+        &[
+            "metadata".to_string(),
+            "--format-version".to_string(),
+            "1".to_string(),
+        ],
+    ) {
+        Ok(output) if output.success() => output.stdout,
+        _ => return (Some(0), Some(0)),
+    };
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let directories = selection::package_directories(root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, name)| report.packages.is_empty() || report.packages.contains(name))
+        .map(|(directory, _)| directory)
+        .collect::<Vec<_>>();
+    let sources = match runners::report_sources(&metadata, &canonical, &directories) {
+        Ok(sources) => sources,
+        Err(error) => {
+            record(
+                report,
+                progress,
+                Step::error("runners", error.to_string(), 0),
+            );
+            return (None, None);
+        }
+    };
+
+    let mut ran = Some(0);
+    let mut skipped = Some(0);
+    for (directory, runner) in sources {
+        if !runs_doctests(
+            cli.stop_on_failure,
+            tests_failed
+                || report
+                    .steps
+                    .iter()
+                    .any(|step| step.outcome == Outcome::Failed),
+        ) {
+            record(
+                report,
+                progress,
+                Step::skipped(
+                    runner.name.clone(),
+                    "the run stopped at the first failure",
+                    0,
+                ),
+            );
+            continue;
+        }
+        let folder = runner_folder();
+        let mut totals = RunnerTotals::default();
+        let label = PathBuf::from(&runner.name);
+        let outcome = fold_runner(
+            &runner,
+            &directory,
+            None,
+            &label,
+            &folder,
+            options,
+            progress,
+            &mut totals,
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+        let elapsed = started.elapsed().as_millis();
+
+        let step = match outcome {
+            Err(error) => {
+                ran = None;
+                skipped = None;
+                Step::error(runner.name.clone(), error.to_string(), elapsed)
+            }
+            Ok(()) if totals.failures.is_empty() => {
+                Step::passed(runner.name.clone(), Some(0), elapsed)
+            }
+            Ok(()) => Step::failed(
+                runner.name.clone(),
+                totals.exit_code,
+                totals.failures.join("\n"),
+                elapsed,
+            ),
+        };
+        ran = ran.map(|count| count + totals.ran);
+        skipped = skipped.map(|count| count + totals.skipped);
+        record(report, progress, step);
+    }
+
+    (ran, skipped)
 }
 
 /// What `cargo cpd` reads under `root`, relative to it: the `.rs` files and
@@ -1530,14 +1863,15 @@ fn run_markdown(
         return (Some(0), Some(0));
     }
 
-    let commands = match markdown_commands(root, &report.packages, files, cli.jobs, options) {
-        Ok(commands) => commands,
-        Err(mut step) => {
-            step.duration_ms = elapsed();
-            record(report, progress, step);
-            return (None, None);
-        }
-    };
+    let (commands, metadata) =
+        match markdown_commands(root, &report.packages, files.clone(), cli.jobs, options) {
+            Ok(planned) => planned,
+            Err(mut step) => {
+                step.duration_ms = elapsed();
+                record(report, progress, step);
+                return (None, None);
+            }
+        };
     let rustdoc = std::env::var("RUSTDOC").unwrap_or_else(|_| "rustdoc".to_string());
 
     let mut ran = Some(0);
@@ -1566,6 +1900,28 @@ fn run_markdown(
                     if cli.stop_on_failure {
                         break;
                     }
+                }
+            }
+            Err(error) => {
+                record(
+                    report,
+                    progress,
+                    Step::error("markdown", error.to_string(), elapsed()),
+                );
+                return (None, None);
+            }
+        }
+    }
+
+    // The blocks in other languages, through the runner each tag names (D-044).
+    if !(cli.stop_on_failure && !failures.is_empty()) {
+        match run_runners(root, &metadata, &files, options, progress) {
+            Ok(totals) => {
+                ran = ran.map(|count| count + totals.ran);
+                ignored = ignored.map(|count| count + totals.skipped);
+                if !totals.failures.is_empty() {
+                    exit_code = totals.exit_code;
+                    failures.extend(totals.failures);
                 }
             }
             Err(error) => {

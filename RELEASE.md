@@ -86,7 +86,13 @@
   none. The test, doctest and nextest argument builders, libtest's counters, Clover's method
   visit, the two template checks and the doctor's tool probes share their code, and the tests
   build their projects and reports from one `fixtures` module.
-- One hundred and ninety-seven tests, fmt, clippy and the workspace suite are clean.
+- A `.crucible.md` block in another language runs through the runner configured for its tag
+  (D-044), PHP Crucible's JavaScript suite made any tool's. A runner that reads standard input
+  gets the document's blocks piped in, a failure named at the Markdown's line; one that cannot,
+  such as Vitest, is a report source whose own tests run as a step of its name. Results are
+  read as Vitest's JSON, JUnit or Crucible's tests JSON; the filter and exclusions go through
+  each runner's templates, and `--list` lists a runner's tests.
+- Two hundred and twelve tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

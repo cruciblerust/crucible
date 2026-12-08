@@ -233,7 +233,7 @@ pub fn compile(markdown: &str) -> String {
 
 /// A CommonMark fence: up to three spaces, then three or more backticks or
 /// tildes, and the info string after them.
-fn fence(line: &str) -> Option<(char, usize, &str)> {
+pub(crate) fn fence(line: &str) -> Option<(char, usize, &str)> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > 3 {
         return None;
