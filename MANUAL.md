@@ -207,6 +207,14 @@ each asks for the coverage check. PHP's bare `--coverage-text` prints to the ter
 console holds Crucible's report, so it takes a file. `--coverage-lcov <file>` writes LCOV, which
 PHP does not offer but most CI coverage services read.
 
+`--coverage-clover <file>` and `--coverage-openclover <file>` write PHP Crucible's Clover and
+OpenClover documents, which llvm-cov does not produce: Crucible builds them from llvm-cov's line
+hits of the same run and a reading of each source file (D-039). Every `fn` is a method, named by
+its path in the file (`Counter::bump`), covered when a line of it ran, with its complexity and,
+in Clover, its CRAP index; closures count toward the function they are in. Rust has no classes,
+so `classes` is 0. A function not compiled for this target has no measured line and is not
+reported. Branch counts fill `conditionals` under `--coverage-branch`.
+
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those
 plus missed), as `score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)`. A missed

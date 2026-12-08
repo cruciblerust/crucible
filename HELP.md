@@ -43,6 +43,8 @@ cargo crucible [OPTIONS] [FILTER]
 | `--coverage-html <dir>` | Write llvm-cov's HTML report into `<dir>`; runs the coverage check. |
 | `--coverage-text <file>` | Write llvm-cov's line-by-line text report to `<file>`; runs the coverage check. |
 | `--coverage-lcov <file>` | Write llvm-cov's LCOV to `<file>`, the format most CI coverage services read; runs the coverage check. |
+| `--coverage-clover <file>` | Write a Clover XML report to `<file>`, built from llvm-cov's lines; runs the coverage check. |
+| `--coverage-openclover <file>` | Write an OpenClover XML report to `<file>`, built from llvm-cov's lines; runs the coverage check. |
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `--rules` | List the Laravel rules and what each reports. Reads no project. Supports `human`, `agent` and `json`. |
@@ -318,6 +320,14 @@ llvm-cov's own reports from the same instrumented run, creating missing parent d
 each asks for the coverage check. PHP's bare `--coverage-text` prints to the terminal; here the
 console holds Crucible's report, so it takes a file. `--coverage-lcov <file>` writes LCOV, which
 PHP does not offer but most CI coverage services read.
+
+`--coverage-clover <file>` and `--coverage-openclover <file>` write PHP Crucible's Clover and
+OpenClover documents, which llvm-cov does not produce: Crucible builds them from llvm-cov's line
+hits of the same run and a reading of each source file (D-039). Every `fn` is a method, named by
+its path in the file (`Counter::bump`), covered when a line of it ran, with its complexity and,
+in Clover, its CRAP index; closures count toward the function they are in. Rust has no classes,
+so `classes` is 0. A function not compiled for this target has no measured line and is not
+reported. Branch counts fill `conditionals` under `--coverage-branch`.
 
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those

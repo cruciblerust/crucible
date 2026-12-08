@@ -8,7 +8,13 @@
   so a run that ran no test passed; and report details carried escape codes. Colour is now
   removed from every captured line at capture: the same run gives 2 events, fails the empty
   suite and has a plain report.
-- One hundred and fifty tests, fmt, clippy and the workspace suite are clean.
+- `--coverage-clover <file>` and `--coverage-openclover <file>` write PHP Crucible's Clover and
+  OpenClover documents (D-039). llvm-cov writes neither, so Crucible builds them from llvm-cov's
+  LCOV of the same run and a `syn` reading of each file: every `fn` is a method with its
+  complexity and CRAP index, a statement row per measured line, `conditionals` from branch
+  coverage. On Crucible's own workspace the document's elements equal llvm-cov's measured
+  lines, 7131 of 7131, once functions not compiled for the target stopped being reported.
+- One hundred and sixty tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

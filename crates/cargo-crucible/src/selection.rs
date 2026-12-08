@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use cargo_metadata::MetadataCommand;
@@ -89,6 +89,21 @@ pub fn changed_diff(root: &Path, reference: &str) -> Result<String> {
     }
 
     Ok(diff)
+}
+
+/// Each workspace package's canonical directory and name.
+pub fn package_directories(root: &Path) -> Result<Vec<(PathBuf, String)>> {
+    let metadata = MetadataCommand::new().current_dir(root).no_deps().exec()?;
+
+    Ok(metadata
+        .packages
+        .into_iter()
+        .filter_map(|package| {
+            let directory = package.manifest_path.parent()?.as_std_path().to_path_buf();
+            let directory = directory.canonicalize().unwrap_or(directory);
+            Some((directory, package.name.to_string()))
+        })
+        .collect())
 }
 
 /// The Cargo packages whose directories contain a changed file.

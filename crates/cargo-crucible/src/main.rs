@@ -1,4 +1,5 @@
 mod checks;
+mod clover;
 mod command;
 mod coverage;
 mod cpd;
@@ -135,6 +136,14 @@ struct Cli {
     /// Write llvm-cov's LCOV to FILE; runs the coverage check.
     #[arg(long, value_name = "FILE")]
     coverage_lcov: Option<PathBuf>,
+
+    /// Write a Clover XML report to FILE; runs the coverage check (D-039).
+    #[arg(long, value_name = "FILE")]
+    coverage_clover: Option<PathBuf>,
+
+    /// Write an OpenClover XML report to FILE; runs the coverage check (D-039).
+    #[arg(long, value_name = "FILE")]
+    coverage_openclover: Option<PathBuf>,
 
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
@@ -684,11 +693,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         cli.checks.clone()
     };
 
-    // A floor or a coverage report asks for the measurement it is about (D-035).
-    let wants_coverage =
-        cli.min.is_some() || cli.coverage_branch || !coverage_reports(cli).is_empty();
-
-    checks = with_coverage(checks, wants_coverage);
+    checks = with_coverage(checks, wants_coverage(cli));
 
     progress.phase(Phase::Checking);
     let mut line_hits = None;
@@ -744,8 +749,11 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             "coverage" => {
                 let step = match coverage_mode(root, cli.coverage_branch) {
                     Ok(mode) => {
-                        let step =
-                            coverage_step(root, &mode, cli.min, &coverage_reports(cli), started);
+                        let reports = CoverageReports {
+                            llvm_cov: coverage_reports(cli),
+                            clover: clover_reports(cli),
+                        };
+                        let step = coverage_step(root, &mode, cli.min, &reports, started);
                         coverage_run = Some(mode);
                         step
                     }
@@ -1373,6 +1381,25 @@ fn with_coverage(mut checks: Vec<String>, asked: bool) -> Vec<String> {
     checks
 }
 
+/// A floor or a coverage report asks for the measurement it is about (D-035).
+fn wants_coverage(cli: &Cli) -> bool {
+    cli.min.is_some()
+        || cli.coverage_branch
+        || !coverage_reports(cli).is_empty()
+        || !clover_reports(cli).is_empty()
+}
+
+/// The Clover documents Crucible writes itself: (file, OpenClover framing) (D-039).
+fn clover_reports(cli: &Cli) -> Vec<(PathBuf, bool)> {
+    [
+        (&cli.coverage_clover, false),
+        (&cli.coverage_openclover, true),
+    ]
+    .into_iter()
+    .filter_map(|(path, open)| Some((path.clone()?, open)))
+    .collect()
+}
+
 /// The `cargo llvm-cov report` arguments for each requested report file (D-035).
 fn coverage_reports(cli: &Cli) -> Vec<Vec<String>> {
     [
@@ -1393,13 +1420,45 @@ fn coverage_reports(cli: &Cli) -> Vec<Vec<String>> {
     .collect()
 }
 
+/// The report files a coverage run writes: llvm-cov's own, and Crucible's Clover.
+struct CoverageReports {
+    llvm_cov: Vec<Vec<String>>,
+    clover: Vec<(PathBuf, bool)>,
+}
+
+/// Write Crucible's Clover documents from the last instrumented run (D-039).
+fn write_clover(root: &Path, mode: &CoverageMode, clover: &[(PathBuf, bool)]) -> Result<()> {
+    let lcov = cargo_llvm_cov_report(root, mode, &["--lcov"])?;
+    if !lcov.success() {
+        anyhow::bail!("cargo llvm-cov report --lcov: {}", failure_detail(&lcov));
+    }
+
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let packages = selection::package_directories(&canonical)?;
+    let files = clover::from_lcov(&lcov.stdout, &canonical, &packages);
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+
+    for (path, open) in clover {
+        let path = root.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, clover::write(&files, timestamp, *open))?;
+    }
+
+    Ok(())
+}
+
 /// The coverage step: one instrumented run, then llvm-cov's own line totals,
 /// judged against `--min` as printed (D-035).
 fn coverage_step(
     root: &Path,
     mode: &CoverageMode,
     min: Option<f64>,
-    reports: &[Vec<String>],
+    reports: &CoverageReports,
     started: Instant,
 ) -> Step {
     let elapsed = || started.elapsed().as_millis();
@@ -1442,7 +1501,7 @@ fn coverage_step(
     };
 
     // Every report file comes from the same instrumented run.
-    for report in reports {
+    for report in &reports.llvm_cov {
         if let Some(path) = report.last().map(PathBuf::from)
             && let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -1465,6 +1524,12 @@ fn coverage_step(
             }
             Err(error) => return Step::error("coverage", error.to_string(), elapsed()),
         }
+    }
+
+    if !reports.clover.is_empty()
+        && let Err(error) = write_clover(root, mode, &reports.clover)
+    {
+        return Step::error("coverage", error.to_string(), elapsed());
     }
 
     let detail = coverage::detail(
@@ -1884,6 +1949,15 @@ mod tests {
 
         let none = Cli::try_parse_from(["cargo-crucible"]).expect("cli");
         assert!(coverage_reports(&none).is_empty());
+    }
+
+    #[test]
+    fn a_clover_report_asks_for_coverage() {
+        for option in ["--coverage-clover", "--coverage-openclover"] {
+            let cli = Cli::try_parse_from(["cargo-crucible", option, "out/clover.xml"])
+                .unwrap_or_else(|error| panic!("{option}: {error}"));
+            assert!(wants_coverage(&cli), "{option}");
+        }
     }
 
     #[test]

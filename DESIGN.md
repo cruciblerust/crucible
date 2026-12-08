@@ -653,3 +653,48 @@ Every captured line and stream, buffered, streamed or under a timeout, has its A
 (`ESC [ … final byte`) removed at capture, before any parser or report sees it. One place rather
 than a `--color never` per tool: not every tool has the switch, and a tool added later is covered
 by the same rule.
+
+### D-039: Clover and OpenClover are PHP Crucible's documents, from llvm-cov's lines and `syn`
+
+llvm-cov measures; it writes no Clover. Crucible writes PHP Crucible's Clover and OpenClover
+documents from llvm-cov's own line hits and a `syn` reading of each source file, the way it
+writes SARIF and JUnit: the numbers are the tool's, the format is Crucible's. PHP's D-100 found
+its first Clover wrong for carrying statement lines only, so the method structure is required.
+
+- Lines: `cargo llvm-cov report --lcov` (`--branch` too under `--coverage-branch`) from the
+  same instrumented run. `DA:<line>,<hits>` is a statement; `BRDA` records are the conditionals,
+  zero without `--coverage-branch`, as in PHP. Each line counts once, as LCOV has it. llvm-cov's
+  own summary counts a line once per function with code on it, so a line where a function and
+  its closure both start counts twice there: measured 32 lines in LCOV against 33 in the
+  summary, and 34 against 34 once the closure became a named function. The Clover statement
+  total can therefore sit below the coverage step's line total; neither is wrong.
+- Methods: every `fn` item, free, in an `impl` or a trait default, read with `syn`. llvm-cov's
+  own function records carry mangled names (`_RNvMCs…7Counter4bump`), and PHP judges a method
+  from its lines anyway: covered when a line of its span ran. A closure folds into the function
+  it is written in; llvm-cov counts it as a function of its own, so `methods` can be below
+  llvm-cov's function total (7 against 8, measured on a crate with one closure). A test
+  function in the file is a method like any other, as llvm-cov counts its lines. A function
+  with no llvm-cov line in its span was not compiled for this target (`#[cfg(windows)]` on
+  Linux) and is not reported, as its lines are not: measured on Crucible's own workspace,
+  reporting them added 12 elements no run could cover.
+- Rust has no classes: `classes="0"` and no `<class>` element, which is a true statement, not
+  an omission. With no class to carry it, a method's name is its path inside the file, the
+  inline modules and the `impl` or trait type it is in (`Counter::bump`, `tests::bumps`); a
+  method is static, for OpenClover's signature, when an `impl` function takes no `self`. The
+  package is the Cargo package that holds the file. Visibility is `public` for
+  `pub`, `package` for `pub(crate)`, `pub(super)` and `pub(in …)`, `private` otherwise.
+- Complexity is PHP's decision-point count mapped to Rust: one, plus each `if` (an `else if`
+  is an `if`), `while`, `for`, `&&`, `||`, match guard and `?`, and each `match` arm after the
+  first. A `match` of n arms is n paths, as a `switch` of n−1 cases and a default is in PHP. A
+  closure's points count toward its function.
+- CRAP is PHP's curve on the method's line coverage: c²+c at 0%, c at 95% or more, otherwise
+  c²·(1−cov)³+c.
+- `loc` is the file's lines; `ncloc` is those minus the lines holding only a comment, where a
+  line is code when a token starts on it or a multi-line token spans it, and a doc comment is a
+  comment although `syn` reads it as an attribute.
+- The document, attribute order, method rows replacing the statement row on their line and the
+  metrics are PHP's, for Clover and for OpenClover's framing (basename beside the path,
+  `signature`, complexity in every metrics block, `clover="3.2.0"`). OpenClover's package
+  metrics are that package's own sums; PHP's writer repeats the project totals there.
+- `--coverage-clover <file>` and `--coverage-openclover <file>` ask for the coverage check. A
+  source file outside the root, a dependency or the standard library, is not reported.
