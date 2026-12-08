@@ -191,8 +191,14 @@ The coverage step's detail is llvm-cov's line total, `lines 80.00% (16/20)`, rea
 summary (D-035). `--min <percent>` fails the step below that line coverage and asks for the check
 by itself. The number judged is the one printed, rounded to two places: llvm-cov prints `66.67%`
 for 2 of 3 lines, so `--min 66.67` passes, although llvm-cov's own `--fail-under-lines 66.67`
-fails on 66.666…. A scope with no executable line fails. Branch coverage needs a nightly
-toolchain in llvm-cov, so it is not offered.
+fails on 66.666…. A scope with no executable line fails.
+
+`--coverage-branch` adds llvm-cov's branch total, `lines 80.00% (16/20), branches 75.00% (3/4)`,
+and branch data in every report file; each operand of `&&` and `||` is a branch of its own, and
+`--min` stays a line floor (D-036). llvm-cov collects branches only on a nightly toolchain:
+Crucible uses the default toolchain when it is a nightly, `cargo +nightly` when rustup has one,
+and otherwise errors with `rustup toolchain install nightly --component llvm-tools-preview`.
+rustc has no path coverage, so PHP's `--path-coverage` is not offered.
 
 `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
 llvm-cov's own reports from the same instrumented run, creating missing parent directories, and

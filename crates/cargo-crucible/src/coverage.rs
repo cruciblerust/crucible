@@ -17,19 +17,29 @@ pub struct Lines {
 /// The line totals of a `cargo llvm-cov report --json --summary-only` document.
 /// Anything not of llvm-cov's export type is not read.
 pub fn lines(json: &str) -> Option<Lines> {
+    totals(json, "lines")
+}
+
+/// One of the totals of llvm-cov's export; anything else is not read.
+fn totals(json: &str, kind: &str) -> Option<Lines> {
     let document: Value = serde_json::from_str(json).ok()?;
 
     if document.get("type")?.as_str()? != "llvm.coverage.json.export" {
         return None;
     }
 
-    let lines = document.get("data")?.get(0)?.get("totals")?.get("lines")?;
+    let totals = document.get("data")?.get(0)?.get("totals")?.get(kind)?;
 
     Some(Lines {
-        count: lines.get("count")?.as_u64()?,
-        covered: lines.get("covered")?.as_u64()?,
-        percent: lines.get("percent")?.as_f64()?,
+        count: totals.get("count")?.as_u64()?,
+        covered: totals.get("covered")?.as_u64()?,
+        percent: totals.get("percent")?.as_f64()?,
     })
+}
+
+/// The branch totals of a `--branch` summary, in the same shape as the line totals (D-036).
+pub fn branches(json: &str) -> Option<Lines> {
+    totals(json, "branches")
 }
 
 /// The percentage as llvm-cov prints it: two places.
@@ -43,11 +53,18 @@ pub fn below(lines: Lines, min: f64) -> bool {
 }
 
 /// The coverage step's detail: `lines 80.00% (16/20)`, and the floor when one failed.
-pub fn detail(lines: Lines, min: Option<f64>) -> String {
-    let total = format!(
+pub fn detail(lines: Lines, branches: Option<Lines>, min: Option<f64>) -> String {
+    let mut total = format!(
         "lines {:.2}% ({}/{})",
         lines.percent, lines.covered, lines.count
     );
+
+    if let Some(branches) = branches {
+        total.push_str(&format!(
+            ", branches {:.2}% ({}/{})",
+            branches.percent, branches.covered, branches.count
+        ));
+    }
 
     match min {
         Some(min) if below(lines, min) => format!("{total}, below --min {min}"),
@@ -227,11 +244,11 @@ mod tests {
     #[test]
     fn the_detail_names_the_line_total_and_a_failed_floor() {
         let third = lines(THIRD).expect("third");
-        assert_eq!("lines 66.67% (2/3)", detail(third, None));
-        assert_eq!("lines 66.67% (2/3)", detail(third, Some(60.0)));
+        assert_eq!("lines 66.67% (2/3)", detail(third, None, None));
+        assert_eq!("lines 66.67% (2/3)", detail(third, None, Some(60.0)));
         assert_eq!(
             "lines 66.67% (2/3), below --min 70",
-            detail(third, Some(70.0))
+            detail(third, None, Some(70.0))
         );
     }
 
@@ -258,6 +275,28 @@ mod tests {
         assert_eq!(
             Some("score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)".to_string()),
             mutation_score(OUTCOMES, Some(&hits())).map(|score| score.detail())
+        );
+    }
+
+    #[test]
+    fn branch_totals_join_the_detail_and_leave_the_floor_on_lines() {
+        let json = include_str!("../tests/fixtures/llvm-cov/cov-branch.json");
+        let (lines, branches) = (lines(json).expect("lines"), branches(json));
+        assert_eq!(
+            Some(Lines {
+                count: 4,
+                covered: 3,
+                percent: 75.0
+            }),
+            branches
+        );
+        assert_eq!(
+            "lines 80.00% (16/20), branches 75.00% (3/4)",
+            detail(lines, branches, Some(80.0))
+        );
+        assert_eq!(
+            "lines 80.00% (16/20), branches 75.00% (3/4), below --min 90",
+            detail(lines, branches, Some(90.0))
         );
     }
 

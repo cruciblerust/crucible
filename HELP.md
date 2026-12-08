@@ -38,6 +38,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
 | `--min <percent>` | Fail the coverage step below this line coverage, as printed; runs the coverage check. |
+| `--coverage-branch` | Also collect branch coverage, on a nightly toolchain; runs the coverage check. |
 | `--coverage-cobertura <file>` | Write llvm-cov's Cobertura XML to `<file>`; runs the coverage check. |
 | `--coverage-html <dir>` | Write llvm-cov's HTML report into `<dir>`; runs the coverage check. |
 | `--coverage-text <file>` | Write llvm-cov's line-by-line text report to `<file>`; runs the coverage check. |
@@ -293,8 +294,14 @@ The coverage step's detail is llvm-cov's line total, `lines 80.00% (16/20)`, rea
 summary (D-035). `--min <percent>` fails the step below that line coverage and asks for the check
 by itself. The number judged is the one printed, rounded to two places: llvm-cov prints `66.67%`
 for 2 of 3 lines, so `--min 66.67` passes, although llvm-cov's own `--fail-under-lines 66.67`
-fails on 66.666…. A scope with no executable line fails. Branch coverage needs a nightly
-toolchain in llvm-cov, so it is not offered.
+fails on 66.666…. A scope with no executable line fails.
+
+`--coverage-branch` adds llvm-cov's branch total, `lines 80.00% (16/20), branches 75.00% (3/4)`,
+and branch data in every report file; each operand of `&&` and `||` is a branch of its own, and
+`--min` stays a line floor (D-036). llvm-cov collects branches only on a nightly toolchain:
+Crucible uses the default toolchain when it is a nightly, `cargo +nightly` when rustup has one,
+and otherwise errors with `rustup toolchain install nightly --component llvm-tools-preview`.
+rustc has no path coverage, so PHP's `--path-coverage` is not offered.
 
 `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
 llvm-cov's own reports from the same instrumented run, creating missing parent directories, and

@@ -255,28 +255,98 @@ pub fn cargo_check(root: &Path, packages: &[String]) -> Result<CommandOutput> {
     run(root, "cargo", &args)
 }
 
-/// One instrumented test run; every report reads its profile (D-035).
-pub fn llvm_cov_run_args() -> Vec<String> {
-    ["llvm-cov", "--workspace", "--no-report"]
-        .map(String::from)
-        .to_vec()
+/// How llvm-cov runs: on which toolchain, and whether it instruments branches (D-036).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CoverageMode {
+    /// `+nightly` when branches need a toolchain other than the default.
+    pub toolchain: Option<String>,
+    pub branch: bool,
 }
 
-/// A report from the last instrumented run.
-pub fn llvm_cov_report_args(report: &[&str]) -> Vec<String> {
-    ["llvm-cov", "report"]
+/// The toolchain for branch coverage: the default one when it is a nightly,
+/// `+nightly` when rustup has one, otherwise the command that installs it.
+pub fn branch_toolchain(
+    rustc_version: &str,
+    nightly_available: bool,
+) -> std::result::Result<Option<String>, String> {
+    if rustc_version.contains("-nightly") {
+        return Ok(None);
+    }
+
+    if nightly_available {
+        return Ok(Some("+nightly".to_string()));
+    }
+
+    Err("branch coverage needs a nightly toolchain: \
+         rustup toolchain install nightly --component llvm-tools-preview"
+        .to_string())
+}
+
+/// Probe the toolchains `branch_toolchain` chooses between.
+pub fn coverage_mode(root: &Path, branch: bool) -> std::result::Result<CoverageMode, String> {
+    if !branch {
+        return Ok(CoverageMode::default());
+    }
+
+    let version = |program: &str, args: &[&str]| {
+        let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        run(root, program, &args)
+            .ok()
+            .filter(CommandOutput::success)
+    };
+    let rustc = version("rustc", &["--version"])
+        .map(|output| output.stdout)
+        .unwrap_or_default();
+    let nightly = version("rustup", &["run", "nightly", "rustc", "--version"]).is_some();
+
+    Ok(CoverageMode {
+        toolchain: branch_toolchain(&rustc, nightly)?,
+        branch: true,
+    })
+}
+
+fn with_toolchain(mode: &CoverageMode, args: &[&str]) -> Vec<String> {
+    mode.toolchain
         .iter()
-        .chain(report)
-        .map(|arg| arg.to_string())
+        .map(String::as_str)
+        .chain(args.iter().copied())
+        .map(str::to_string)
         .collect()
 }
 
-pub fn cargo_llvm_cov(root: &Path) -> Result<CommandOutput> {
-    run(root, "cargo", &llvm_cov_run_args())
+/// One instrumented test run; every report reads its profile (D-035).
+pub fn llvm_cov_run_args(mode: &CoverageMode) -> Vec<String> {
+    let mut args = with_toolchain(mode, &["llvm-cov", "--workspace", "--no-report"]);
+
+    if mode.branch {
+        args.push("--branch".to_string());
+    }
+
+    args
 }
 
-pub fn cargo_llvm_cov_report(root: &Path, report: &[&str]) -> Result<CommandOutput> {
-    run(root, "cargo", &llvm_cov_report_args(report))
+/// A report from the last instrumented run.
+pub fn llvm_cov_report_args(mode: &CoverageMode, report: &[&str]) -> Vec<String> {
+    let mut args = with_toolchain(mode, &["llvm-cov", "report"]);
+
+    if mode.branch {
+        args.push("--branch".to_string());
+    }
+
+    args.extend(report.iter().map(|arg| arg.to_string()));
+    args
+}
+
+pub fn cargo_llvm_cov(root: &Path, mode: &CoverageMode) -> Result<CommandOutput> {
+    run(root, "cargo", &llvm_cov_run_args(mode))
+}
+
+pub fn cargo_llvm_cov_report(
+    root: &Path,
+    mode: &CoverageMode,
+    report: &[&str],
+) -> Result<CommandOutput> {
+    run(root, "cargo", &llvm_cov_report_args(mode, report))
 }
 
 /// `cargo mutants --workspace`, narrowed to a diff's lines with `--in-diff` (D-035).
@@ -491,13 +561,54 @@ mod tests {
 
     #[test]
     fn coverage_runs_once_and_reports_from_that_run() {
+        let stable = CoverageMode::default();
         assert_eq!(
             vec!["llvm-cov", "--workspace", "--no-report"],
-            llvm_cov_run_args()
+            llvm_cov_run_args(&stable)
         );
         assert_eq!(
             vec!["llvm-cov", "report", "--json", "--summary-only"],
-            llvm_cov_report_args(&["--json", "--summary-only"])
+            llvm_cov_report_args(&stable, &["--json", "--summary-only"])
+        );
+    }
+
+    #[test]
+    fn branch_coverage_runs_and_reports_on_the_nightly_toolchain() {
+        let nightly = CoverageMode {
+            toolchain: Some("+nightly".to_string()),
+            branch: true,
+        };
+        assert_eq!(
+            vec![
+                "+nightly",
+                "llvm-cov",
+                "--workspace",
+                "--no-report",
+                "--branch"
+            ],
+            llvm_cov_run_args(&nightly)
+        );
+        assert_eq!(
+            vec!["+nightly", "llvm-cov", "report", "--branch", "--lcov"],
+            llvm_cov_report_args(&nightly, &["--lcov"])
+        );
+    }
+
+    #[test]
+    fn branch_coverage_finds_a_nightly_or_names_the_install() {
+        assert_eq!(
+            Ok(None),
+            branch_toolchain("rustc 1.102.0-nightly (0d885462f 2026-12-07)", false)
+        );
+        assert_eq!(
+            Ok(Some("+nightly".to_string())),
+            branch_toolchain("rustc 1.100.1 (20ddd0171 2026-11-25)", true)
+        );
+        let missing = branch_toolchain("rustc 1.100.1 (20ddd0171 2026-11-25)", false)
+            .expect_err("no nightly");
+        assert!(
+            missing.contains("rustup toolchain install nightly --component llvm-tools-preview"),
+            "{missing}"
         );
     }
 

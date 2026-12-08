@@ -31,9 +31,10 @@ use laravel::{analyze as analyze_laravel, is_laravel_app};
 use progress::{Event, NextestStream, Phase, Progress, SharedLog, cargo_event};
 use report::{Finding, Format, Report, Step};
 use runner::{
-    TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov,
-    cargo_llvm_cov_report, cargo_mutants, cargo_nextest, cargo_test, cargo_test_args,
-    cargo_test_list, failure_detail, has_doctest_target, nextest_args, nextest_available,
+    CoverageMode, TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt,
+    cargo_llvm_cov, cargo_llvm_cov_report, cargo_mutants, cargo_nextest, cargo_test,
+    cargo_test_args, cargo_test_list, coverage_mode, failure_detail, has_doctest_target,
+    nextest_args, nextest_available,
 };
 use selection::{changed_files_since, packages_for};
 use state::{clear_last_failed, last_failed_packages, record_last_failed};
@@ -113,6 +114,10 @@ struct Cli {
     /// (two places); asks for the coverage check (D-035).
     #[arg(long, value_name = "PERCENT", value_parser = parse_percent)]
     min: Option<f64>,
+
+    /// Also collect branch coverage, on a nightly toolchain; runs the coverage check (D-036).
+    #[arg(long)]
+    coverage_branch: bool,
 
     /// Write llvm-cov's Cobertura XML to FILE; runs the coverage check.
     #[arg(long, value_name = "FILE")]
@@ -668,12 +673,14 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
     };
 
     // A floor or a coverage report asks for the measurement it is about (D-035).
-    let wants_coverage = cli.min.is_some() || !coverage_reports(cli).is_empty();
+    let wants_coverage =
+        cli.min.is_some() || cli.coverage_branch || !coverage_reports(cli).is_empty();
 
     checks = with_coverage(checks, wants_coverage);
 
     progress.phase(Phase::Checking);
     let mut line_hits = None;
+    let mut coverage_run = None;
 
     for check in &checks {
         let started = Instant::now();
@@ -723,11 +730,21 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                 }
             }
             "coverage" => {
-                let step = coverage_step(root, cli.min, &coverage_reports(cli), started);
+                let step = match coverage_mode(root, cli.coverage_branch) {
+                    Ok(mode) => {
+                        let step =
+                            coverage_step(root, &mode, cli.min, &coverage_reports(cli), started);
+                        coverage_run = Some(mode);
+                        step
+                    }
+                    Err(message) => Step::error("coverage", message, started.elapsed().as_millis()),
+                };
 
                 // The mutants step reads which lines ran from this same run.
                 if checks.iter().any(|check| check == "mutants") {
-                    line_hits = coverage_line_hits(root);
+                    line_hits = coverage_run
+                        .as_ref()
+                        .and_then(|mode| coverage_line_hits(root, mode));
                 }
 
                 record(&mut report, progress, step);
@@ -1356,10 +1373,16 @@ fn coverage_reports(cli: &Cli) -> Vec<Vec<String>> {
 
 /// The coverage step: one instrumented run, then llvm-cov's own line totals,
 /// judged against `--min` as printed (D-035).
-fn coverage_step(root: &Path, min: Option<f64>, reports: &[Vec<String>], started: Instant) -> Step {
+fn coverage_step(
+    root: &Path,
+    mode: &CoverageMode,
+    min: Option<f64>,
+    reports: &[Vec<String>],
+    started: Instant,
+) -> Step {
     let elapsed = || started.elapsed().as_millis();
 
-    let run = match cargo_llvm_cov(root) {
+    let run = match cargo_llvm_cov(root, mode) {
         Ok(output) => output,
         Err(error) => return Step::error("coverage", error.to_string(), elapsed()),
     };
@@ -1368,7 +1391,7 @@ fn coverage_step(root: &Path, min: Option<f64>, reports: &[Vec<String>], started
         return Step::failed("coverage", run.exit_code, failure_detail(&run), elapsed());
     }
 
-    let summary = match cargo_llvm_cov_report(root, &["--json", "--summary-only"]) {
+    let summary = match cargo_llvm_cov_report(root, mode, &["--json", "--summary-only"]) {
         Ok(output) => output,
         Err(error) => return Step::error("coverage", error.to_string(), elapsed()),
     };
@@ -1404,7 +1427,7 @@ fn coverage_step(root: &Path, min: Option<f64>, reports: &[Vec<String>], started
 
         let args: Vec<&str> = report.iter().map(String::as_str).collect();
 
-        match cargo_llvm_cov_report(root, &args) {
+        match cargo_llvm_cov_report(root, mode, &args) {
             Ok(output) if output.success() => {}
             Ok(output) => {
                 return Step::failed(
@@ -1418,7 +1441,13 @@ fn coverage_step(root: &Path, min: Option<f64>, reports: &[Vec<String>], started
         }
     }
 
-    let detail = coverage::detail(lines, min);
+    let detail = coverage::detail(
+        lines,
+        mode.branch
+            .then(|| coverage::branches(&summary.stdout))
+            .flatten(),
+        min,
+    );
 
     if min.is_some_and(|min| coverage::below(lines, min)) {
         return Step::failed("coverage", summary.exit_code, detail, elapsed());
@@ -1430,8 +1459,8 @@ fn coverage_step(root: &Path, min: Option<f64>, reports: &[Vec<String>], started
 }
 
 /// Line hits of the last instrumented run; `None` when llvm-cov has none.
-fn coverage_line_hits(root: &Path) -> Option<coverage::LineHits> {
-    let output = cargo_llvm_cov_report(root, &["--lcov"]).ok()?;
+fn coverage_line_hits(root: &Path, mode: &CoverageMode) -> Option<coverage::LineHits> {
+    let output = cargo_llvm_cov_report(root, mode, &["--lcov"]).ok()?;
 
     if !output.success() {
         return None;

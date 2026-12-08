@@ -581,3 +581,24 @@ and cargo-mutants 27.1.0.
 Not mapped: branch coverage (`cargo llvm-cov --branch` needs a nightly toolchain), path coverage,
 Clover, OpenClover, Crap4J and PHP's XML and PHP-array formats, which llvm-cov does not write, and
 `Covers` targeting and coverage targets, which have no Rust attribute to read.
+
+### D-036: branch coverage is PHP Crucible's `--coverage-branch`, on the toolchain that has it
+
+PHP collects branches only under xdebug, "by fact, not policy", and names the missing driver.
+Rust's fact is the toolchain: `cargo llvm-cov --branch` needs a nightly rustc (on stable it fails
+with "the option `Z` is only accepted on the nightly compiler"). Measured on rustc
+1.102.0-nightly with cargo-llvm-cov 0.9.4.
+
+- `--coverage-branch` runs the instrumented run and every report with `--branch`, and asks for
+  the coverage check. The step detail adds llvm-cov's branch total, `lines 80.00% (16/20),
+  branches 75.00% (3/4)`; `--min` stays a line floor, as in PHP. Each operand of `&&` and `||` is
+  a branch of its own (`a && b` measured 4 branch outcomes), and the Cobertura, LCOV, HTML and
+  text reports carry the branch data from the same run.
+- The toolchain: when `rustc --version` is already a nightly, plain `cargo`; otherwise
+  `cargo +nightly` when `rustup run nightly rustc --version` succeeds. With neither, the
+  coverage step errors and names the command, `rustup toolchain install nightly --component
+  llvm-tools-preview`, as PHP names the xdebug invocation.
+
+Not mapped: `--path-coverage`. rustc instruments blocks, branches and conditions only (`-Z
+coverage-options` accepts `block`, `branch` or `condition`); its MC/DC option was removed and
+fails to compile with "incorrect value `mcdc`", so no route-through-a-function measure exists.
