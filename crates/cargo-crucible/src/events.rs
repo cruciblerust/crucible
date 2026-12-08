@@ -52,6 +52,13 @@ impl EventLog {
         }
     }
 
+    /// Close every target and reader: a plugin's input closes and Crucible
+    /// waits for it (D-050).
+    pub fn close(&mut self) {
+        self.targets.clear();
+        self.readers.clear();
+    }
+
     /// Readers fed the same events as the targets (D-049).
     pub fn with_readers(mut self, readers: Vec<Box<dyn crate::readers::Reader>>) -> Self {
         self.readers = readers;

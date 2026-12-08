@@ -16,8 +16,9 @@ cargo crucible [OPTIONS] [FILTER]
 | Option | Meaning |
 |---|---|
 | `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson\|pdf>` | Output format. Default: `human`. |
-| `--view <auto\|plain\|console\|map\|console-fullscreen\|map-fullscreen>` | Live progress view. `auto` uses the inline console view on a terminal; `map` shows one cell per test; the `-fullscreen` variants own the alternate screen; `plain` keeps the finished report only. |
-| `--report <format=path>` | Write an extra report to a file; `--format` still goes to the console. Repeatable. |
+| `--view <auto\|plain\|console\|map\|console-fullscreen\|map-fullscreen\|plugin>` | Live progress view. `auto` uses the inline console view on a terminal; `map` shows one cell per test; the `-fullscreen` variants own the alternate screen; `plain` keeps the finished report only; a progress-view plugin's name runs it in place of the progress (D-050). |
+| `--report <format=path>` | Write an extra report to a file; `--format` still goes to the console. Repeatable. The format may be a report-format plugin's name (D-050). |
+| `--subscriber <name>` | Feed the live event stream to a subscriber plugin. Repeatable. |
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
 | `--teamcity` | Replace the progress output with TeamCity service messages: a `flowId` on each, a suite per file, `locationHint` to each test's file and line. |
 | `--testdox` | Replace the progress output with the testdox documentation: each file's tests as sentences, `[x]` for a pass. |
@@ -113,6 +114,44 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 ```
 
 `--report` conflicts with `--list`; a listing is not a report.
+
+### Report, subscriber and progress-view plugins
+
+A plugin is a program in any language, as a check is (D-050), configured under
+`[package.metadata.crucible.plugins.<name>]` or the workspace's table, a package's entry
+replacing the workspace's:
+
+```toml
+[package.metadata.crucible.plugins.html]
+kind = "report-format"
+argv = ["python3", "tools/html.py", "{output}"]
+description = "A one-page summary"
+
+[package.metadata.crucible.plugins.dots]
+kind = "progress-view"
+argv = ["./tools/dots.sh"]
+```
+
+| Kind | Fed | Chosen with |
+|---|---|---|
+| `report-format` | the finished report's JSON on standard input; writes the file `{output}` names | `--report <name>=<file>` |
+| `subscriber` | the live event stream (`--log-events-json`'s lines) on standard input; its output is discarded | `--subscriber <name>`, repeatable |
+| `progress-view` | the live event stream on standard input; its standard output replaces the progress and the printed report | `--view <name>` |
+
+A plugin with the name of one of Crucible's report formats or views replaces it. A report-format
+plugin that exits non-zero fails the run with its standard error. Crucible closes a subscriber's
+or view's input when the run finishes and waits for it.
+
+`cargo crucible extensions` lists every report format, subscriber, progress view, check and
+runner, with whether its program is found and what is missing; `--key <name>` shows one, and
+`--format json` gives the listing as JSON.
+
+```text
+KIND           KEY    DESCRIPTION              AVAILABLE  REQUIREMENTS
+report-format  junit  JUnit XML                yes        -
+report-format  html   A one-page summary       yes        python3
+subscriber     gone                            no         missing: no-such-program
+```
 
 `--list` supports only `human`, `agent` and `json`; a listing is not a run.
 

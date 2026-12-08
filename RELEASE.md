@@ -112,7 +112,11 @@
 - `--teamcity`, `--testdox`, `--testdox-text`, `--testdox-html`, `--testdox-summary` and
   `--log-otr` (D-049): PHP Crucible's TeamCity messages, testdox documentation and Open Test
   Reporting log, as readers of the event stream, each test grouped under its file.
-- Two hundred and fifty-one tests, fmt, clippy and the workspace suite are clean.
+- Report-format, subscriber and progress-view plugins (D-050), programs in any language
+  configured under `[package.metadata.crucible.plugins]`, chosen with `--report <name>=<file>`,
+  `--subscriber` and `--view`; `cargo crucible extensions` lists them with the checks and
+  runners, and whether each program is found.
+- Two hundred and sixty tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

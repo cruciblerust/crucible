@@ -72,22 +72,38 @@ pub enum TestOutcome {
     Skipped,
 }
 
+/// The entries of a `[*.metadata.crucible.<table>]` table, each read as `T`;
+/// `noun` names one in an error. No table is no entries.
+pub fn specs<T: serde::de::DeserializeOwned>(
+    metadata: &serde_json::Value,
+    table: &str,
+    noun: &str,
+) -> Result<Vec<(String, T)>> {
+    let Some(configured) = metadata
+        .get("crucible")
+        .and_then(|crucible| crucible.get(table))
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(configured) = configured.as_object() else {
+        bail!("`metadata.crucible.{table}` must be a table");
+    };
+    configured
+        .iter()
+        .map(|(name, value)| {
+            serde_json::from_value(value.clone())
+                .map(|spec| (name.clone(), spec))
+                .with_context(|| format!("invalid {noun} `{name}`"))
+        })
+        .collect()
+}
+
 /// The runners a `[*.metadata.crucible.runners]` table configures, by tag.
 pub fn configured(metadata: &serde_json::Value) -> Result<BTreeMap<String, Runner>> {
     let mut runners = BTreeMap::new();
-    let Some(table) = metadata
-        .get("crucible")
-        .and_then(|crucible| crucible.get("runners"))
-    else {
-        return Ok(runners);
-    };
-    let Some(table) = table.as_object() else {
-        bail!("`metadata.crucible.runners` must be a table");
-    };
 
-    for (tag, value) in table {
-        let spec: RunnerSpec = serde_json::from_value(value.clone())
-            .with_context(|| format!("invalid runner `{tag}`"))?;
+    for (tag, spec) in specs::<RunnerSpec>(metadata, "runners", "runner")? {
+        let tag = &tag;
         if spec.argv.is_empty() {
             bail!("the runner `{tag}` has an empty argv");
         }

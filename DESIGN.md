@@ -1125,6 +1125,19 @@ Rust trait: a plugin is a program in any language, as a check is.
   replaces one.
 - `cargo crucible extensions` lists every check, runner and plugin, with whether its program is
   found and what is missing; `--key <name>` shows one.
+- **Subscribers are chosen, as PHP's are.** PHP takes `--subscriber`, repeatable; so does this.
+  A subscriber's standard output is discarded, so it cannot mix into the report, and a view's is
+  Crucible's. Both are fed `--log-events-json`'s lines, and closed and waited for at the end.
+- **A name is resolved when the plugins are read.** `--report` and `--view` parse any name, and
+  the table is read only when a name is given; a name of Crucible's own still works where there
+  is no Cargo project, and an unknown one is refused before the run.
+- ✓ Built: before it, `--report html=x.html` was refused as an unknown format and `--view dots`
+  as an invalid value; after it, on a copy of the probe package, a Python report format wrote its
+  page from the report's JSON, a subscriber read 9 events, as many lines as `--log-events-json`
+  wrote, a shell view printed a dot per test in place of the progress, a plugin named `junit`
+  replaced Crucible's, and `extensions` listed a missing program as `missing: no-such-program`;
+  an unknown report, view or subscriber is refused, and `--doctor --report json=…` still writes
+  outside a Cargo project.
 
 ### D-051: the coverage XML report, and path coverage where the toolchain has it
 

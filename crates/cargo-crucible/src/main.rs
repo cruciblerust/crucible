@@ -15,6 +15,7 @@ mod markdown;
 mod order;
 mod ordered;
 mod pdf;
+mod plugins;
 mod progress;
 mod readers;
 mod report;
@@ -65,9 +66,14 @@ struct Cli {
     #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
     format: OutputFormat,
 
-    /// Live progress view. auto uses the console view on an interactive terminal.
-    #[arg(long, value_enum, default_value_t = ViewChoice::Auto)]
-    view: ViewChoice,
+    /// Live progress view: auto, plain, console, map, console-fullscreen,
+    /// map-fullscreen, or a progress-view plugin's name (D-050).
+    #[arg(long, value_name = "VIEW", default_value = "auto", value_parser = parse_view)]
+    view: ViewArg,
+
+    /// Feed the live event stream to a subscriber plugin; repeatable (D-050).
+    #[arg(long = "subscriber", value_name = "NAME", conflicts_with_all = EVENT_LOG_CONFLICTS)]
+    subscribers: Vec<String>,
 
     /// Test executor. auto uses nextest when it is installed.
     #[arg(long, value_enum, default_value_t = ExecutorChoice::Auto)]
@@ -430,11 +436,33 @@ impl From<OutputFormat> for Format {
     }
 }
 
+/// `--view`'s value: one of Crucible's views, or a plugin's name (D-050).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ViewArg {
+    name: String,
+    builtin: Option<ViewChoice>,
+}
+
+fn parse_view(value: &str) -> std::result::Result<ViewArg, String> {
+    if value.trim().is_empty() {
+        return Err("the view is empty".to_string());
+    }
+    Ok(ViewArg {
+        name: value.to_string(),
+        builtin: ViewChoice::from_str(value, false).ok(),
+    })
+}
+
+/// `--report`'s target: Crucible's format of that name, or a report-format
+/// plugin's, which replaces it (D-050).
 #[derive(Debug, Clone)]
 struct ReportTarget {
-    format: Format,
+    name: String,
+    format: Option<Format>,
     path: PathBuf,
 }
+
+const REPORT_FORMATS: &str = "human, agent, json, markdown, junit, sarif, ndjson, pdf";
 
 fn parse_report_target(value: &str) -> std::result::Result<ReportTarget, String> {
     let Some((format, path)) = value.split_once('=') else {
@@ -445,14 +473,13 @@ fn parse_report_target(value: &str) -> std::result::Result<ReportTarget, String>
         return Err("the report path is empty".to_string());
     }
 
-    let format = OutputFormat::from_str(format, true).map_err(|_| {
-        format!(
-            "unknown report format `{format}`; supported: human, agent, json, markdown, junit, sarif, ndjson, pdf"
-        )
-    })?;
+    if format.is_empty() {
+        return Err("the report format is empty".to_string());
+    }
 
     Ok(ReportTarget {
-        format: format.into(),
+        name: format.to_string(),
+        format: OutputFormat::from_str(format, true).ok().map(Format::from),
         path: PathBuf::from(path),
     })
 }
@@ -499,7 +526,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse_from(normalize_args(std::env::args().collect()));
+    let args = normalize_args(std::env::args().collect());
+    if args.get(1).map(String::as_str) == Some("extensions") {
+        let mut args = args;
+        args.remove(1);
+        std::process::exit(run_extensions(&std::env::current_dir()?, args)?);
+    }
+    let cli = Cli::parse_from(args);
     let root = std::env::current_dir()?;
     let format = Format::from(cli.format);
 
@@ -533,8 +566,62 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
+    // Plugins are read once a name could be one; a name of Crucible's own
+    // still works where no Cargo project is (D-050).
+    let plugins = if cli.reports.is_empty() && cli.subscribers.is_empty() && cli.view.name == "auto"
+    {
+        std::collections::BTreeMap::new()
+    } else {
+        match plugins::load(&root) {
+            Ok(plugins) => plugins,
+            Err(error) if !needs_plugins(&cli) => {
+                let _ = error;
+                std::collections::BTreeMap::new()
+            }
+            Err(error) => return Err(error.context("could not read the configured plugins")),
+        }
+    };
+    report_plugins(&cli.reports, &plugins)?;
+    let view_plugin =
+        plugins::named(&plugins, plugins::Kind::ProgressView, &cli.view.name).cloned();
+    let view = match (&view_plugin, cli.view.builtin) {
+        (Some(_), _) => ViewChoice::Plain,
+        (None, Some(view)) => view,
+        (None, None) => anyhow::bail!(
+            "unknown view `{}`; supported: auto, plain, console, map, console-fullscreen, map-fullscreen, or a progress-view plugin",
+            cli.view.name
+        ),
+    };
+    let mut sinks: Vec<(Rendering, Box<dyn std::io::Write + Send>)> = Vec::new();
+    for name in &cli.subscribers {
+        let Some(plugin) = plugins::named(&plugins, plugins::Kind::Subscriber, name) else {
+            anyhow::bail!(
+                "unknown subscriber `{name}`; configure it under [package.metadata.crucible.plugins]"
+            );
+        };
+        sinks.push((
+            Rendering::Json,
+            Box::new(plugins::Sink::spawn(plugin, &root)?),
+        ));
+    }
+    if let Some(plugin) = &view_plugin {
+        if cli.watch {
+            anyhow::bail!("a progress-view plugin reads one run; leave out --watch");
+        }
+        if format != Format::Human || cli.teamcity || cli.testdox {
+            anyhow::bail!(
+                "the progress view `{}` replaces the progress output; leave out --format, --teamcity and --testdox",
+                plugin.name
+            );
+        }
+        sinks.push((
+            Rendering::Json,
+            Box::new(plugins::Sink::spawn(plugin, &root)?),
+        ));
+    }
+
     let explicit = matches!(
-        cli.view,
+        view,
         ViewChoice::Console
             | ViewChoice::Map
             | ViewChoice::ConsoleFullscreen
@@ -552,22 +639,20 @@ fn run() -> Result<()> {
     }
 
     // TeamCity and testdox replace the progress output (D-049).
-    let replaced = cli.teamcity || cli.testdox;
+    let replaced = cli.teamcity || cli.testdox || view_plugin.is_some();
     if replaced && (explicit || format != Format::Human) {
         anyhow::bail!(
             "`--teamcity` and `--testdox` replace the progress output; leave out --view and --format"
         );
     }
-    let live = !replaced
-        && cli.view != ViewChoice::Plain
-        && format == Format::Human
-        && capabilities.animation;
-    let kind = match cli.view {
+    let live =
+        !replaced && view != ViewChoice::Plain && format == Format::Human && capabilities.animation;
+    let kind = match view {
         ViewChoice::Map | ViewChoice::MapFullscreen => tui::ViewKind::Map,
         _ => tui::ViewKind::Console,
     };
     let requested_fullscreen = matches!(
-        cli.view,
+        view,
         ViewChoice::ConsoleFullscreen | ViewChoice::MapFullscreen
     );
     let fullscreen = if requested_fullscreen && !cfg!(any(unix, windows)) {
@@ -587,7 +672,7 @@ fn run() -> Result<()> {
         return watch_loop(&cli, &root, format);
     }
 
-    let log = event_log(&cli, &root)?;
+    let log = event_log(&cli, &root, sinks)?;
 
     if let Some(log) = &log
         && let Ok(mut log) = log.lock()
@@ -613,6 +698,9 @@ fn run() -> Result<()> {
         && let Ok(mut log) = log.lock()
     {
         log.finish();
+        // Close each plugin's input and wait for it, so a view's last line
+        // prints before the exit.
+        log.close();
     }
 
     if replaced {
@@ -706,8 +794,12 @@ fn readers(cli: &Cli, root: &Path) -> Result<Vec<Box<dyn readers::Reader>>> {
 }
 
 /// The event-stream targets as one log, or `None` when none was asked for (D-034).
-fn event_log(cli: &Cli, root: &Path) -> Result<Option<SharedLog>> {
-    let mut targets: Vec<(Rendering, Box<dyn std::io::Write + Send>)> = Vec::new();
+fn event_log(
+    cli: &Cli,
+    root: &Path,
+    sinks: Vec<(Rendering, Box<dyn std::io::Write + Send>)>,
+) -> Result<Option<SharedLog>> {
+    let mut targets = sinks;
 
     for (rendering, path) in [
         (Rendering::Json, &cli.log_events_json),
@@ -750,8 +842,219 @@ fn emit(report: &Report, format: Format, reports: &[ReportTarget]) -> Result<()>
     write_reports(report, reports)
 }
 
-fn write_reports(report: &Report, reports: &[ReportTarget]) -> Result<()> {
+/// Crucible's own report formats and views, as `extensions` lists them (D-050).
+const BUILTIN_REPORT_FORMATS: [(&str, &str); 8] = [
+    ("human", "The report for a person"),
+    ("agent", "One line per step and finding, for an agent"),
+    ("json", "The report as one JSON document"),
+    ("markdown", "The report as Markdown"),
+    ("junit", "JUnit XML"),
+    ("sarif", "SARIF 2.1.0"),
+    ("ndjson", "One JSON event per line"),
+    ("pdf", "The report as a PDF"),
+];
+const BUILTIN_VIEWS: [(&str, &str); 6] = [
+    ("auto", "The console view on an interactive terminal"),
+    ("plain", "The finished report only"),
+    ("console", "The phase, the selection and the steps, inline"),
+    ("map", "One cell per test, inline"),
+    (
+        "console-fullscreen",
+        "The console view on the alternate screen",
+    ),
+    ("map-fullscreen", "The map view on the alternate screen"),
+];
+
+/// Every check, runner and plugin, and Crucible's own formats and views a
+/// plugin of the same name would replace (D-050). `found` says whether a
+/// program runs from a directory.
+fn extension_entries(
+    plugins: &std::collections::BTreeMap<String, plugins::Plugin>,
+    checks: &[checks::ExternalCheck],
+    runners: &std::collections::BTreeMap<String, String>,
+    root: &Path,
+    found: &dyn Fn(&str, &Path) -> bool,
+) -> Vec<plugins::Entry> {
+    let plugin_entry = |plugin: &plugins::Plugin| plugins::Entry {
+        kind: plugin.kind.word(),
+        key: plugin.name.clone(),
+        description: plugin.description.clone().unwrap_or_default(),
+        program: Some(plugin.argv[0].clone()),
+        available: found(&plugin.argv[0], root),
+    };
+    let own = |kind: plugins::Kind, (key, description): (&str, &str)| plugins::Entry {
+        kind: kind.word(),
+        key: key.to_string(),
+        description: description.to_string(),
+        program: None,
+        available: true,
+    };
+
+    let mut entries = Vec::new();
+    for (kind, builtin) in [
+        (plugins::Kind::ReportFormat, &BUILTIN_REPORT_FORMATS[..]),
+        (plugins::Kind::Subscriber, &[][..]),
+        (plugins::Kind::ProgressView, &BUILTIN_VIEWS[..]),
+    ] {
+        for &(key, description) in builtin {
+            match plugins::named(plugins, kind, key) {
+                Some(plugin) => entries.push(plugin_entry(plugin)),
+                None => entries.push(own(kind, (key, description))),
+            }
+        }
+        entries.extend(
+            plugins
+                .values()
+                .filter(|plugin| plugin.kind == kind)
+                .filter(|plugin| !builtin.iter().any(|(key, _)| *key == plugin.name))
+                .map(plugin_entry),
+        );
+    }
+    for check in checks {
+        let directory = check
+            .working_dir
+            .as_ref()
+            .map_or_else(|| root.to_path_buf(), |directory| root.join(directory));
+        entries.push(plugins::Entry {
+            kind: "check",
+            key: check.name.clone(),
+            description: String::new(),
+            program: Some(check.argv[0].clone()),
+            available: found(&check.argv[0], &directory),
+        });
+    }
+    for (name, program) in runners {
+        entries.push(plugins::Entry {
+            kind: "runner",
+            key: name.clone(),
+            description: String::new(),
+            program: Some(program.clone()),
+            available: found(program, root),
+        });
+    }
+    entries
+}
+
+/// `cargo crucible extensions [--key NAME] [--format human|json]` (D-050).
+#[derive(Debug, Parser)]
+#[command(
+    name = "cargo crucible extensions",
+    about = "List every check, runner and plugin"
+)]
+struct ExtensionsCli {
+    /// Show one entry.
+    #[arg(long, value_name = "NAME")]
+    key: Option<String>,
+
+    #[arg(long, value_enum, default_value_t = ListingFormat::Human)]
+    format: ListingFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ListingFormat {
+    Human,
+    Json,
+}
+
+fn run_extensions(root: &Path, args: Vec<String>) -> Result<i32> {
+    let cli = ExtensionsCli::parse_from(args);
+    let plugins = plugins::load(root).context("could not read the configured plugins")?;
+    let checks = load_checks(root)?;
+    let metadata = command::run(
+        root,
+        "cargo",
+        &["metadata", "--format-version", "1", "--no-deps"].map(str::to_string),
+    )?;
+    if !metadata.success() {
+        anyhow::bail!("{}", failure_detail(&metadata));
+    }
+    let metadata: serde_json::Value =
+        serde_json::from_str(&metadata.stdout).context("cargo metadata is not JSON")?;
+    let mut runners = std::collections::BTreeMap::new();
+    for table in std::iter::once(&metadata["metadata"]).chain(
+        metadata["packages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|package| &package["metadata"]),
+    ) {
+        for (name, runner) in runners::configured(table)? {
+            runners.insert(name, runner.argv[0].clone());
+        }
+    }
+    let path = std::env::var_os("PATH");
+    let found =
+        |program: &str, directory: &Path| plugins::found(program, directory, path.as_deref());
+    let entries = extension_entries(&plugins, &checks, &runners, root, &found);
+
+    let Some(key) = &cli.key else {
+        print!(
+            "{}",
+            match cli.format {
+                ListingFormat::Human => plugins::table(&entries),
+                ListingFormat::Json => plugins::json(&entries),
+            }
+        );
+        return Ok(0);
+    };
+    let Some(entry) = entries.iter().find(|entry| &entry.key == key) else {
+        println!(
+            "\"{key}\" is not a check, a runner, a report format, a subscriber or a progress view."
+        );
+        return Ok(1);
+    };
+    print!(
+        "{}",
+        match cli.format {
+            ListingFormat::Human => plugins::detail(entry),
+            ListingFormat::Json => plugins::json(std::slice::from_ref(entry)),
+        }
+    );
+    Ok(0)
+}
+
+/// Whether a name on the command line is none of Crucible's own (D-050).
+fn needs_plugins(cli: &Cli) -> bool {
+    !cli.subscribers.is_empty()
+        || cli.view.builtin.is_none()
+        || cli.reports.iter().any(|target| target.format.is_none())
+}
+
+/// Every `--report` names Crucible's format or a report-format plugin.
+fn report_plugins(
+    reports: &[ReportTarget],
+    plugins: &std::collections::BTreeMap<String, plugins::Plugin>,
+) -> Result<()> {
     for target in reports {
+        if target.format.is_none()
+            && plugins::named(plugins, plugins::Kind::ReportFormat, &target.name).is_none()
+        {
+            anyhow::bail!(
+                "unknown report format `{}`; supported: {REPORT_FORMATS}, or a report-format plugin",
+                target.name
+            );
+        }
+    }
+    Ok(())
+}
+
+fn write_reports(report: &Report, reports: &[ReportTarget]) -> Result<()> {
+    let root = std::env::current_dir()?;
+    let plugins = if reports.is_empty() {
+        std::collections::BTreeMap::new()
+    } else {
+        plugins::load(&root).unwrap_or_default()
+    };
+    report_plugins(reports, &plugins)?;
+
+    for target in reports {
+        if let Some(plugin) = plugins::named(&plugins, plugins::Kind::ReportFormat, &target.name) {
+            plugins::report(plugin, &root, &report.render(Format::Json), &target.path)?;
+            continue;
+        }
+        let Some(format) = target.format else {
+            continue;
+        };
         if let Some(parent) = target.path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -759,7 +1062,7 @@ fn write_reports(report: &Report, reports: &[ReportTarget]) -> Result<()> {
                 .with_context(|| format!("could not create {}", parent.display()))?;
         }
 
-        std::fs::write(&target.path, report.render(target.format))
+        std::fs::write(&target.path, report.render(format))
             .with_context(|| format!("could not write {}", target.path.display()))?;
     }
 
@@ -4360,14 +4663,89 @@ tests::agent_escapes_a_test_name: test
         .expect("reports");
 
         assert_eq!(2, cli.reports.len());
-        assert_eq!(Format::Junit, cli.reports[0].format);
+        assert_eq!(Some(Format::Junit), cli.reports[0].format);
         assert_eq!(PathBuf::from("target/junit.xml"), cli.reports[0].path);
-        assert_eq!(Format::Sarif, cli.reports[1].format);
+        assert_eq!(Some(Format::Sarif), cli.reports[1].format);
+
+        // Another name may be a report-format plugin's, resolved once they are read (D-050).
+        let plugin =
+            Cli::try_parse_from(["cargo-crucible", "--report", "html=x.html"]).expect("plugin");
+        assert_eq!(None, plugin.reports[0].format);
+        assert_eq!("html", plugin.reports[0].name);
+        assert!(report_plugins(&plugin.reports, &Default::default()).is_err());
 
         assert!(Cli::try_parse_from(["cargo-crucible", "--report", "junit"]).is_err());
-        assert!(Cli::try_parse_from(["cargo-crucible", "--report", "nope=x"]).is_err());
+        assert!(Cli::try_parse_from(["cargo-crucible", "--report", "=x"]).is_err());
         assert!(Cli::try_parse_from(["cargo-crucible", "--report", "junit="]).is_err());
         assert!(Cli::try_parse_from(["cargo-crucible", "--report", "junit=x", "--list"]).is_err());
+    }
+
+    #[test]
+    fn extensions_list_checks_runners_and_plugins_a_plugin_replacing_its_namesake() {
+        let plugin = |name: &str, kind, program: &str| {
+            (
+                name.to_string(),
+                plugins::Plugin {
+                    name: name.to_string(),
+                    kind,
+                    argv: vec![program.to_string()],
+                    description: Some(format!("{name} by a plugin")),
+                },
+            )
+        };
+        let configured = std::collections::BTreeMap::from([
+            plugin("junit", plugins::Kind::ReportFormat, "junit-writer"),
+            plugin("tap", plugins::Kind::Subscriber, "tap-writer"),
+            plugin("dots", plugins::Kind::ProgressView, "./dots.sh"),
+        ]);
+        let checks = vec![checks::ExternalCheck {
+            name: "typos".to_string(),
+            argv: vec!["typos".to_string()],
+            format: CheckFormat::Exit,
+            changed: false,
+            timeout: None,
+            working_dir: Some(PathBuf::from("docs")),
+        }];
+        let runners = std::collections::BTreeMap::from([("js".to_string(), "node".to_string())]);
+        let root = Path::new("/w");
+        let found = |program: &str, directory: &Path| {
+            matches!(
+                (program, directory.to_str()),
+                ("node", _) | ("typos", Some("/w/docs")) | ("junit-writer", _)
+            )
+        };
+
+        let entries = extension_entries(&configured, &checks, &runners, root, &found);
+        let row = |key: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.key == key)
+                .unwrap_or_else(|| panic!("{key} listed"))
+        };
+
+        let kinds: Vec<&str> = entries.iter().map(|entry| entry.kind).collect();
+        assert_eq!(8 + 1 + 6 + 1 + 1 + 1, entries.len(), "{kinds:?}");
+        assert_eq!(
+            1,
+            entries.iter().filter(|entry| entry.key == "junit").count()
+        );
+        assert_eq!(Some("junit-writer".to_string()), row("junit").program);
+        assert_eq!("junit by a plugin", row("junit").description);
+        assert!(row("junit").available);
+        assert_eq!(None, row("sarif").program);
+        assert!(row("sarif").available);
+        assert_eq!("subscriber", row("tap").kind);
+        assert!(!row("tap").available);
+        assert_eq!("progress-view", row("dots").kind);
+        assert!(!row("dots").available);
+        assert_eq!("check", row("typos").kind);
+        assert!(
+            row("typos").available,
+            "found in the check's working directory"
+        );
+        assert_eq!("runner", row("js").kind);
+        assert!(row("js").available);
+        assert_eq!(Some("report-format"), kinds.first().copied());
     }
 
     #[test]
@@ -4382,7 +4760,8 @@ tests::agent_escapes_a_test_name: test
         write_reports(
             &report,
             &[ReportTarget {
-                format: Format::Junit,
+                name: "junit".to_string(),
+                format: Some(Format::Junit),
                 path: path.clone(),
             }],
         )

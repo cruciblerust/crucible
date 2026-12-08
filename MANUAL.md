@@ -455,6 +455,44 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 
 `--report` conflicts with `--list`; a listing is not a report.
 
+#### Report, subscriber and progress-view plugins
+
+A plugin is a program in any language, as a check is (D-050), configured under
+`[package.metadata.crucible.plugins.<name>]` or the workspace's table, a package's entry
+replacing the workspace's:
+
+```toml
+[package.metadata.crucible.plugins.html]
+kind = "report-format"
+argv = ["python3", "tools/html.py", "{output}"]
+description = "A one-page summary"
+
+[package.metadata.crucible.plugins.dots]
+kind = "progress-view"
+argv = ["./tools/dots.sh"]
+```
+
+| Kind | Fed | Chosen with |
+|---|---|---|
+| `report-format` | the finished report's JSON on standard input; writes the file `{output}` names | `--report <name>=<file>` |
+| `subscriber` | the live event stream (`--log-events-json`'s lines) on standard input; its output is discarded | `--subscriber <name>`, repeatable |
+| `progress-view` | the live event stream on standard input; its standard output replaces the progress and the printed report | `--view <name>` |
+
+A plugin with the name of one of Crucible's report formats or views replaces it. A report-format
+plugin that exits non-zero fails the run with its standard error. Crucible closes a subscriber's
+or view's input when the run finishes and waits for it.
+
+`cargo crucible extensions` lists every report format, subscriber, progress view, check and
+runner, with whether its program is found and what is missing; `--key <name>` shows one, and
+`--format json` gives the listing as JSON.
+
+```text
+KIND           KEY    DESCRIPTION              AVAILABLE  REQUIREMENTS
+report-format  junit  JUnit XML                yes        -
+report-format  html   A one-page summary       yes        python3
+subscriber     gone                            no         missing: no-such-program
+```
+
 `--list` is a listing, not a run, so it supports `human`, `agent` and `json`; the file writers
 are for a completed report. The PDF is plain Courier text on A4 pages, with no timestamps and no
 external font or PDF dependency, so the same report produces the same bytes.
@@ -686,6 +724,7 @@ The decisions live in `DESIGN.md`:
 - **D-047** — Crucible owns the order, the repeat and the history.
 - **D-048** — `--profile` lists the slowest tests with their share of the run.
 - **D-049** — TeamCity, testdox and the OTR log are readers of the same events.
+- **D-050** — report formats, subscribers and progress views are process plugins; `extensions` lists them.
 
 ## 10. Current limits and next decisions
 
