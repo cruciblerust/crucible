@@ -963,3 +963,160 @@ another language is run by the runner configured for its tag, so no language is 
   `misses (line 4)` fails it; the filter `adds` runs that test alone in both, and
   `--exclude-filter breaks` leaves it out; `--list` lists Vitest's tests; a runner exiting 1
   with no test reported (Vitest refusing a file) fails its step instead of passing.
+
+### D-045: a test carries its file and line; the listing speaks JSON; a line runs its test
+
+The owner, 2026-12-08: approved. PHP D-201, for each kind of test Rust Crucible runs.
+
+- **Location, not identity.** A test's id is what Cargo can run it by: `<package>/<target>::<name>`,
+  `<target>` being `lib`, `bin:<n>`, `test:<n>`, `example:<n>`, `doc` or `md`, `<name>` libtest's
+  name. So `--run-test-id` maps to `cargo test -p <package> --<target> -- --exact <name>`, and a
+  moved test keeps its id.
+- **The line.** A unit or integration test's file and line come from walking its target's
+  module tree from the root file with `syn`, as Clover does (D-039), following `mod` and
+  `#[path]`: the line of the `fn` keyword, not the attributes', as PHP's `getStartLine()`. A
+  doctest's are in libtest's name (`src/lib.rs - three (line 1)`, measured); a Markdown test's
+  are its document's (D-043, D-044); a report source's are the ones its runner names.
+- **`--list-tests-json`.** `{"version":1,"tests":[{"id","file","name","line"}]}` for the
+  selection, a field with no value omitted, never null; standard output is the document alone.
+  `--list` is unchanged.
+- **A path with a line.** `cargo crucible src/cart.rs:42` runs the test declared on the last
+  test line at or above 42 in that file. It is a location only when the path does not exist as
+  given and the part before `:N` is a file. A line above the file's first test selects nothing
+  and exits 2, naming the line.
+- **How a selection runs.** One run per package and target, the names after `--exact`:
+  ✓ measured, libtest runs several exact names in one call (`--exact a b`: 2 passed, 1 filtered
+  out), and nextest takes them after `--`. Rustdoc's names match nothing under `--exact`
+  (`src/lib.rs - three (line 12)`: 0 passed, 1 filtered out) and match as a plain filter, so a
+  doctest's goes as a filter; rustdoc splits a Markdown test's on whitespace, so it goes as its
+  last word, `N)`, which also selects a test of that document whose line ends in the same
+  digits: more, never less.
+- ✓ Built: before it, `cargo crucible src/lib.rs:6` ran no test and passed; after it, it runs
+  `tests::slow`, declared on line 5, under cargo and nextest; `src/lib.rs:12` runs the doctest
+  there, `app/tests/cwd.crucible.md:5` that document's test, and `src/lib.rs:2`, above the
+  first test, exits 2. `--list-tests-json` gives `probe/lib::tests::slow` at `src/lib.rs:5`, a
+  doctest at its line, a Markdown test at its document's, and Vitest's tests at their file.
+
+### D-046: suites, groups, test ids, file lists and `--todos` select
+
+The owner, 2026-12-08: approved. PHP's selectors (PHP D-016, D-045, D-125), each
+resolved to ids (D-045) before the run, so every executor runs the same set.
+
+- **Suites are Cargo's targets and Crucible's own steps.** `--testsuite` and
+  `--exclude-testsuite` take `lib`, `bin:<n>`, `test:<n>`, `example:<n>`, `doc`, `md` and each
+  report source's name (D-044); exclusion wins; an unknown name is an error; `--list-suites`
+  lists them. As PHP D-125, an option that selects Rust tests only, given with a report source
+  alone, is an error that names both.
+- **A group is an inert attribute.** `#[cfg_attr(any(), crucible(group = "slow"))]`: ✓ measured,
+  rustc drops it with no warning, so no proc-macro crate is needed, and Crucible reads it with
+  `syn`. A `crucible(...)` on a `mod` applies to every test inside. `--group` and
+  `--exclude-group` take comma lists, exclusion winning; `--list-groups` lists them.
+- **Ids and files.** `--run-test-id <id>` (repeatable) and `--test-id-filter-file <file>`, one
+  id per line with `#` comments; `--test-files-file <file>`, one file per line, absolute or
+  relative to the working directory, selecting the tests D-045 places in them.
+- **`--todos`.** A todo is a test ignored with a reason starting `todo` or `wip`
+  (`#[ignore = "todo: wire the cart"]`; ✓ measured, libtest prints `ignored, todo: wire the
+  cart`), or one marked `crucible(todo, assignee = "…", issue = "…")`. `--todos` lists them, and
+  `--assignee` and `--issue` narrow the list.
+- **A runner's tests are selected by suite.** A runner takes a filter template, not exact
+  names (D-044), so `--testsuite vitest` runs Vitest's step and a selection by id runs no
+  runner. Without `--testsuite`, a suite exclusion leaves the runners running, and a selector
+  of Rust tests only (`--group`, the ids, the files) runs none.
+- ✓ Built: before it, each selector was an unknown argument; after it, on a package with a lib,
+  an integration test and a doctest, `--testsuite test:api`, `--group slow`, `--run-test-id`,
+  `--test-id-filter-file` and `--test-files-file` each run exactly their test, `--exclude-group
+  slow` the rest, `--testsuite e2e` names the known suites and exits 2, `--testsuite vitest`
+  runs the `vitest` step alone, `--testsuite js` the Markdown's `js` blocks alone, and
+  `--testsuite vitest --group db` is refused. `--todos` lists `#[ignore = "todo: …"]` and a
+  `crucible(todo, assignee, issue)` test with its file and line.
+
+### D-047: Crucible owns the order, the repeat and the history
+
+The owner, 2026-12-08: approved. PHP D-021 and D-038.
+
+- **Why an executor of its own.** ✓ Measured on Rust 1.100.1 and nextest 0.9.152: libtest's
+  `--shuffle-seed` refuses stable ("only accepted on the nightly compiler"), and nextest has no
+  order or repeat option, only `--partition` and `--retries`. So an order other than `default`,
+  and `--repeat`, run through a third executor beside libtest and nextest (D-012). It builds
+  the test binaries with `cargo test --no-run --message-format=json`, then runs each selected
+  test as `<binary> --exact <name>` in Crucible's order, one process per test, as nextest does.
+- **Orders.** `--order-by default|reverse|random|defects|duration|size`. `random` is a
+  Fisher–Yates shuffle over a PRNG in Crucible's own code (splitmix64, no new dependency), so a
+  seed defines its permutation; `--random-order-seed N` replays one, and the seed is printed on
+  every random run. `size` reads `crucible(size = "small"|"medium"|"large")` (D-046), with
+  unsized last.
+- **History.** Each run appends each test's outcome and duration to the state Crucible keeps
+  (D-010's last-failed run). `defects` scores failures by PHP's severities, each run further
+  back counting half, ties going to the shorter test; `duration` runs the fastest first; a test
+  that passed on a retry is flaky, counted per test across runs, and listed.
+- **`--repeat N`** runs every selected test N times, pass or fail; each run is a test event.
+
+### D-048: `--profile` lists the slowest tests with their share of the run
+
+The owner, 2026-12-08: approved. PHP D-087.
+
+- The slowest ten, each with its duration and its share of the total test time; nothing for an
+  empty run; retries count as they ran. `--profile=10` is refused.
+- **Where the duration comes from.** ✓ Measured: nextest prints each test's time
+  (`PASS [0.317s] probe tests::slow`), and libtest's `--report-time` refuses stable. So the
+  duration is nextest's, or D-047's executor's own clock. Under the libtest executor,
+  `--profile` runs through D-047's executor, and says so.
+
+### D-049: TeamCity, testdox and the OTR log are readers of the same events
+
+The owner, 2026-12-08: approved. PHP D-100, D-102, D-164 and D-175, as further readers
+of the report and event stream (D-007).
+
+- `--teamcity` replaces the progress output with TeamCity service messages: a `flowId` on
+  every message, a suite per file, `locationHint` from D-045's file and line, and `testCount`
+  at the start.
+- `--testdox` replaces it with the documentation view; `--testdox-text`, `--testdox-html` and
+  `--testdox-summary` write files. A test's sentence is its name with underscores made spaces,
+  under its module, as PHP prettifies a method.
+- `--log-otr <file>` writes an Open Test Reporting event log in the core schema.
+
+### D-050: report formats, subscribers and progress views are process plugins
+
+The owner, 2026-12-08: approved. PHP D-098, over the process contract of D-018, not a
+Rust trait: a plugin is a program in any language, as a check is.
+
+- `[package.metadata.crucible.plugins.<name>]` with `kind` and `argv`:
+  - a `subscriber` gets the live event stream (D-034) on standard input;
+  - a `report-format` gets the finished report's JSON on standard input and writes the file
+    `{output}` names, selected with `--report <name>=<file>`;
+  - a `progress-view` gets the live event stream, and its standard output replaces Crucible's
+    progress, selected with `--view <name>`.
+  Crucible's own formats and views register the same way, so a plugin with the same name
+  replaces one.
+- `cargo crucible extensions` lists every check, runner and plugin, with whether its program is
+  found and what is missing; `--key <name>` shows one.
+
+### D-051: the coverage XML report, and path coverage where the toolchain has it
+
+The owner, 2026-12-08: approved. PHP's `--coverage-xml` and `--path-coverage`.
+
+- `--coverage-xml <dir>` writes PHPUnit's coverage XML (`index.xml` and a file per source),
+  from llvm-cov's lines and `syn`'s structure, as Clover is (D-039).
+- `--path-coverage`: llvm-cov has no path coverage. Its nearest is MC/DC on nightly. To be
+  measured before code: whether cargo-llvm-cov 0.9.4 reports MC/DC on the nightly here. If it
+  does, `--path-coverage` is that, on the toolchain that has it, as branch coverage is (D-036);
+  if it does not, the entry comes back to the owner.
+
+### D-052: an interrupted mutation run resumes
+
+The owner, 2026-12-08: approved. PHP's resumed `mutate`.
+
+- cargo-mutants 27.1.0 has `--iterate`, "skip mutants that were caught in previous runs".
+  Crucible passes it when an earlier run's output is there, so a rerun tests what was not yet
+  caught. To be measured before code: that an interrupted run leaves an output `--iterate`
+  reads, and that an edited source file makes its mutants run again, as PHP re-judges a mutant
+  whose covering files changed. If either does not hold, the entry comes back to the owner.
+
+### D-053: `--init` and `manual`
+
+The owner, 2026-12-08: approved. PHP's `--init` and `manual`.
+
+- `cargo crucible --init` writes a starter `[package.metadata.crucible]` table, or the
+  workspace's, into `Cargo.toml`, keeping its comments and layout. It refuses, exit 1, when
+  the table is already there.
+- `cargo crucible manual` (and `--manual`) prints MANUAL.md, built into the binary.

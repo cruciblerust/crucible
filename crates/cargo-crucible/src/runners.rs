@@ -157,6 +157,22 @@ pub fn report_sources(
     Ok(sources)
 }
 
+/// The names of every runner the workspace's and its packages' tables configure:
+/// suites a selection can name (D-046).
+pub fn names(metadata: &str) -> Result<Vec<String>> {
+    let metadata: serde_json::Value =
+        serde_json::from_str(metadata).context("cargo metadata is not JSON")?;
+    let mut names = configured(&metadata["metadata"])?
+        .into_keys()
+        .collect::<Vec<_>>();
+    for package in metadata["packages"].as_array().into_iter().flatten() {
+        names.extend(configured(&package["metadata"])?.into_keys());
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
 /// The runners for the package whose manifest sits in `directory`, from
 /// `cargo metadata`'s JSON: the workspace's table, then the package's, which
 /// replaces a workspace runner for the same tag.
@@ -215,12 +231,15 @@ pub fn test_id(document: &Path, test: &TestResult) -> String {
 }
 
 /// The tests a runner lists, from Vitest's `list --json` document.
-pub fn listed(text: &str) -> Result<Vec<String>> {
+pub fn listed(text: &str) -> Result<Vec<(String, Option<String>)>> {
     let tests: Vec<serde_json::Value> =
         serde_json::from_str(text).context("the list is not Vitest's JSON list")?;
     Ok(tests
         .iter()
-        .filter_map(|test| test["name"].as_str().map(str::to_string))
+        .filter_map(|test| {
+            let name = test["name"].as_str()?.to_string();
+            Some((name, test["file"].as_str().map(str::to_string)))
+        })
         .collect())
 }
 
@@ -805,6 +824,23 @@ mod tests {
     }
 
     #[test]
+    fn every_configured_runner_is_a_suite_name() {
+        let runner = serde_json::json!({ "argv": ["x"], "format": "junit" });
+        let metadata = serde_json::json!({
+            "metadata": { "crucible": { "runners": { "e2e": runner } } },
+            "packages": [
+                { "metadata": { "crucible": { "runners": { "vitest": runner, "js": runner } } } },
+                { "metadata": null },
+            ],
+        });
+
+        assert_eq!(
+            vec!["e2e", "js", "vitest"],
+            names(&metadata.to_string()).expect("names")
+        );
+    }
+
+    #[test]
     fn a_report_source_runs_where_its_table_is() {
         let directory = tempfile::tempdir().expect("tempdir");
         let root = directory.path().canonicalize().expect("canonical");
@@ -920,7 +956,14 @@ mod tests {
     fn vitests_list_names_its_tests() {
         let list = r#"[{"name":"adds","file":"/work/app/tests/cart.crucible.md.test.mjs"},{"name":"breaks","file":"/work/app/tests/cart.crucible.md.test.mjs"}]"#;
 
-        assert_eq!(vec!["adds", "breaks"], listed(list).expect("list"));
+        let file = Some("/work/app/tests/cart.crucible.md.test.mjs".to_string());
+        assert_eq!(
+            vec![
+                ("adds".to_string(), file.clone()),
+                ("breaks".to_string(), file)
+            ],
+            listed(list).expect("list")
+        );
         assert!(listed("tests/cart > adds").is_err());
     }
 

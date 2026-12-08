@@ -6,8 +6,6 @@ a decision entry in DESIGN.md.
 | Area | To build |
 |---|---|
 | Plugins | report-format, subscriber and progress-view plugins; an `extensions` listing |
-| Selection | suites, groups, test ids, file lists, `--todos` |
-| Test listing | `--list-tests-json` with each test's id, file and line; `path:line` runs one test (PHP D-201) |
 | Ordering and flaky tests | `--order-by`, a random seed, `--repeat`, flaky-test tracking, duration and defect history |
 | Coverage | path coverage; the XML report |
 | Mutation | resume an interrupted run |

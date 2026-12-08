@@ -92,7 +92,16 @@
   such as Vitest, is a report source whose own tests run as a step of its name, each named by its file. Results are
   read as Vitest's JSON, JUnit or Crucible's tests JSON; the filter and exclusions go through
   each runner's templates, and `--list` lists a runner's tests.
-- Two hundred and thirteen tests, fmt, clippy and the workspace suite are clean.
+- Every test has an id Cargo runs it by, `<package>/<target>::<name>`, and a file and line
+  (D-045): `--list-tests-json` lists them, and `cargo crucible src/cart.rs:42` runs the test
+  declared there, under cargo or nextest, doctests and Markdown tests included.
+- Suites, groups, ids and file lists select tests (D-046): `--testsuite` and
+  `--exclude-testsuite` take Cargo's targets, `doc`, `md` and runners' names; `--group` and
+  `--exclude-group` read `#[cfg_attr(any(), crucible(group = "…"))]`, an attribute rustc drops;
+  `--run-test-id`, `--test-id-filter-file` and `--test-files-file`; `--list-suites`,
+  `--list-groups`, and `--todos` with `--assignee` and `--issue`.
+- `--list` names a runner's tests by the file the runner names, as the run does.
+- Two hundred and thirty tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

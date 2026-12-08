@@ -1,3 +1,4 @@
+mod catalog;
 mod checks;
 mod clover;
 mod command;
@@ -254,6 +255,59 @@ struct Cli {
     #[arg(long)]
     list: bool,
 
+    /// Run only these suites: lib, bin:<n>, test:<n>, example:<n>, bench:<n>, doc, md,
+    /// or a runner's name; comma-separate (D-046).
+    #[arg(long, value_name = "SUITE", value_delimiter = ',')]
+    testsuite: Vec<String>,
+
+    /// Never run these suites; exclusion wins over --testsuite.
+    #[arg(long, value_name = "SUITE", value_delimiter = ',')]
+    exclude_testsuite: Vec<String>,
+
+    /// Run only tests marked with one of these groups.
+    #[arg(long, value_name = "GROUP", value_delimiter = ',')]
+    group: Vec<String>,
+
+    /// Never run tests marked with one of these groups; exclusion wins.
+    #[arg(long, value_name = "GROUP", value_delimiter = ',')]
+    exclude_group: Vec<String>,
+
+    /// Run the test with this id, as --list-tests-json gives it; repeatable.
+    #[arg(long, value_name = "ID")]
+    run_test_id: Vec<String>,
+
+    /// Run the ids listed in FILE, one per line, `#` starting a comment.
+    #[arg(long, value_name = "FILE")]
+    test_id_filter_file: Option<PathBuf>,
+
+    /// Run the tests declared in the files listed in FILE, one per line.
+    #[arg(long, value_name = "FILE")]
+    test_files_file: Option<PathBuf>,
+
+    /// List the test suites.
+    #[arg(long, conflicts_with_all = ["list", "doctor", "watch", "no_tests"])]
+    list_suites: bool,
+
+    /// List the groups the tests are marked with.
+    #[arg(long, conflicts_with_all = ["list", "doctor", "watch", "no_tests"])]
+    list_groups: bool,
+
+    /// List the todo tests: the open work.
+    #[arg(long, conflicts_with_all = ["list", "doctor", "watch", "no_tests"])]
+    todos: bool,
+
+    /// Narrow --todos to one assignee.
+    #[arg(long, value_name = "NAME", requires = "todos")]
+    assignee: Option<String>,
+
+    /// Narrow --todos to one issue.
+    #[arg(long, value_name = "ID", requires = "todos")]
+    issue: Option<String>,
+
+    /// List the tests as one JSON document, each with its id, file, name and line (D-045).
+    #[arg(long, conflicts_with_all = ["list", "doctor", "watch", "no_tests"])]
+    list_tests_json: bool,
+
     /// List the Laravel rules and what each reports.
     #[arg(long, conflicts_with_all = RULE_MODE_CONFLICTS, conflicts_with = "explain")]
     rules: bool,
@@ -426,6 +480,11 @@ fn run() -> Result<()> {
 
     if cli.list {
         return run_list(&root, format, cli.reproducible);
+    }
+
+    if cli.list_tests_json || cli.list_suites || cli.list_groups || cli.todos {
+        print!("{}", catalog_listing(&cli, &root, format)?);
+        return Ok(());
     }
 
     let explicit = matches!(
@@ -644,7 +703,11 @@ fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
             tests.extend(test_names(&listed.stdout));
         }
 
-        tests.extend(list_runners(root, &metadata, &files)?);
+        tests.extend(
+            list_runners(root, &metadata, &files)?
+                .iter()
+                .map(RunnerListed::label),
+        );
     }
 
     match format {
@@ -674,6 +737,345 @@ fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Every test of the workspace, or of `packages`, with its id, file and line (D-045).
+fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>> {
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let selected = |package: &String| packages.is_empty() || packages.contains(package);
+    let members = selection::package_directories(root)?
+        .into_iter()
+        .map(|(directory, name)| (name, directory))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let words = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    let listed = |directory: &Path, program: &str, args: &[String]| -> Result<Vec<String>> {
+        let output = command::run(directory, program, args)?;
+        if !output.success() {
+            anyhow::bail!("{}", failure_detail(&output));
+        }
+        Ok(catalog::terse(&output.stdout))
+    };
+
+    let mut build = words(&[
+        "test",
+        "--no-run",
+        "--message-format=json-render-diagnostics",
+    ]);
+    for package in packages {
+        build.extend(["-p".to_string(), package.clone()]);
+    }
+    let built = command::run(root, "cargo", &build)?;
+    if !built.success() {
+        anyhow::bail!("{}", failure_detail(&built));
+    }
+
+    let mut tests = Vec::new();
+    let mut libraries = Vec::new();
+    for artifact in catalog::artifacts(&built.stdout) {
+        let Some(directory) = members.get(&artifact.package) else {
+            continue;
+        };
+        if !selected(&artifact.package) {
+            continue;
+        }
+        if artifact.target == catalog::Target::Lib && !libraries.contains(&artifact.package) {
+            libraries.push(artifact.package.clone());
+        }
+        let program = artifact.executable.display().to_string();
+        let list = words(&["--list", "--format", "terse"]);
+        let names = listed(directory, &program, &list)?;
+        let ignored = listed(directory, &program, &[list, words(&["--ignored"])].concat())?;
+        tests.extend(catalog::target_tests(
+            &canonical, &artifact, &names, &ignored,
+        ));
+    }
+
+    // A doctest's file and line are in its name (D-045).
+    let place = |directory: &Path, name: &str| {
+        catalog::named_location(name).map(|(file, line)| {
+            let file = if canonical.join(&file).is_file() {
+                file
+            } else {
+                catalog::relative(&canonical, &directory.join(&file))
+            };
+            (file, line)
+        })
+    };
+    for package in libraries {
+        let directory = &members[&package];
+        let list = words(&[
+            "test", "--doc", "-p", &package, "--", "--list", "--format", "terse",
+        ]);
+        let ignored = listed(
+            root,
+            "cargo",
+            &[list.clone(), words(&["--ignored"])].concat(),
+        )?;
+        for name in listed(root, "cargo", &list)? {
+            let (file, line) = place(directory, &name).unzip();
+            tests.push(catalog::Test {
+                package: package.clone(),
+                target: catalog::Target::Doc,
+                marks: catalog::Marks {
+                    ignored: ignored.contains(&name).then(String::new),
+                    ..catalog::Marks::default()
+                },
+                name,
+                file,
+                line,
+            });
+        }
+    }
+
+    let files = markdown_files(root, packages)?;
+    if !files.is_empty() {
+        let (commands, metadata) =
+            markdown_commands(root, packages, files.clone(), None, TestOptions::default())
+                .map_err(|step| anyhow::anyhow!(step.detail.unwrap_or_default()))?;
+        let rustdoc = std::env::var("RUSTDOC").unwrap_or_else(|_| "rustdoc".to_string());
+        for ((directory, _), mut args) in files.iter().zip(commands) {
+            let package = members
+                .iter()
+                .find(|(_, member)| *member == directory)
+                .map(|(name, _)| name.clone())
+                .unwrap_or_default();
+            args.extend(words(&[
+                "--test-args",
+                "--list",
+                "--test-args",
+                "--format=terse",
+            ]));
+            for name in listed(root, &rustdoc, &args)? {
+                let (file, line) = place(directory, &name).unzip();
+                tests.push(catalog::Test {
+                    package: package.clone(),
+                    target: catalog::Target::Markdown,
+                    name,
+                    file,
+                    line,
+                    marks: catalog::Marks::default(),
+                });
+            }
+        }
+
+        for listed in list_runners(root, &metadata, &files)? {
+            let package = members
+                .iter()
+                .find(|(_, member)| **member == listed.directory)
+                .map(|(name, _)| name.clone())
+                .unwrap_or_default();
+            tests.push(catalog::Test {
+                package,
+                target: catalog::Target::Runner(listed.runner),
+                name: listed.name,
+                file: listed.file,
+                line: None,
+                marks: catalog::Marks::default(),
+            });
+        }
+    }
+
+    Ok(tests)
+}
+
+/// The selectors the command line gives (D-046), files read.
+fn selector(cli: &Cli, root: &Path) -> Result<catalog::Selector> {
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let lines = |path: &Path| -> Result<Vec<String>> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("could not read {}", path.display()))?;
+        Ok(text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_string)
+            .collect())
+    };
+
+    let mut ids = cli.run_test_id.clone();
+    if let Some(path) = &cli.test_id_filter_file {
+        ids.extend(lines(path)?);
+    }
+    let mut files = Vec::new();
+    if let Some(path) = &cli.test_files_file {
+        for file in lines(path)? {
+            let file = file.strip_prefix("./").unwrap_or(&file).to_string();
+            let file = Path::new(&file);
+            let file = if file.is_absolute() {
+                file.canonicalize().unwrap_or_else(|_| file.to_path_buf())
+            } else {
+                canonical.join(file)
+            };
+            files.push(catalog::relative(&canonical, &file));
+        }
+    }
+
+    let mut selector = catalog::Selector {
+        suites: cli.testsuite.clone(),
+        exclude_suites: cli.exclude_testsuite.clone(),
+        groups: cli.group.clone(),
+        exclude_groups: cli.exclude_group.clone(),
+        ids,
+        files,
+        filter: cli.filter.clone(),
+        runners: Vec::new(),
+    };
+    if selector.is_active() || cli.list_suites {
+        let metadata = command::run(
+            root,
+            "cargo",
+            &["metadata", "--format-version", "1"].map(str::to_string),
+        )?;
+        if !metadata.success() {
+            anyhow::bail!("{}", failure_detail(&metadata));
+        }
+        selector.runners = runners::names(&metadata.stdout)?;
+    }
+    Ok(selector)
+}
+
+/// `--list-tests-json`, `--list-suites`, `--list-groups` and `--todos` (D-045, D-046).
+fn catalog_listing(cli: &Cli, root: &Path, format: Format) -> Result<String> {
+    let selector = selector(cli, root)?;
+    let tests = catalog_tests(root, &[])?;
+    let tests = if selector.is_active() {
+        selector
+            .select(&tests)
+            .map_err(|error| anyhow::anyhow!(error))?
+            .tests
+    } else {
+        tests
+    };
+
+    if cli.list_tests_json {
+        return Ok(catalog::listing_json(&tests));
+    }
+
+    let rows: Vec<(String, Vec<(&str, String)>)> = if cli.list_suites {
+        let mut suites = tests
+            .iter()
+            .map(|test| test.target.suite())
+            .collect::<Vec<_>>();
+        suites.extend(selector.runners.iter().cloned());
+        suites.sort();
+        suites.dedup();
+        suites
+            .into_iter()
+            .map(|suite| (suite, Vec::new()))
+            .collect()
+    } else if cli.list_groups {
+        let mut groups = tests
+            .iter()
+            .flat_map(|test| test.marks.groups.iter().cloned())
+            .collect::<Vec<_>>();
+        groups.sort();
+        groups.dedup();
+        groups
+            .into_iter()
+            .map(|group| (group, Vec::new()))
+            .collect()
+    } else {
+        tests
+            .iter()
+            .filter(|test| test.is_todo())
+            .filter(|test| cli.assignee.is_none() || test.marks.assignee == cli.assignee)
+            .filter(|test| cli.issue.is_none() || test.marks.issue == cli.issue)
+            .map(|test| {
+                let mut fields = Vec::new();
+                if let (Some(file), Some(line)) = (&test.file, test.line) {
+                    fields.push(("at", format!("{file}:{line}")));
+                }
+                if let Some(reason) = test
+                    .marks
+                    .ignored
+                    .as_ref()
+                    .filter(|reason| !reason.is_empty())
+                {
+                    fields.push(("note", reason.clone()));
+                }
+                if let Some(assignee) = &test.marks.assignee {
+                    fields.push(("assignee", assignee.clone()));
+                }
+                if let Some(issue) = &test.marks.issue {
+                    fields.push(("issue", issue.clone()));
+                }
+                (test.id(), fields)
+            })
+            .collect()
+    };
+    let (noun, key) = if cli.list_suites {
+        ("suites", "SUITE")
+    } else if cli.list_groups {
+        ("groups", "GROUP")
+    } else {
+        ("todos", "TODO")
+    };
+
+    let mut output = String::new();
+    match format {
+        Format::Human => {
+            for (name, fields) in &rows {
+                output.push_str(name);
+                for (_, value) in fields {
+                    output.push_str("  ");
+                    output.push_str(value);
+                }
+                output.push('\n');
+            }
+        }
+        Format::Agent => {
+            for (name, fields) in &rows {
+                output.push_str(&format!("{key} name={}", escape(name)));
+                for (field, value) in fields {
+                    output.push_str(&format!(" {field}={}", escape(value)));
+                }
+                output.push('\n');
+            }
+            output.push_str(&format!("SUMMARY status=passed {noun}={}\n", rows.len()));
+        }
+        Format::Json => {
+            let rows = rows
+                .iter()
+                .map(|(name, fields)| {
+                    let mut row = serde_json::Map::new();
+                    row.insert("name".to_string(), name.clone().into());
+                    for (field, value) in fields {
+                        row.insert(field.to_string(), value.clone().into());
+                    }
+                    serde_json::Value::Object(row)
+                })
+                .collect::<Vec<_>>();
+            output.push_str(&serde_json::to_string_pretty(
+                &serde_json::json!({ noun: rows }),
+            )?);
+            output.push('\n');
+        }
+        other => anyhow::bail!(
+            "the listings support --format human, agent or json, not `{}`",
+            other.name()
+        ),
+    }
+    Ok(output)
+}
+
+/// The tests a `path:line` filter selects (D-045), or `None` when the filter
+/// is not a location.
+fn located_tests(
+    root: &Path,
+    filter: Option<&str>,
+) -> Result<Option<(String, Vec<catalog::Test>)>> {
+    let Some((file, line)) = filter.and_then(|filter| catalog::location(root, filter)) else {
+        return Ok(None);
+    };
+    let tests = catalog_tests(root, &[])?;
+    let selected = catalog::at_line(&tests, &file, line)
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    if selected.is_empty() {
+        anyhow::bail!("{file}:{line} is above the file's first test, or the file declares none");
+    }
+    Ok(Some((format!("{file}:{line}"), selected)))
 }
 
 fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
@@ -710,6 +1112,33 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         report.packages = packages;
     }
 
+    // A path with a line runs the test declared there (D-045); the selectors
+    // run what they select (D-046).
+    let selection = if cli.no_tests {
+        None
+    } else if let Some((label, tests)) = located_tests(root, cli.filter.as_deref())? {
+        report.packages = tests.iter().map(|test| test.package.clone()).collect();
+        report.packages.sort();
+        report.packages.dedup();
+        report.selection = Some(selection_label(label, &report.packages));
+        Some(catalog::Selection {
+            tests,
+            runners: Vec::new(),
+        })
+    } else {
+        let selector = selector(cli, root)?;
+        if selector.is_active() {
+            let tests = catalog_tests(root, &report.packages)?;
+            Some(
+                selector
+                    .select(&tests)
+                    .map_err(|error| anyhow::anyhow!(error))?,
+            )
+        } else {
+            None
+        }
+    };
+
     progress.send(Event::Selection(
         report
             .selection
@@ -741,7 +1170,14 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         report.executor = Some(label.clone());
         progress.send(Event::Executor(label));
         progress.phase(Phase::Testing);
-        run_tests(cli, root, &mut report, progress, executor);
+        run_tests(
+            cli,
+            root,
+            &mut report,
+            progress,
+            executor,
+            selection.as_ref(),
+        );
     }
 
     let mut checks = if cli.checks.is_empty() && is_laravel_app(root).unwrap_or(false) {
@@ -947,16 +1383,61 @@ fn record(report: &mut Report, progress: &Progress, step: Step) {
     report.steps.push(step);
 }
 
-fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, executor: Executor) {
+/// The groups a selection by id runs, one per package and target (D-045).
+fn selection_groups(tests: &[catalog::Test]) -> Vec<(String, catalog::Target, Vec<String>)> {
+    let mut groups = std::collections::BTreeMap::<_, Vec<String>>::new();
+    for test in tests {
+        groups
+            .entry((test.package.clone(), test.target.clone()))
+            .or_default()
+            .push(test.name.clone());
+    }
+    groups
+        .into_iter()
+        .map(|((package, target), names)| (package, target, names))
+        .collect()
+}
+
+/// Outputs of runs one after another, as one.
+fn merged(outputs: Vec<CommandOutput>) -> CommandOutput {
+    let mut merged = CommandOutput {
+        exit_code: Some(0),
+        stdout: String::new(),
+        stderr: String::new(),
+    };
+    for output in outputs {
+        if merged.success() && !output.success() {
+            merged.exit_code = output.exit_code;
+        }
+        merged.stdout.push_str(&output.stdout);
+        merged.stderr.push_str(&output.stderr);
+    }
+    merged
+}
+
+fn run_tests(
+    cli: &Cli,
+    root: &Path,
+    report: &mut Report,
+    progress: &Progress,
+    executor: Executor,
+    selection: Option<&catalog::Selection>,
+) {
+    let selected = selection.map(|selection| selection.tests.as_slice());
     let live = progress.is_live();
     let options = TestOptions {
-        filter: cli.filter.as_deref(),
+        filter: if selected.is_some() {
+            None
+        } else {
+            cli.filter.as_deref()
+        },
         skip: &cli.exclude_filter,
         stop_on_failure: cli.stop_on_failure,
         retries: cli.retries,
         shard: cli.shard,
         test_threads: cli.test_threads,
         jobs: cli.jobs,
+        ..TestOptions::default()
     };
 
     let started = Instant::now();
@@ -968,41 +1449,83 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
         parser: LineParser,
     }
 
-    let test_output = if live {
-        let source = match executor {
-            Executor::Cargo => LiveSource {
-                args: cargo_test_args(&report.packages, options),
-                stream: Stream::Stdout,
-                parser: Box::new(cargo_event),
-            },
-            Executor::Nextest => LiveSource {
-                args: nextest_args(&report.packages, options),
-                stream: Stream::Stderr,
-                parser: {
-                    let mut stream = NextestStream::new();
-                    Box::new(move |line| stream.event(line))
+    let execute = |executor: Executor, packages: &[String], options: TestOptions<'_>| {
+        if live {
+            let source = match executor {
+                Executor::Cargo => LiveSource {
+                    args: cargo_test_args(packages, options),
+                    stream: Stream::Stdout,
+                    parser: Box::new(cargo_event),
                 },
-            },
-        };
+                Executor::Nextest => LiveSource {
+                    args: nextest_args(packages, options),
+                    stream: Stream::Stderr,
+                    parser: {
+                        let mut stream = NextestStream::new();
+                        Box::new(move |line| stream.event(line))
+                    },
+                },
+            };
 
-        let LiveSource {
-            args,
-            stream: live_stream,
-            mut parser,
-        } = source;
+            let LiveSource {
+                args,
+                stream: live_stream,
+                mut parser,
+            } = source;
 
-        run_streaming(root, "cargo", &args, &[], |stream, line| {
-            if stream == live_stream
-                && let Some(event) = parser(line)
-            {
-                progress.send(event);
+            run_streaming(root, "cargo", &args, &[], |stream, line| {
+                if stream == live_stream
+                    && let Some(event) = parser(line)
+                {
+                    progress.send(event);
+                }
+            })
+        } else {
+            match executor {
+                Executor::Cargo => cargo_test(root, packages, options),
+                Executor::Nextest => cargo_nextest(root, packages, options),
             }
-        })
-    } else {
-        match executor {
-            Executor::Cargo => cargo_test(root, &report.packages, options),
-            Executor::Nextest => cargo_nextest(root, &report.packages, options),
         }
+    };
+
+    // A selection by id runs each target's tests; doctests run in the tests
+    // step under cargo, in their own step under nextest, which runs none.
+    let groups = selected.map(selection_groups).unwrap_or_default();
+    let in_tests_step = |target: &catalog::Target| match target {
+        catalog::Target::Markdown | catalog::Target::Runner(_) => false,
+        catalog::Target::Doc => executor == Executor::Cargo,
+        _ => true,
+    };
+    let test_output = if selected.is_some() {
+        let mut outputs = Vec::new();
+        let mut failed = None;
+        for (package, target, names) in groups.iter().filter(|(_, target, _)| in_tests_step(target))
+        {
+            let options = TestOptions {
+                target: Some(target),
+                names,
+                ..options
+            };
+            match execute(executor, std::slice::from_ref(package), options) {
+                Ok(output) => {
+                    let stop = cli.stop_on_failure && !output.success();
+                    outputs.push(output);
+                    if stop {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        match failed {
+            Some(error) => Err(error),
+            None => Ok(merged(outputs)),
+        }
+    } else {
+        execute(executor, &report.packages, options)
     };
 
     // Tests that ran, for the exit policy (D-033); `None` when unknown.
@@ -1013,8 +1536,23 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     let mut tests_failed = true;
     let mut flaky = None;
 
+    // A selection with no test in the tests step records none.
+    let test_output = match test_output {
+        Ok(output)
+            if selected.is_some() && !groups.iter().any(|(_, target, _)| in_tests_step(target)) =>
+        {
+            tests_count = Some(0);
+            tests_ignored = Some(0);
+            tests_failed = false;
+            let _ = output;
+            None
+        }
+        other => Some(other),
+    };
+
     match test_output {
-        Ok(output) => {
+        None => {}
+        Some(Ok(output)) => {
             let duration = started.elapsed().as_millis();
             tests_count = tests_ran(executor, &output);
             if executor == Executor::Cargo {
@@ -1034,7 +1572,7 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
             };
             record(report, progress, step);
         }
-        Err(error) => record(
+        Some(Err(error)) => record(
             report,
             progress,
             Step::error("tests", error.to_string(), started.elapsed().as_millis()),
@@ -1050,6 +1588,51 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
                 progress,
                 Step::skipped("doctests", "the run stopped at the first failure", 0),
             );
+        } else if let Some(doc) = selected.map(|_| {
+            groups
+                .iter()
+                .filter(|(_, target, _)| *target == catalog::Target::Doc)
+                .collect::<Vec<_>>()
+        }) {
+            if !doc.is_empty() {
+                let outputs = doc
+                    .iter()
+                    .map(|(package, target, names)| {
+                        cargo_doctest(
+                            root,
+                            std::slice::from_ref(package),
+                            TestOptions {
+                                target: Some(target),
+                                names,
+                                ..options
+                            },
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>();
+                let duration = started.elapsed().as_millis();
+                let step = match outputs.map(merged) {
+                    Ok(output) => {
+                        doctests_count = libtest_ran(&output.stdout);
+                        doctests_ignored = libtest_ignored(&output.stdout);
+                        if output.success() {
+                            Step::passed("doctests", output.exit_code, duration)
+                        } else {
+                            Step::failed(
+                                "doctests",
+                                output.exit_code,
+                                failure_detail(&output),
+                                duration,
+                            )
+                        }
+                    }
+                    Err(error) => {
+                        doctests_count = None;
+                        doctests_ignored = None;
+                        Step::error("doctests", error.to_string(), duration)
+                    }
+                };
+                record(report, progress, step);
+            }
         } else if !has_doctest_target(root, &report.packages) {
             record(
                 report,
@@ -1087,10 +1670,50 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
         }
     }
 
-    let (markdown_count, markdown_ignored) =
-        run_markdown(cli, root, report, progress, options, tests_failed);
-    let (sources_count, sources_ignored) =
-        run_report_sources(cli, root, report, progress, options, tests_failed);
+    let markdown_names = groups
+        .iter()
+        .filter(|(_, target, _)| *target == catalog::Target::Markdown)
+        .flat_map(|(_, _, names)| names.iter().cloned())
+        .collect::<Vec<_>>();
+    let selected_runners = selection.map(|selection| selection.runners.as_slice());
+    let (markdown_count, markdown_ignored) = match selected {
+        Some(tests) => {
+            let documents = tests
+                .iter()
+                .filter(|test| test.target == catalog::Target::Markdown)
+                .filter_map(|test| test.file.clone())
+                .collect::<Vec<_>>();
+            let options = TestOptions {
+                target: Some(&catalog::Target::Markdown),
+                names: &markdown_names,
+                ..options
+            };
+            let markdown = Markdown {
+                documents: Some(&documents),
+                runners: selected_runners,
+            };
+            run_markdown(cli, root, report, progress, options, tests_failed, markdown)
+        }
+        None => run_markdown(
+            cli,
+            root,
+            report,
+            progress,
+            options,
+            tests_failed,
+            Markdown::default(),
+        ),
+    };
+    // A runner's tests are selected by suite (D-046), not by id.
+    let (sources_count, sources_ignored) = run_report_sources(
+        cli,
+        root,
+        report,
+        progress,
+        options,
+        tests_failed,
+        selected_runners,
+    );
     let markdown_count = markdown_count
         .zip(sources_count)
         .map(|(markdown, sources)| markdown + sources);
@@ -1277,15 +1900,27 @@ fn libtest_ran(stdout: &str) -> Option<usize> {
 }
 
 /// The `N` of nextest's `Summary [...] N tests run:`, or of `N/M tests run:`
-/// when a failure stopped the run early.
+/// when a failure stopped the run early, over every run in `stderr`.
 fn nextest_ran(stderr: &str) -> Option<usize> {
-    let line = stderr
+    // A selection by id runs nextest once per target (D-045): the runs add up.
+    let mut total = None;
+    for line in stderr
         .lines()
-        .find(|line| line.trim_start().starts_with("Summary ["))?;
-    let (_, after) = line.split_once("] ")?;
-    let count = after.split_whitespace().next()?;
-    let ran = count.split('/').next()?;
-    ran.parse().ok()
+        .filter(|line| line.trim_start().starts_with("Summary ["))
+    {
+        let Some((_, after)) = line.split_once("] ") else {
+            continue;
+        };
+        if let Some(ran) = after
+            .split_whitespace()
+            .next()
+            .and_then(|count| count.split('/').next())
+            .and_then(|ran| ran.parse::<usize>().ok())
+        {
+            *total.get_or_insert(0) += ran;
+        }
+    }
+    total
 }
 
 /// Whether the nextest doctest step runs after the tests step (D-033).
@@ -1385,6 +2020,31 @@ fn markdown_commands(
     Ok((commands, metadata.stdout))
 }
 
+/// A test a runner lists (D-044), named by its file when the runner names one.
+struct RunnerListed {
+    runner: String,
+    directory: PathBuf,
+    name: String,
+    file: Option<String>,
+}
+
+impl RunnerListed {
+    fn label(&self) -> String {
+        format!(
+            "{} - {}",
+            self.file.as_deref().unwrap_or(&self.runner),
+            self.name
+        )
+    }
+}
+
+/// What of the Markdown a selection runs (D-045, D-046); `None` is all.
+#[derive(Clone, Copy, Default)]
+struct Markdown<'a> {
+    documents: Option<&'a [String]>,
+    runners: Option<&'a [String]>,
+}
+
 /// A folder of the run's own for the result files runners write (D-044).
 fn runner_folder() -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -1396,7 +2056,11 @@ fn runner_folder() -> PathBuf {
 
 /// The tests each runner with a `list` argv lists (D-044): a stdin runner
 /// for each document holding its blocks, a report source once.
-fn list_runners(root: &Path, metadata: &str, files: &[(PathBuf, PathBuf)]) -> Result<Vec<String>> {
+fn list_runners(
+    root: &Path,
+    metadata: &str,
+    files: &[(PathBuf, PathBuf)],
+) -> Result<Vec<RunnerListed>> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let folder = runner_folder();
     let mut names = Vec::new();
@@ -1406,7 +2070,7 @@ fn list_runners(root: &Path, metadata: &str, files: &[(PathBuf, PathBuf)]) -> Re
         let list = |runner: &runners::Runner,
                     directory: &Path,
                     input: Option<&str>|
-         -> Result<Vec<String>> {
+         -> Result<Vec<(String, Option<String>)>> {
             let results = folder.join(format!("{}.list", runner.name));
             let listing = runners::Runner {
                 argv: runner.list.clone(),
@@ -1424,8 +2088,13 @@ fn list_runners(root: &Path, metadata: &str, files: &[(PathBuf, PathBuf)]) -> Re
                     continue;
                 }
                 if let Some(code) = runners::compile(&markdown, &runner.name) {
-                    for test in list(&runner, directory, Some(&code))? {
-                        names.push(format!("{} - {test}", document.display()));
+                    for (name, _) in list(&runner, directory, Some(&code))? {
+                        names.push(RunnerListed {
+                            runner: runner.name.clone(),
+                            directory: directory.clone(),
+                            name,
+                            file: Some(catalog::relative(&canonical, document)),
+                        });
                     }
                 }
             }
@@ -1437,8 +2106,13 @@ fn list_runners(root: &Path, metadata: &str, files: &[(PathBuf, PathBuf)]) -> Re
             .collect::<Vec<_>>();
         for (directory, runner) in runners::report_sources(metadata, &canonical, &directories)? {
             if !runner.list.is_empty() {
-                for test in list(&runner, &directory, None)? {
-                    names.push(format!("{} - {test}", runner.name));
+                for (name, file) in list(&runner, &directory, None)? {
+                    names.push(RunnerListed {
+                        runner: runner.name.clone(),
+                        directory: directory.clone(),
+                        name,
+                        file: file.map(|file| catalog::relative(&canonical, Path::new(&file))),
+                    });
                 }
             }
         }
@@ -1590,6 +2264,7 @@ fn run_runners(
     files: &[(PathBuf, PathBuf)],
     options: TestOptions<'_>,
     progress: &Progress,
+    only: Option<&[String]>,
 ) -> Result<RunnerTotals> {
     let mut totals = RunnerTotals::default();
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -1601,7 +2276,11 @@ fn run_runners(
             let markdown = std::fs::read_to_string(file)?;
             let document = file.strip_prefix(&canonical).unwrap_or(file);
 
-            for runner in runners.iter().filter(|runner| runner.stdin) {
+            for runner in runners
+                .iter()
+                .filter(|runner| runner.stdin)
+                .filter(|runner| only.is_none_or(|only| only.contains(&runner.name)))
+            {
                 if let Some(code) = runners::compile(&markdown, &runner.name) {
                     fold_runner(
                         runner,
@@ -1632,8 +2311,17 @@ fn run_report_sources(
     progress: &Progress,
     options: TestOptions<'_>,
     tests_failed: bool,
+    only: Option<&[String]>,
 ) -> (Option<usize>, Option<usize>) {
     let started = Instant::now();
+    if only.is_some_and(<[String]>::is_empty) {
+        return (Some(0), Some(0));
+    }
+    let options = TestOptions {
+        target: None,
+        names: &[],
+        ..options
+    };
     let metadata = match command::run(
         root,
         "cargo",
@@ -1654,7 +2342,10 @@ fn run_report_sources(
         .map(|(directory, _)| directory)
         .collect::<Vec<_>>();
     let sources = match runners::report_sources(&metadata, &canonical, &directories) {
-        Ok(sources) => sources,
+        Ok(sources) => sources
+            .into_iter()
+            .filter(|(_, runner)| only.is_none_or(|only| only.contains(&runner.name)))
+            .collect::<Vec<_>>(),
         Err(error) => {
             record(
                 report,
@@ -1859,12 +2550,27 @@ fn run_markdown(
     progress: &Progress,
     options: TestOptions<'_>,
     tests_failed: bool,
+    selected: Markdown<'_>,
 ) -> (Option<usize>, Option<usize>) {
     let started = Instant::now();
     let elapsed = || started.elapsed().as_millis();
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
 
+    // A selection runs rustdoc on the documents its tests are in (D-045) and
+    // the runners it names (D-046), each on every document.
+    let rustdoc_runs = |file: &PathBuf| {
+        selected
+            .documents
+            .is_none_or(|documents| documents.contains(&catalog::relative(&canonical, file)))
+    };
     let files = match markdown_files(root, &report.packages) {
         Ok(files) if files.is_empty() => return (Some(0), Some(0)),
+        Ok(files)
+            if !files.iter().any(|(_, file)| rustdoc_runs(file))
+                && selected.runners.is_some_and(<[String]>::is_empty) =>
+        {
+            return (Some(0), Some(0));
+        }
         Ok(files) => files,
         Err(error) => {
             record(
@@ -1885,8 +2591,13 @@ fn run_markdown(
         return (Some(0), Some(0));
     }
 
+    let documents = files
+        .iter()
+        .filter(|(_, file)| rustdoc_runs(file))
+        .cloned()
+        .collect::<Vec<_>>();
     let (commands, metadata) =
-        match markdown_commands(root, &report.packages, files.clone(), cli.jobs, options) {
+        match markdown_commands(root, &report.packages, documents, cli.jobs, options) {
             Ok(planned) => planned,
             Err(mut step) => {
                 step.duration_ms = elapsed();
@@ -1900,6 +2611,7 @@ fn run_markdown(
     let mut ignored = Some(0);
     let mut failures = Vec::new();
     let mut exit_code = Some(0);
+    let mut anything_ran = !commands.is_empty();
 
     for args in commands {
         let output = run_streaming(root, &rustdoc, &args, &[], |stream, line| {
@@ -1935,10 +2647,17 @@ fn run_markdown(
         }
     }
 
-    // The blocks in other languages, through the runner each tag names (D-044).
+    // The blocks in other languages, through the runner each tag names (D-044);
+    // a runner's tests are selected by suite (D-046), not by id.
     if !(cli.stop_on_failure && !failures.is_empty()) {
-        match run_runners(root, &metadata, &files, options, progress) {
+        let options = TestOptions {
+            target: None,
+            names: &[],
+            ..options
+        };
+        match run_runners(root, &metadata, &files, options, progress, selected.runners) {
             Ok(totals) => {
+                anything_ran |= totals.ran + totals.skipped > 0 || !totals.failures.is_empty();
                 ran = ran.map(|count| count + totals.ran);
                 ignored = ignored.map(|count| count + totals.skipped);
                 if !totals.failures.is_empty() {
@@ -1955,6 +2674,11 @@ fn run_markdown(
                 return (None, None);
             }
         }
+    }
+
+    // A selection records the step only when something in it ran (D-046).
+    if selected.documents.is_some() && !anything_ran {
+        return (ran, ignored);
     }
 
     let step = if failures.is_empty() {
@@ -2686,6 +3410,13 @@ mod tests {
         let mut report = Report::new("cargo crucible");
         run_configured_checks(&cli, root, &mut report, &Progress::disabled());
         report.steps
+    }
+
+    #[test]
+    fn nextest_runs_one_after_another_add_up() {
+        let stderr = "     Summary [   0.014s] 1 test run: 1 passed, 2 skipped\n     Summary [   0.020s] 3 tests run: 3 passed, 0 skipped\n";
+        assert_eq!(Some(4), nextest_ran(stderr));
+        assert_eq!(None, nextest_ran("no summary"));
     }
 
     #[test]

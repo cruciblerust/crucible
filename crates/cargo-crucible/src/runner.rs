@@ -24,6 +24,39 @@ pub struct TestOptions<'a> {
     pub shard: Option<(u32, u32)>,
     pub test_threads: Option<u32>,
     pub jobs: Option<u32>,
+    /// The one target a selection by id runs (D-045).
+    pub target: Option<&'a crate::catalog::Target>,
+    /// The tests a selection by id runs in `target`, in place of the filter.
+    pub names: &'a [String],
+}
+
+/// Cargo's flag for a target (D-045).
+pub fn target_args(target: Option<&crate::catalog::Target>) -> Vec<String> {
+    use crate::catalog::Target;
+
+    let named = |flag: &str, name: &str| vec![flag.to_string(), name.to_string()];
+    match target {
+        None | Some(Target::Markdown) | Some(Target::Runner(_)) => Vec::new(),
+        Some(Target::Lib) => vec!["--lib".to_string()],
+        Some(Target::Doc) => vec!["--doc".to_string()],
+        Some(Target::Bin(name)) => named("--bin", name),
+        Some(Target::Test(name)) => named("--test", name),
+        Some(Target::Example(name)) => named("--example", name),
+        Some(Target::Bench(name)) => named("--bench", name),
+    }
+}
+
+/// The tests a selection by id names, as libtest takes them: exact names,
+/// or rustdoc's whole names as filters, which `--exact` does not match.
+fn selected_names(options: TestOptions<'_>) -> Vec<String> {
+    use crate::catalog::Target;
+
+    let mut args = Vec::new();
+    if !matches!(options.target, Some(Target::Doc | Target::Markdown)) {
+        args.push("--exact".to_string());
+    }
+    args.extend(options.names.iter().cloned());
+    args
 }
 
 pub fn cargo_test_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
@@ -44,6 +77,7 @@ pub fn cargo_test_args(packages: &[String], options: TestOptions<'_>) -> Vec<Str
         args.push(package.clone());
     }
 
+    args.extend(target_args(options.target));
     args.extend(libtest_args(options));
     args
 }
@@ -52,7 +86,11 @@ pub fn cargo_test_args(packages: &[String], options: TestOptions<'_>) -> Vec<Str
 /// (D-032), then the thread count (D-027). The filter goes after `--`
 /// because cargo 1.100 runs no doctests for a filter before it.
 fn libtest_args(options: TestOptions<'_>) -> Vec<String> {
-    let mut args: Vec<String> = options.filter.map(str::to_string).into_iter().collect();
+    let mut args: Vec<String> = if options.names.is_empty() {
+        options.filter.map(str::to_string).into_iter().collect()
+    } else {
+        selected_names(options)
+    };
     args.extend(skip_args(options.skip));
 
     if let Some(threads) = options.test_threads {
@@ -131,6 +169,8 @@ pub fn nextest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String
         args.push(package.clone());
     }
 
+    args.extend(target_args(options.target));
+
     if let Some(jobs) = options.jobs {
         args.push("--build-jobs".to_string());
         args.push(jobs.to_string());
@@ -159,12 +199,15 @@ fn nextest_selection(options: TestOptions<'_>) -> Vec<String> {
         args.push(format!("hash:{index}/{total}"));
     }
 
-    if let Some(filter) = options.filter {
-        args.push(filter.to_string());
+    if options.names.is_empty() {
+        args.extend(options.filter.map(str::to_string));
     }
 
-    if !options.skip.is_empty() {
+    if !options.names.is_empty() || !options.skip.is_empty() {
         args.push("--".to_string());
+        if !options.names.is_empty() {
+            args.extend(selected_names(options));
+        }
         args.extend(skip_args(options.skip));
     }
 
@@ -255,7 +298,9 @@ pub fn has_doctest_target(root: &Path, packages: &[String]) -> bool {
 /// `cargo test --doc` with the run's options, as the tests take them.
 pub fn doctest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
     let mut args = cargo_test_args(packages, options);
-    args.insert(1, "--doc".to_string());
+    if options.target != Some(&crate::catalog::Target::Doc) {
+        args.insert(1, "--doc".to_string());
+    }
     args
 }
 
@@ -678,6 +723,104 @@ mod tests {
                 "--test-threads=1",
             ],
             args
+        );
+    }
+
+    #[test]
+    fn a_selection_by_id_names_its_target_and_its_tests() {
+        use crate::catalog::Target;
+
+        let names = ["tests::adds".to_string(), "tests::later".to_string()];
+        let target = Target::Test("api".to_string());
+        let options = TestOptions {
+            filter: Some("ignored"),
+            target: Some(&target),
+            names: &names,
+            ..TestOptions::default()
+        };
+        assert_eq!(
+            [
+                "test",
+                "--no-fail-fast",
+                "-p",
+                "app",
+                "--test",
+                "api",
+                "--",
+                "--exact",
+                "tests::adds",
+                "tests::later"
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            cargo_test_args(&["app".to_string()], options)
+        );
+        assert_eq!(
+            [
+                "--test",
+                "api",
+                "--",
+                "--exact",
+                "tests::adds",
+                "tests::later"
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            nextest_args(&["app".to_string()], options)[7..].to_vec()
+        );
+
+        // Rustdoc's names match nothing under --exact; the whole name is a filter.
+        let doc = ["src/lib.rs - three (line 12)".to_string()];
+        let options = TestOptions {
+            target: Some(&Target::Doc),
+            names: &doc,
+            ..TestOptions::default()
+        };
+        assert_eq!(
+            [
+                "test",
+                "--no-fail-fast",
+                "-p",
+                "app",
+                "--doc",
+                "--",
+                "src/lib.rs - three (line 12)"
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            cargo_test_args(&["app".to_string()], options)
+        );
+
+        for (target, flag) in [
+            (Target::Lib, vec!["--lib"]),
+            (Target::Bin("serve".to_string()), vec!["--bin", "serve"]),
+            (
+                Target::Example("demo".to_string()),
+                vec!["--example", "demo"],
+            ),
+            (Target::Bench("speed".to_string()), vec!["--bench", "speed"]),
+            (Target::Markdown, vec![]),
+        ] {
+            assert_eq!(flag, target_args(Some(&target)));
+        }
+    }
+
+    #[test]
+    fn a_selected_doctest_is_asked_for_once() {
+        let names = ["src/lib.rs - three (line 12)".to_string()];
+        let args = doctest_args(
+            &["app".to_string()],
+            TestOptions {
+                target: Some(&crate::catalog::Target::Doc),
+                names: &names,
+                ..TestOptions::default()
+            },
+        );
+
+        assert_eq!(
+            1,
+            args.iter().filter(|arg| *arg == "--doc").count(),
+            "{args:?}"
         );
     }
 

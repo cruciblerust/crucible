@@ -168,8 +168,19 @@ pub fn rustdoc_args(
     // becomes several, any of which selects: more runs, never less. An
     // exclusion with a space would leave a word behind as a filter and run
     // less, so it is not passed and the test runs.
+    // A selection by id names whole tests, which rustdoc would split: each
+    // goes as its last word, `N)`, its line's, which selects it (D-045).
     let mut test_args = Vec::new();
-    test_args.extend(options.filter.map(str::to_string));
+    if options.names.is_empty() {
+        test_args.extend(options.filter.map(str::to_string));
+    } else {
+        test_args.extend(
+            options
+                .names
+                .iter()
+                .filter_map(|name| name.split_whitespace().last().map(str::to_string)),
+        );
+    }
     for name in options.skip {
         if !name.chars().any(char::is_whitespace) {
             test_args.push("--skip".to_string());
@@ -414,6 +425,37 @@ mod tests {
         assert_eq!(vec!["helper"], names(&crates[Path::new("/work/ws/helper")]));
         assert!(names(&crates[Path::new("/work/ws/binonly")]).is_empty());
         assert_eq!(3, app.search.len(), "{app:?}");
+    }
+
+    #[test]
+    fn a_selection_by_id_reaches_rustdoc_as_each_names_line() {
+        let crates = Crates {
+            edition: "2024".to_string(),
+            externs: Vec::new(),
+            search: Vec::new(),
+        };
+        let names = [
+            "tests/cart.crucible.md - Broken (line 3)".to_string(),
+            "tests/cart.crucible.md - Totals (line 14)".to_string(),
+        ];
+        let args = rustdoc_args(
+            Path::new("tests/cart.crucible.md"),
+            Path::new("."),
+            &crates,
+            TestOptions {
+                filter: Some("ignored"),
+                target: Some(&crate::catalog::Target::Markdown),
+                names: &names,
+                ..TestOptions::default()
+            },
+        );
+
+        assert_eq!(
+            ["--test-args", "3)", "--test-args", "14)"]
+                .map(str::to_string)
+                .to_vec(),
+            args[args.len() - 4..].to_vec()
+        );
     }
 
     #[test]

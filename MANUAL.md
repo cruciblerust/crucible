@@ -168,6 +168,50 @@ directory contains it, using `cargo metadata`. The runner passes `-p <package>` 
 - `target/` is ignored even when a project's `.gitignore` does not cover it.
 - Without git, or with a ref git cannot read, the whole workspace runs rather than nothing.
 
+### Selecting tests
+
+Every test has an id, the way Cargo runs it: `<package>/<target>::<name>`, `<target>` being
+`lib`, `bin:<n>`, `test:<n>`, `example:<n>`, `bench:<n>`, `doc` or `md`
+(`app/lib::cart::tests::adds`). `--list-tests-json` gives each test's id, file and line: a
+unit or integration test's are read from its sources, the `fn` keyword's line; a doctest's and
+a Markdown test's are in their names; a runner's tests carry the file the runner names.
+
+`cargo crucible src/cart.rs:42` runs the test declared on the last test line at or above 42,
+when `src/cart.rs:42` is not itself a path. A line above the file's first test stops the run,
+exit 2.
+
+A group, a size and a todo are marked with an attribute rustc drops, so no crate is needed:
+
+```rust
+#[test]
+#[cfg_attr(any(), crucible(group = "db", todo, assignee = "ana", issue = "#7"))]
+fn checkout() {}
+```
+
+On a `mod`, the mark applies to every test inside. A test ignored for `todo` or `wip`
+(`#[ignore = "todo: wire the cart"]`) is a todo too.
+
+The selectors run the tests they select, each target once: `cargo test -p <package> --<target>
+-- --exact <names>`, or nextest's equivalent. A doctest's and a Markdown test's names go as
+filters, since rustdoc's names match nothing under `--exact`; a Markdown name goes as its line's
+word, `N)`, which also selects a test of that document whose line ends in the same digits. A
+runner's tests are selected by its suite name. `--group`, `--run-test-id` or
+`--test-files-file` with runner suites alone is an error that names both.
+
+| Option | Meaning |
+|---|---|
+| `--list-tests-json` | List the selected tests as one JSON document, `{"version":1,"tests":[{"id","file","name","line"}]}`. |
+| `--testsuite <suite,...>` | Run only these suites: `lib`, `bin:<n>`, `test:<n>`, `example:<n>`, `bench:<n>`, `doc`, `md`, or a runner's name. |
+| `--exclude-testsuite <suite,...>` | Never run these suites; exclusion wins over `--testsuite`. |
+| `--group <group,...>` | Run only tests marked with one of these groups. |
+| `--exclude-group <group,...>` | Never run tests marked with one of these groups; exclusion wins. |
+| `--run-test-id <id>` | Run the test with this id, as `--list-tests-json` gives it. Repeatable. |
+| `--test-id-filter-file <file>` | Run the ids listed in the file, one per line, `#` starting a comment. |
+| `--test-files-file <file>` | Run the tests declared in the files listed, one per line, absolute or relative to the working directory. |
+| `--list-suites` | List the test suites. |
+| `--list-groups` | List the groups the tests are marked with. |
+| `--todos` | List the todo tests: the open work. `--assignee <name>` and `--issue <id>` narrow it. |
+
 No file is ever passed to `cargo test` as a name filter. Cargo would silently match nothing,
 which is the false green this project exists to avoid.
 
@@ -591,13 +635,16 @@ The decisions live in `DESIGN.md`:
 - **D-043** — a `.crucible.md` file is a test file, run by rustdoc.
 - **D-044** — a `.crucible.md` block's tag names its runner; a runner that cannot read
   standard input is a report source.
+- **D-045** — a test carries its file and line; the listing speaks JSON; a line runs its test.
+- **D-046** — suites, groups, test ids, file lists and `--todos` select.
 
 ## 10. Current limits and next decisions
 
 Not yet:
 
 - the Laravel for Rust adapter;
-- test-level impact selection (the package is the unit);
+- test-level impact selection (a change selects packages; the selectors of section 4 select
+  tests);
 - a custom harness or a `#[crucible::test]` dialect.
 
 Those are decisions, not accidental omissions. The package-level selection is honest until a
