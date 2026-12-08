@@ -13,7 +13,9 @@
   binary; the doctests are skipped on both.
 - `--fail-on-flaky` fails the run with a `flaky` step when a test passed only on retry. A flaky
   nextest run exits 0; the count is its `Summary` line (`2 passed (1 flaky)`).
-- One hundred and twenty-six tests, fmt, clippy and the workspace suite are clean.
+- `--fail-on-all-issues` turns on every fail-on option. PHP's negations are not added: they only
+  matter against a configuration twin, which Crucible for Rust does not have.
+- One hundred and twenty-seven tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07

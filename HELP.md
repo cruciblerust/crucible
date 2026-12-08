@@ -23,6 +23,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
 | `--test-threads <N>` | Number of test threads. Serial tests: `--test-threads 1`. |
 | `--stop-on-failure` | Stop the test run at the first failure, at the runner's granularity. |
+| `--fail-on-all-issues` | Turn on every fail-on option. |
 | `--fail-on-flaky` | Fail the run when a test passed only on retry. Needs `--retries`. |
 | `--fail-on-empty-test-suite` | Fail the run when the tests and doctests ran no test. |
 | `--exclude-filter <name>` | Leave out tests whose name contains `<name>`; repeatable. Passed as `--skip`. |
@@ -115,6 +116,7 @@ something else (D-033):
 |---|---|
 | `--fail-on-empty-test-suite` | the tests and doctests together ran no test (`empty-test-suite`) |
 | `--fail-on-flaky` | a test passed only on retry (`flaky`); only nextest retries, and a flaky run exits 0 |
+| `--fail-on-all-issues` | any of the above: turns on every fail-on option |
 
 An ignored test is not a test that ran. Libtest has no risky, incomplete, deprecation, notice or
 warning outcome, so PHP's options for those have no Rust counterpart.

@@ -116,6 +116,10 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
     stop_on_failure: bool,
 
+    /// Turn on every fail-on option.
+    #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
+    fail_on_all_issues: bool,
+
     /// Fail the run when a test passed only on retry; needs cargo nextest's retries.
     #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
     fail_on_flaky: bool,
@@ -190,7 +194,7 @@ struct Cli {
 }
 
 /// `--rules` and `--explain` read no project and run nothing (D-031).
-const RULE_MODE_CONFLICTS: [&str; 20] = [
+const RULE_MODE_CONFLICTS: [&str; 21] = [
     "doctor",
     "watch",
     "no_tests",
@@ -202,6 +206,7 @@ const RULE_MODE_CONFLICTS: [&str; 20] = [
     "fail_on_empty_test_suite",
     "stop_on_failure",
     "fail_on_flaky",
+    "fail_on_all_issues",
     "jobs",
     "changed",
     "related",
@@ -827,12 +832,30 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
         .zip(doctests_count)
         .map(|(tests, doctests)| tests + doctests);
 
-    if let Some(step) = empty_suite_step(cli.fail_on_empty_test_suite, ran) {
+    let policy = FailOn::from_cli(cli);
+
+    if let Some(step) = empty_suite_step(policy.empty_test_suite, ran) {
         record(report, progress, step);
     }
 
-    if let Some(step) = flaky_step(cli.fail_on_flaky, flaky) {
+    if let Some(step) = flaky_step(policy.flaky, flaky) {
         record(report, progress, step);
+    }
+}
+
+/// The fail-on options in effect (D-033).
+#[derive(Debug, PartialEq, Eq)]
+struct FailOn {
+    empty_test_suite: bool,
+    flaky: bool,
+}
+
+impl FailOn {
+    fn from_cli(cli: &Cli) -> Self {
+        Self {
+            empty_test_suite: cli.fail_on_empty_test_suite || cli.fail_on_all_issues,
+            flaky: cli.fail_on_flaky || cli.fail_on_all_issues,
+        }
     }
 }
 
@@ -1443,6 +1466,28 @@ mod tests {
     }
 
     #[test]
+    fn fail_on_all_issues_turns_on_every_fail_on_option() {
+        let all = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["cargo-crucible"], args].concat()).expect("cli");
+            FailOn::from_cli(&cli)
+        };
+        let every = FailOn {
+            empty_test_suite: true,
+            flaky: true,
+        };
+
+        assert_eq!(every, all(&["--fail-on-all-issues"]));
+        assert_eq!(every, all(&["--fail-on-all-issues", "--fail-on-flaky"]));
+        assert_eq!(
+            FailOn {
+                empty_test_suite: false,
+                flaky: true,
+            },
+            all(&["--fail-on-flaky"])
+        );
+    }
+
+    #[test]
     fn stop_on_failure_skips_the_doctests_after_a_failure() {
         assert!(!runs_doctests(true, true));
         assert!(runs_doctests(true, false));
@@ -1455,6 +1500,7 @@ mod tests {
             "--fail-on-empty-test-suite",
             "--stop-on-failure",
             "--fail-on-flaky",
+            "--fail-on-all-issues",
         ] {
             assert!(
                 Cli::try_parse_from(["cargo-crucible", option]).is_ok(),
