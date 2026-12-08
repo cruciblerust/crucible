@@ -22,6 +22,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
 | `--test-threads <N>` | Number of test threads. Serial tests: `--test-threads 1`. |
+| `--stop-on-failure` | Stop the test run at the first failure, at the runner's granularity. |
 | `--fail-on-empty-test-suite` | Fail the run when the tests and doctests ran no test. |
 | `--exclude-filter <name>` | Leave out tests whose name contains `<name>`; repeatable. Passed as `--skip`. |
 | `--jobs <N>` | Number of build jobs. |
@@ -116,6 +117,9 @@ something else (D-033):
 An ignored test is not a test that ran. Libtest has no risky, incomplete, deprecation, notice or
 warning outcome, so PHP's options for those have no Rust counterpart.
 
+`--stop-on-failure` stops the test run at the first failure, at the runner's granularity (see
+Execution); the run still fails as usual.
+
 ## Examples
 
 ```bash
@@ -176,11 +180,13 @@ cargo crucible --list --format json
 falls back to `cargo test` otherwise. `--executor cargo` and `--executor nextest` choose one
 explicitly; an explicit nextest that is not installed is an error, not a silent fallback.
 
-The executors keep their own contracts (D-012). Cargo runs every test in every selected test
-binary. Nextest runs each test as its own process and, after a failure, cancels the tests not yet
-started; the `tests` step then carries its `N/M tests were not run` warning. A run with no test to
-run, such as a selected package without tests, passes on both executors (nextest gets `--no-tests
-pass`); `--fail-on-empty-test-suite` fails it.
+Both executors run every selected test after a failure (each gets `--no-fail-fast`), and a run
+with no test to run, such as a selected package without tests, passes on both (nextest gets
+`--no-tests pass`); the exit-policy options change that. `--stop-on-failure` stops at each
+runner's own granularity: nextest runs each test as its own process and cancels the tests not yet
+started, and the `tests` step carries its `N/M tests were not run` warning; cargo finishes the
+failing test binary, because libtest runs every test in a binary, and skips the binaries after it,
+doctests included. Under nextest the doctest step is then skipped too.
 
 `--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
 uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between

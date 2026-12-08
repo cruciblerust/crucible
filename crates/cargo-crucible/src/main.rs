@@ -111,6 +111,11 @@ struct Cli {
     )]
     test_threads: Option<u32>,
 
+    /// Stop at the first failure: nextest cancels the tests not yet started,
+    /// cargo finishes the failing test binary and skips the rest.
+    #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
+    stop_on_failure: bool,
+
     /// Fail the run when it ran no test.
     #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
     fail_on_empty_test_suite: bool,
@@ -181,7 +186,7 @@ struct Cli {
 }
 
 /// `--rules` and `--explain` read no project and run nothing (D-031).
-const RULE_MODE_CONFLICTS: [&str; 18] = [
+const RULE_MODE_CONFLICTS: [&str; 19] = [
     "doctor",
     "watch",
     "no_tests",
@@ -191,6 +196,7 @@ const RULE_MODE_CONFLICTS: [&str; 18] = [
     "test_threads",
     "exclude_filter",
     "fail_on_empty_test_suite",
+    "stop_on_failure",
     "jobs",
     "changed",
     "related",
@@ -689,6 +695,7 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     let options = TestOptions {
         filter: cli.filter.as_deref(),
         skip: &cli.exclude_filter,
+        stop_on_failure: cli.stop_on_failure,
         retries: cli.retries,
         shard: cli.shard,
         test_threads: cli.test_threads,
@@ -744,11 +751,13 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     // Tests that ran, for the exit policy (D-033); `None` when unknown.
     let mut tests_count = None;
     let mut doctests_count = Some(0);
+    let mut tests_failed = true;
 
     match test_output {
         Ok(output) => {
             let duration = started.elapsed().as_millis();
             tests_count = tests_ran(executor, &output);
+            tests_failed = !output.success();
             let step = if output.success() {
                 Step::passed("tests", output.exit_code, duration)
             } else {
@@ -766,7 +775,13 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     if executor == Executor::Nextest {
         let started = Instant::now();
 
-        if !has_doctest_target(root, &report.packages) {
+        if !runs_doctests(cli.stop_on_failure, tests_failed) {
+            record(
+                report,
+                progress,
+                Step::skipped("doctests", "the run stopped at the first failure", 0),
+            );
+        } else if !has_doctest_target(root, &report.packages) {
             record(
                 report,
                 progress,
@@ -853,6 +868,11 @@ fn nextest_ran(stderr: &str) -> Option<usize> {
     let count = after.split_whitespace().next()?;
     let ran = count.split('/').next()?;
     ran.parse().ok()
+}
+
+/// Whether the nextest doctest step runs after the tests step (D-033).
+fn runs_doctests(stop_on_failure: bool, tests_failed: bool) -> bool {
+    !(stop_on_failure && tests_failed)
 }
 
 /// The `empty-test-suite` step when the option is on and no test ran.
@@ -1343,15 +1363,26 @@ mod tests {
     }
 
     #[test]
-    fn the_exit_policy_options_describe_a_test_run() {
-        assert!(Cli::try_parse_from(["cargo-crucible", "--fail-on-empty-test-suite"]).is_ok());
+    fn stop_on_failure_skips_the_doctests_after_a_failure() {
+        assert!(!runs_doctests(true, true));
+        assert!(runs_doctests(true, false));
+        assert!(runs_doctests(false, true));
+    }
 
-        for mode in ["--list", "--doctor", "--no-tests", "--rules"] {
+    #[test]
+    fn the_exit_policy_options_describe_a_test_run() {
+        for option in ["--fail-on-empty-test-suite", "--stop-on-failure"] {
             assert!(
-                Cli::try_parse_from(["cargo-crucible", "--fail-on-empty-test-suite", mode])
-                    .is_err(),
-                "{mode}"
+                Cli::try_parse_from(["cargo-crucible", option]).is_ok(),
+                "{option}"
             );
+
+            for mode in ["--list", "--doctor", "--no-tests", "--rules"] {
+                assert!(
+                    Cli::try_parse_from(["cargo-crucible", option, mode]).is_err(),
+                    "{option} {mode}"
+                );
+            }
         }
     }
 

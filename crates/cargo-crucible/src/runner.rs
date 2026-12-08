@@ -18,6 +18,8 @@ pub struct TestOptions<'a> {
     pub filter: Option<&'a str>,
     /// Names to leave out, each passed as libtest's `--skip` (D-032).
     pub skip: &'a [String],
+    /// Stop at the first failure, at the runner's granularity (D-033).
+    pub stop_on_failure: bool,
     pub retries: Option<u32>,
     pub shard: Option<(u32, u32)>,
     pub test_threads: Option<u32>,
@@ -25,7 +27,12 @@ pub struct TestOptions<'a> {
 }
 
 pub fn cargo_test_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
-    let mut args = vec!["test".to_string(), "--no-fail-fast".to_string()];
+    let mut args = vec!["test".to_string()];
+
+    // Every selected test binary runs unless the run stops at a failure (D-033).
+    if !options.stop_on_failure {
+        args.push("--no-fail-fast".to_string());
+    }
 
     if let Some(jobs) = options.jobs {
         args.push("--jobs".to_string());
@@ -112,6 +119,13 @@ pub fn nextest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String
         "run".to_string(),
         "--no-tests".to_string(),
         "pass".to_string(),
+        // nextest cancels the tests not yet started after a failure unless
+        // told to run them all (D-033).
+        if options.stop_on_failure {
+            "--fail-fast".to_string()
+        } else {
+            "--no-fail-fast".to_string()
+        },
     ];
 
     for package in packages {
@@ -202,11 +216,11 @@ pub fn has_doctest_target(root: &Path, packages: &[String]) -> bool {
 }
 
 pub fn doctest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
-    let mut args = vec![
-        "test".to_string(),
-        "--doc".to_string(),
-        "--no-fail-fast".to_string(),
-    ];
+    let mut args = vec!["test".to_string(), "--doc".to_string()];
+
+    if !options.stop_on_failure {
+        args.push("--no-fail-fast".to_string());
+    }
 
     if let Some(jobs) = options.jobs {
         args.push("--jobs".to_string());
@@ -320,6 +334,7 @@ mod tests {
                 "run",
                 "--no-tests",
                 "pass",
+                "--no-fail-fast",
                 "-p",
                 "cart",
                 "-p",
@@ -341,7 +356,7 @@ mod tests {
     #[test]
     fn nextest_args_omit_unset_options() {
         assert_eq!(
-            vec!["nextest", "run", "--no-tests", "pass"],
+            vec!["nextest", "run", "--no-tests", "pass", "--no-fail-fast"],
             nextest_args(&[], TestOptions::default())
         );
     }
@@ -407,6 +422,7 @@ mod tests {
                 "run",
                 "--no-tests",
                 "pass",
+                "--no-fail-fast",
                 "-p",
                 "nx",
                 "--test-threads",
@@ -436,5 +452,20 @@ mod tests {
             ],
             doctest_args(&packages, options)
         );
+    }
+
+    #[test]
+    fn stop_on_failure_uses_each_runners_own_fail_fast() {
+        let options = TestOptions {
+            stop_on_failure: true,
+            ..TestOptions::default()
+        };
+
+        assert_eq!(vec!["test"], cargo_test_args(&[], options));
+        assert_eq!(
+            vec!["nextest", "run", "--no-tests", "pass", "--fail-fast"],
+            nextest_args(&[], options)
+        );
+        assert_eq!(vec!["test", "--doc"], doctest_args(&[], options));
     }
 }

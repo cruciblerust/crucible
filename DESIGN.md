@@ -147,13 +147,14 @@ nextest's `hash:M/N` partition, which is stable when tests are added. `--list` s
 The report's shape does not change: the executor is a label and the same `tests` step. The
 execution contract is nextest's; the report, selection and exit code stay Crucible's.
 
-The two contracts differ because the runners differ, and Crucible keeps each as it is (measured
-on Rust 1.100.1 and cargo-nextest 0.9.152). Cargo builds each target into its own test binary,
-and libtest always runs every test in a binary; cargo's fail-fast only skips the binaries after a
-failing one, and Crucible passes `--no-fail-fast`, so every selected binary runs. Nextest runs
-each test as its own process and by default cancels the tests not yet started after a failure: on
-four tests run serially, one failure left three unrun and a second failing test unreported, the
-`tests` step carries nextest's `3/4 tests were not run` warning, and the map stops short of 100%.
+The two runners stop at different granularities, measured on Rust 1.100.1 and cargo-nextest
+0.9.152. Cargo builds each target into its own test binary, and libtest always runs every test in
+a binary; cargo's fail-fast only skips the binaries after a failing one. Nextest runs each test as
+its own process and by its own default cancels the tests not yet started after a failure: on four
+tests run serially, one failure left three unrun and a second failing test unreported, the `tests`
+step carried nextest's `3/4 tests were not run` warning, and the map stopped at 25%. The exit
+policy (D-033) passes `--no-fail-fast` to both, so every selected test runs, and
+`--stop-on-failure` gives each its own fail-fast.
 By its own default, nextest fails a run with no test to run (exit 4), including a selected package
 that has no tests, which is common in Rust: a binary or a proc-macro. The exit policy (D-033)
 passes `--no-tests pass`, so such a run passes on both executors, as it does in PHP Crucible.
@@ -481,7 +482,8 @@ Measured on Rust 1.100.1 and cargo-nextest 0.9.152.
 - `--stop-on-failure` stops at the first failure at the runner's own granularity: nextest's
   `--fail-fast` cancels the tests not yet started; cargo without `--no-fail-fast` finishes the
   failing test binary, because libtest runs every test in a binary, and skips the binaries after
-  it.
+  it, the doctests included. Under nextest the doctest step is then skipped too, so neither
+  executor runs doctests after a failure.
 - `--fail-on-flaky` fails the run when a test passed only on retry. Only nextest retries; a flaky
   run exits 0, and its `Summary` line counts it (`3 passed (1 slow, 1 flaky)`).
 - `--fail-on-all-issues` turns on every fail-on option above.

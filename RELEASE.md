@@ -6,7 +6,12 @@
   test passes on both executors: nextest failed it with exit 4, including a selected package with
   no tests, and now gets `--no-tests pass`. `--fail-on-empty-test-suite` fails such a run with an
   `empty-test-suite` step; the count is libtest's result lines with cargo and nextest's `Summary`.
-- One hundred and twenty-two tests, fmt, clippy and the workspace suite are clean.
+- Both executors run every selected test after a failure. Nextest cancelled the tests not yet
+  started, so a second failure went unreported and the map stopped short of 100%; it now gets
+  `--no-fail-fast`, as cargo always did. `--stop-on-failure` stops at the first failure at the
+  runner's granularity: nextest's `--fail-fast` between tests, cargo after the failing test
+  binary; the doctests are skipped on both.
+- One hundred and twenty-four tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07
