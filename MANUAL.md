@@ -194,6 +194,11 @@ for 2 of 3 lines, so `--min 66.67` passes, although llvm-cov's own `--fail-under
 fails on 66.666…. A scope with no executable line fails. Branch coverage needs a nightly
 toolchain in llvm-cov, so it is not offered.
 
+`--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
+llvm-cov's own reports from the same instrumented run, creating missing parent directories, and
+each asks for the coverage check. PHP's bare `--coverage-text` prints to the terminal; here the
+console holds Crucible's report, so it takes a file.
+
 The mutants step keeps the tool's verdict and leads its detail with the score from
 `mutants.out/outcomes.json`: detected (caught plus timed out) over judged (those plus missed),
 as `score 56.25% (9 caught, 0 timed out, 7 missed)`. An unviable mutant does not compile and is

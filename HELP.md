@@ -38,6 +38,9 @@ cargo crucible [OPTIONS] [FILTER]
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
 | `--min <percent>` | Fail the coverage step below this line coverage, as printed; runs the coverage check. |
+| `--coverage-cobertura <file>` | Write llvm-cov's Cobertura XML to `<file>`; runs the coverage check. |
+| `--coverage-html <dir>` | Write llvm-cov's HTML report into `<dir>`; runs the coverage check. |
+| `--coverage-text <file>` | Write llvm-cov's line-by-line text report to `<file>`; runs the coverage check. |
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `--rules` | List the Laravel rules and what each reports. Reads no project. Supports `human`, `agent` and `json`. |
@@ -291,6 +294,11 @@ by itself. The number judged is the one printed, rounded to two places: llvm-cov
 for 2 of 3 lines, so `--min 66.67` passes, although llvm-cov's own `--fail-under-lines 66.67`
 fails on 66.666…. A scope with no executable line fails. Branch coverage needs a nightly
 toolchain in llvm-cov, so it is not offered.
+
+`--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
+llvm-cov's own reports from the same instrumented run, creating missing parent directories, and
+each asks for the coverage check. PHP's bare `--coverage-text` prints to the terminal; here the
+console holds Crucible's report, so it takes a file.
 
 The mutants step keeps the tool's verdict and leads its detail with the score from
 `mutants.out/outcomes.json`: detected (caught plus timed out) over judged (those plus missed),

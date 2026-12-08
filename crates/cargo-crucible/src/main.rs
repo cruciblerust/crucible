@@ -114,6 +114,18 @@ struct Cli {
     #[arg(long, value_name = "PERCENT", value_parser = parse_percent)]
     min: Option<f64>,
 
+    /// Write llvm-cov's Cobertura XML to FILE; runs the coverage check.
+    #[arg(long, value_name = "FILE")]
+    coverage_cobertura: Option<PathBuf>,
+
+    /// Write llvm-cov's HTML report into DIR; runs the coverage check.
+    #[arg(long, value_name = "DIR")]
+    coverage_html: Option<PathBuf>,
+
+    /// Write llvm-cov's text report to FILE; runs the coverage check.
+    #[arg(long, value_name = "FILE")]
+    coverage_text: Option<PathBuf>,
+
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
     retries: Option<u32>,
@@ -651,8 +663,10 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         cli.checks.clone()
     };
 
-    // A floor asks for the measurement it is a floor on (D-035).
-    if cli.min.is_some() && !checks.iter().any(|check| check == "coverage") {
+    // A floor or a coverage report asks for the measurement it is about (D-035).
+    let wants_coverage = cli.min.is_some() || !coverage_reports(cli).is_empty();
+
+    if wants_coverage && !checks.iter().any(|check| check == "coverage") {
         checks.push("coverage".to_string());
     }
 
@@ -706,7 +720,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                 }
             }
             "coverage" => {
-                let step = coverage_step(root, cli.min, started);
+                let step = coverage_step(root, cli.min, &coverage_reports(cli), started);
                 record(&mut report, progress, step);
             }
             "cpd" | "fmt" | "clippy" | "mutants" | "typecheck" => {
@@ -1283,9 +1297,28 @@ fn update_last_failed(root: &Path, report: &Report) -> Result<()> {
     }
 }
 
+/// The `cargo llvm-cov report` arguments for each requested report file (D-035).
+fn coverage_reports(cli: &Cli) -> Vec<Vec<String>> {
+    [
+        (&cli.coverage_cobertura, "--cobertura", "--output-path"),
+        (&cli.coverage_html, "--html", "--output-dir"),
+        (&cli.coverage_text, "--text", "--output-path"),
+    ]
+    .into_iter()
+    .filter_map(|(path, format, target)| {
+        let path = path.as_ref()?;
+        Some(vec![
+            format.to_string(),
+            target.to_string(),
+            path.display().to_string(),
+        ])
+    })
+    .collect()
+}
+
 /// The coverage step: one instrumented run, then llvm-cov's own line totals,
 /// judged against `--min` as printed (D-035).
-fn coverage_step(root: &Path, min: Option<f64>, started: Instant) -> Step {
+fn coverage_step(root: &Path, min: Option<f64>, reports: &[Vec<String>], started: Instant) -> Step {
     let elapsed = || started.elapsed().as_millis();
 
     let run = match cargo_llvm_cov(root) {
@@ -1320,6 +1353,32 @@ fn coverage_step(root: &Path, min: Option<f64>, started: Instant) -> Step {
             elapsed(),
         );
     };
+
+    // Every report file comes from the same instrumented run.
+    for report in reports {
+        if let Some(path) = report.last().map(PathBuf::from)
+            && let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            return Step::error("coverage", error.to_string(), elapsed());
+        }
+
+        let args: Vec<&str> = report.iter().map(String::as_str).collect();
+
+        match cargo_llvm_cov_report(root, &args) {
+            Ok(output) if output.success() => {}
+            Ok(output) => {
+                return Step::failed(
+                    "coverage",
+                    output.exit_code,
+                    failure_detail(&output),
+                    elapsed(),
+                );
+            }
+            Err(error) => return Step::error("coverage", error.to_string(), elapsed()),
+        }
+    }
 
     let detail = coverage::detail(lines, min);
 
@@ -1650,6 +1709,32 @@ mod tests {
         assert!(!runs_doctests(true, true));
         assert!(runs_doctests(true, false));
         assert!(runs_doctests(false, true));
+    }
+
+    #[test]
+    fn each_coverage_report_file_is_one_llvm_cov_report() {
+        let cli = Cli::try_parse_from([
+            "cargo-crucible",
+            "--coverage-cobertura",
+            "out/cobertura.xml",
+            "--coverage-html",
+            "out/html",
+            "--coverage-text",
+            "out/coverage.txt",
+        ])
+        .expect("cli");
+
+        assert_eq!(
+            vec![
+                vec!["--cobertura", "--output-path", "out/cobertura.xml"],
+                vec!["--html", "--output-dir", "out/html"],
+                vec!["--text", "--output-path", "out/coverage.txt"],
+            ],
+            coverage_reports(&cli)
+        );
+
+        let none = Cli::try_parse_from(["cargo-crucible"]).expect("cli");
+        assert!(coverage_reports(&none).is_empty());
     }
 
     #[test]

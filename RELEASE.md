@@ -24,8 +24,9 @@
   step runs the tests once instrumented and shows llvm-cov's line total; `--min <percent>` fails
   it below that floor, judged as printed, so `66.67%` passes `--min 66.67` where llvm-cov's own
   `--fail-under-lines` fails. The mutants step leads with the score from cargo-mutants'
-  `outcomes.json`, detected over judged.
-- One hundred and thirty-six tests, fmt, clippy and the workspace suite are clean.
+  `outcomes.json`, detected over judged. `--coverage-cobertura`, `--coverage-html` and
+  `--coverage-text` write llvm-cov's reports from the same run.
+- One hundred and thirty-seven tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07
