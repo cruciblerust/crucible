@@ -1,0 +1,3 @@
+error: 'cargo-fmt' is not installed for the custom toolchain 'nofmt'.
+note: this is a custom toolchain, which cannot use `rustup component add`
+help: if you built this toolchain from source, and used `rustup toolchain link`, then you may be able to build the component with `x.py`

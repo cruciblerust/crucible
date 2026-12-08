@@ -140,8 +140,9 @@ view never touch each other.
 A step says which of three things happened: `failed` when its tool ran and found something,
 `error` when Crucible or the tool broke while running, and `missing` when the tool is not
 installed (D-037). A missing step names the tool and its install command, as
-`` `cargo llvm-cov` is not installed; install it with `cargo install cargo-llvm-cov` ``, and the
-tool is not run; Crucible never installs anything itself. The summary counts it apart,
+`` `cargo llvm-cov` is not installed; install it with `cargo install cargo-llvm-cov` ``. It is
+recognised from cargo's or rustup's own error when the check fails, so a run with every tool
+installed pays nothing for it; Crucible never installs anything itself. The summary counts it apart,
 `missing=N`, with the status `missing` when nothing errored. `--executor nextest` without
 nextest is a missing step too, and the checks still run.
 

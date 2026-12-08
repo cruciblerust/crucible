@@ -272,14 +272,18 @@ pub fn missing_tool(subcommand: &str, install: &str) -> String {
     format!("`cargo {subcommand}` is not installed; install it with `{install}`")
 }
 
-/// Whether `cargo <subcommand> --version` runs: the probe `--doctor` uses.
-pub fn tool_available(root: &Path, subcommand: &str) -> bool {
-    run(
-        root,
-        "cargo",
-        &[subcommand.to_string(), "--version".to_string()],
-    )
-    .is_ok_and(|output| output.success())
+/// Whether a failed `cargo <subcommand>` failed because the tool is not
+/// installed: cargo's or rustup's own words, both measured (D-037).
+pub fn tool_missing(output: &CommandOutput, subcommand: &str) -> bool {
+    let cargo = output.exit_code == Some(101)
+        && output
+            .stderr
+            .contains(&format!("error: no such command: `{subcommand}`"));
+    let rustup = output.stderr.contains(&format!(
+        "error: 'cargo-{subcommand}' is not installed for the "
+    ));
+
+    cargo || rustup
 }
 
 /// How llvm-cov runs: on which toolchain, and whether it instruments branches (D-036).
@@ -653,5 +657,22 @@ mod tests {
             ],
             mutants_args(Some(Path::new("target/crucible/changed.diff")))
         );
+    }
+
+    #[test]
+    fn a_missing_tool_is_recognised_from_cargos_and_rustups_words() {
+        let missing = |exit_code, stderr: &str| CommandOutput {
+            exit_code: Some(exit_code),
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+        };
+        let no_such_command = include_str!("../tests/fixtures/missing/no-such-command.stderr");
+        let rustup_component = include_str!("../tests/fixtures/missing/rustup-component.stderr");
+
+        assert!(tool_missing(&missing(101, no_such_command), "llvm-cov"));
+        assert!(tool_missing(&missing(1, rustup_component), "fmt"));
+        // Another tool's message, or a check that ran and found something, is not missing.
+        assert!(!tool_missing(&missing(101, no_such_command), "mutants"));
+        assert!(!tool_missing(&missing(1, "Diff in src/lib.rs:1:\n"), "fmt"));
     }
 }

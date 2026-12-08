@@ -613,9 +613,14 @@ coverage`, `--check mutants` and `--check cpd` each reported `fail exit=101` wit
 nightly for `--coverage-branch` reported `error`. `--doctor` already knew each tool as "not
 available", and its module comment promised that `--check cpd` itself would say what is missing.
 
-- Before a check runs, Crucible probes its tool the way `--doctor` does (`cargo <tool>
-  --version`). A failed probe records a `missing` step whose detail names the tool and the
-  command that installs it, and the tool is not run:
+- Crucible runs the check and recognises a missing tool from the failure itself, so a run with
+  every tool installed pays nothing for it: cargo's `error: no such command: `<tool>`` with exit
+  101 when the plugin is not on the path, and rustup's `error: 'cargo-<tool>' is not installed
+  for the … toolchain` with exit 1 when a component is not (both measured; `cargo fmt --check`
+  with a diff also exits 1, without that text). An up-front `cargo <tool> --version` probe cost
+  about 12 ms per check on every run. Should either wording change, the step falls back to
+  `failed` with the raw text, never to a pass. A recognised step is `missing`, its detail names
+  the tool and the command that installs it:
   - `coverage`: `cargo install cargo-llvm-cov`; `mutants`: `cargo install cargo-mutants`;
   - `cpd`: `cargo install cargo-cpd`; `fmt`: `rustup component add rustfmt`;
   - `clippy`: `rustup component add clippy`;

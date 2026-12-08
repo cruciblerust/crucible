@@ -36,7 +36,7 @@ use runner::{
     cargo_test_args, cargo_test_list, coverage_mode, failure_detail, has_doctest_target,
     nextest_args, nextest_available,
 };
-use runner::{check_tool, missing_tool, tool_available};
+use runner::{check_tool, missing_tool, tool_missing};
 use selection::{changed_files_since, packages_for};
 use state::{clear_last_failed, last_failed_packages, record_last_failed};
 use tui::Capabilities;
@@ -697,18 +697,6 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
     for check in &checks {
         let started = Instant::now();
 
-        // A tool that is not installed is missing, not a failure (D-037).
-        if let Some((subcommand, install)) = check_tool(check)
-            && !tool_available(root, subcommand)
-        {
-            record(
-                &mut report,
-                progress,
-                Step::missing(check.clone(), missing_tool(subcommand, install)),
-            );
-            continue;
-        }
-
         match check.as_str() {
             "laravel" => {
                 let duration = started.elapsed().as_millis();
@@ -793,7 +781,17 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                             output.success()
                         };
 
-                        if passed {
+                        // A tool that is not installed is missing, not a failure (D-037).
+                        if let Some((subcommand, install)) = check_tool(check)
+                            && !output.success()
+                            && tool_missing(&output, subcommand)
+                        {
+                            record(
+                                &mut report,
+                                progress,
+                                Step::missing(check.clone(), missing_tool(subcommand, install)),
+                            );
+                        } else if passed {
                             let mut step = Step::passed(check.clone(), output.exit_code, duration);
                             step.detail = summary;
                             record(&mut report, progress, step);
@@ -1412,6 +1410,10 @@ fn coverage_step(
     };
 
     if !run.success() {
+        if tool_missing(&run, "llvm-cov") {
+            let (subcommand, install) = check_tool("coverage").expect("coverage has a tool");
+            return Step::missing("coverage", missing_tool(subcommand, install));
+        }
         return Step::failed("coverage", run.exit_code, failure_detail(&run), elapsed());
     }
 

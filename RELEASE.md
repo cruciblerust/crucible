@@ -38,8 +38,10 @@
   (D-037). `--check coverage`, `mutants` and `cpd` reported `fail exit=101` with cargo's raw
   "no such command"; a missing nightly reported `error`; and `--executor nextest` without nextest
   ended the run with one stderr line and no report. Each is now a `missing` step naming the tool
-  and its install command, exit 2, counted as `missing=N` in the summary.
-- One hundred and forty-eight tests, fmt, clippy and the workspace suite are clean.
+  and its install command, exit 2, counted as `missing=N` in the summary. It is recognised from
+  cargo's "no such command" or rustup's "is not installed for the toolchain" when the check
+  fails, so an installed tool costs nothing extra.
+- One hundred and forty-nine tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07
