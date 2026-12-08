@@ -30,8 +30,8 @@
   line no test ran is not covered and left out, so a crate with an untested function scores
   `81.82%` rather than `56.25%`, and the step fails only when a covered mutant escaped.
 - `--coverage-branch` adds branch coverage, on a nightly toolchain as llvm-cov requires: the
-  default one when it is a nightly, `cargo +nightly` otherwise, or an error naming the install
-  (D-036).
+  default one when it is a nightly, `cargo +nightly` otherwise, or a `missing` step naming the
+  install (D-036, D-037).
 - `--changed` now narrows the mutants check to the changed lines, untracked files included,
   through cargo-mutants' `--in-diff`: 12 mutants instead of the crate's 23 on a measured change.
 - A tool a step needs and that is not installed is now `missing`, not a failure or an error
