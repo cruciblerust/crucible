@@ -569,6 +569,14 @@ and cargo-mutants 27.1.0.
   missed and 3 when one only timed out; on those two the step fails only if a covered mutant was
   missed, so a timeout (detected, in PHP) or a mutant on a line no test ran passes. Any other
   exit, such as a failing baseline, keeps the tool's verdict.
+- `--changed[=<ref>]` narrows the mutants check the way it narrows cpd: Crucible writes the
+  change as one diff, `git diff <ref>` plus `git diff --no-index /dev/null <file>` for each
+  untracked file, to `target/crucible/changed.diff` and passes `--in-diff` to cargo-mutants,
+  which mutates only the lines touched. Measured: an edited function and a new untracked module
+  gave 12 mutants, all in them. An empty change makes cargo-mutants exit 0 with no outcomes, so
+  the step passes with nothing to score. PHP instead resumes an interrupted run and re-judges a
+  mutant when its tests or files change; cargo-mutants keeps no verdicts between runs, so there
+  is no resume.
 
 Not mapped: branch coverage (`cargo llvm-cov --branch` needs a nightly toolchain), path coverage,
 Clover, OpenClover, Crap4J and PHP's XML and PHP-array formats, which llvm-cov does not write, and

@@ -29,7 +29,9 @@
 - The mutants step runs after coverage and takes PHP's score and verdict: a missed mutant on a
   line no test ran is not covered and left out, so a crate with an untested function scores
   `81.82%` rather than `56.25%`, and the step fails only when a covered mutant escaped.
-- One hundred and forty tests, fmt, clippy and the workspace suite are clean.
+- `--changed` now narrows the mutants check to the changed lines, untracked files included,
+  through cargo-mutants' `--in-diff`: 12 mutants instead of the crate's 23 on a measured change.
+- One hundred and forty-three tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07

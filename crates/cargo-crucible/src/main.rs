@@ -1460,6 +1460,9 @@ fn mutants_score(
     coverage::mutation_score(&std::fs::read_to_string(path).ok()?, hits)
 }
 
+/// Where `--changed` leaves its diff for cargo-mutants (D-035).
+const CHANGED_DIFF: &str = "target/crucible/changed.diff";
+
 fn run_check(
     root: &Path,
     check: &str,
@@ -1470,7 +1473,17 @@ fn run_check(
         "cpd" => cargo_cpd(root, changed),
         "fmt" => cargo_fmt(root),
         "clippy" => cargo_clippy(root),
-        "mutants" => cargo_mutants(root),
+        "mutants" => match changed {
+            Some(reference) => {
+                let path = root.join(CHANGED_DIFF);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, selection::changed_diff(root, reference)?)?;
+                cargo_mutants(root, Some(Path::new(CHANGED_DIFF)))
+            }
+            None => cargo_mutants(root, None),
+        },
         "typecheck" => cargo_check(root, packages),
         other => anyhow::bail!(
             "unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants, typecheck"

@@ -279,12 +279,20 @@ pub fn cargo_llvm_cov_report(root: &Path, report: &[&str]) -> Result<CommandOutp
     run(root, "cargo", &llvm_cov_report_args(report))
 }
 
-pub fn cargo_mutants(root: &Path) -> Result<CommandOutput> {
-    run(
-        root,
-        "cargo",
-        &["mutants".to_string(), "--workspace".to_string()],
-    )
+/// `cargo mutants --workspace`, narrowed to a diff's lines with `--in-diff` (D-035).
+pub fn mutants_args(in_diff: Option<&Path>) -> Vec<String> {
+    let mut args = vec!["mutants".to_string(), "--workspace".to_string()];
+
+    if let Some(diff) = in_diff {
+        args.push("--in-diff".to_string());
+        args.push(diff.display().to_string());
+    }
+
+    args
+}
+
+pub fn cargo_mutants(root: &Path, in_diff: Option<&Path>) -> Result<CommandOutput> {
+    run(root, "cargo", &mutants_args(in_diff))
 }
 
 pub fn cargo_clippy(root: &Path) -> Result<CommandOutput> {
@@ -490,6 +498,20 @@ mod tests {
         assert_eq!(
             vec!["llvm-cov", "report", "--json", "--summary-only"],
             llvm_cov_report_args(&["--json", "--summary-only"])
+        );
+    }
+
+    #[test]
+    fn a_change_narrows_the_mutants_to_its_diff() {
+        assert_eq!(vec!["mutants", "--workspace"], mutants_args(None));
+        assert_eq!(
+            vec![
+                "mutants",
+                "--workspace",
+                "--in-diff",
+                "target/crucible/changed.diff"
+            ],
+            mutants_args(Some(Path::new("target/crucible/changed.diff")))
         );
     }
 }

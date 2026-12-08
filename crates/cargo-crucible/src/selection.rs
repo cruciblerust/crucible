@@ -51,6 +51,46 @@ pub fn changed_files_since(root: &Path, reference: &str) -> Result<Vec<String>> 
     Ok(files)
 }
 
+/// The change since `reference` as one unified diff: tracked files from
+/// `git diff`, then each untracked file as a new one (D-035).
+pub fn changed_diff(root: &Path, reference: &str) -> Result<String> {
+    // The user's git config must not change what cargo-mutants reads.
+    let plain = [
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ];
+    let git = |args: Vec<&str>| {
+        let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
+        run(root, "git", &args)
+    };
+
+    let tracked = git([vec!["diff"], plain.to_vec(), vec![reference]].concat())?;
+    anyhow::ensure!(tracked.success(), "git diff {reference} failed");
+    let mut diff = tracked.stdout;
+
+    let untracked = git(vec!["ls-files", "--others", "--exclude-standard", "-z"])?;
+    anyhow::ensure!(untracked.success(), "git ls-files failed");
+
+    for file in untracked.stdout.split('\0').filter(|file| !file.is_empty()) {
+        if file.starts_with("target/") || file.contains("/target/") {
+            continue;
+        }
+
+        // `--no-index` exits 1 when the files differ, which a new file always does.
+        let new = git([
+            vec!["diff", "--no-index"],
+            plain.to_vec(),
+            vec!["/dev/null", file],
+        ]
+        .concat())?;
+        diff.push_str(&new.stdout);
+    }
+
+    Ok(diff)
+}
+
 /// The Cargo packages whose directories contain a changed file.
 ///
 /// A change outside every package — the workspace manifest, the lockfile —
@@ -227,5 +267,33 @@ mod tests {
 
         assert_eq!(vec!["Cargo.toml".to_string()], files);
         assert!(packages.is_empty());
+    }
+
+    #[test]
+    fn the_changed_diff_holds_tracked_edits_and_untracked_files() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("lib");
+        fs::write(root.join(".gitignore"), "target/\n").expect("ignore");
+        git(root, &["init", "-q"]);
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "one"]);
+
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 2 }\n").expect("edit");
+        fs::write(root.join("src/new.rs"), "pub fn two() -> i32 { 2 }\n").expect("new");
+        fs::create_dir_all(root.join("target")).expect("target");
+        fs::write(root.join("target/out.rs"), "ignored\n").expect("build output");
+
+        let diff = changed_diff(root, "HEAD").expect("diff");
+
+        assert!(diff.contains("+++ b/src/lib.rs"), "{diff}");
+        assert!(diff.contains("+pub fn one() -> i32 { 2 }"), "{diff}");
+        assert!(diff.contains("--- /dev/null\n+++ b/src/new.rs"), "{diff}");
+        assert!(!diff.contains("target/"), "{diff}");
+
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "two"]);
+        assert_eq!("", changed_diff(root, "HEAD").expect("no change"));
     }
 }

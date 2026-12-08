@@ -282,7 +282,7 @@ opt-in. Checks run after the tests and add a step to the same report.
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `coverage` | `cargo llvm-cov --workspace --no-report`, then its JSON line totals |
-| `mutants` | `cargo mutants --workspace`, after coverage, with PHP's score and verdict |
+| `mutants` | `cargo mutants --workspace`, after coverage, with PHP's score and verdict (plus `--in-diff` of the change when `--changed` was selected) |
 | `typecheck` | `cargo check --workspace --all-targets` |
 | `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
 
@@ -308,6 +308,8 @@ plus missed), as `score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)`
 mutant on a line llvm-cov counted 0 times is not covered and left out; an unviable mutant does
 not compile and is not judged. The step fails, as PHP's does, only when a covered mutant was
 missed: a timeout or an uncovered mutant alone passes, although cargo-mutants exits 2 or 3.
+With `--changed`, Crucible writes the change, untracked files included, as one diff to
+`target/crucible/changed.diff` and cargo-mutants mutates only the lines it touches.
 
 `laravel` is the first framework-aware check. It is syntax-level and experimental: it does not
 replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
