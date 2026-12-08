@@ -95,6 +95,14 @@ struct Finder {
 }
 
 impl Finder {
+    /// A method with a body: recorded, then its nested items under its name.
+    fn method(&mut self, sig: &syn::Signature, block: &syn::Block, visibility: &'static str) {
+        self.push(&sig.ident, sig, block, visibility, sig.receiver().is_none());
+        self.within(sig.ident.to_string(), |finder| {
+            visit::visit_block(finder, block)
+        });
+    }
+
     fn push(
         &mut self,
         ident: &syn::Ident,
@@ -175,15 +183,7 @@ impl<'ast> Visit<'ast> for Finder {
             for item in &node.items {
                 match item {
                     syn::ImplItem::Fn(function) => {
-                        finder.push(
-                            &function.sig.ident,
-                            &function.sig,
-                            &function.block,
-                            visibility(&function.vis),
-                            function.sig.receiver().is_none(),
-                        );
-                        let name = function.sig.ident.to_string();
-                        finder.within(name, |finder| visit::visit_block(finder, &function.block));
+                        finder.method(&function.sig, &function.block, visibility(&function.vis));
                     }
                     other => visit::visit_impl_item(finder, other),
                 }
@@ -197,15 +197,7 @@ impl<'ast> Visit<'ast> for Finder {
                 if let syn::TraitItem::Fn(function) = item
                     && let Some(block) = &function.default
                 {
-                    finder.push(
-                        &function.sig.ident,
-                        &function.sig,
-                        block,
-                        "public",
-                        function.sig.receiver().is_none(),
-                    );
-                    let name = function.sig.ident.to_string();
-                    finder.within(name, |finder| visit::visit_block(finder, block));
+                    finder.method(&function.sig, block, "public");
                 }
             }
         });

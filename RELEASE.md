@@ -71,8 +71,15 @@
   linked with the package's library, dependencies and dev-dependencies; Rust is the default
   language of a block. A failing block fails the run and is named by its file, heading and
   line; `--list`, the filter, the live map, the event stream and the exit policy include
-  them. `cargo cpd` does not read them yet.
-- One hundred and ninety-two tests, fmt, clippy and the workspace suite are clean.
+  them.
+- The `cpd` check reads `.crucible.md` files, as PHP's duplication check does (D-043).
+  `cargo cpd` scans Rust alone, so Crucible compiles each file's blocks to Rust on their own
+  lines and scans them with a copy of the sources; a copy in Markdown of a function in
+  `src/lib.rs`, which passed the check before, now fails it as
+  `src/lib.rs:1-7 = tests/copy.crucible.md:4-10`.
+- Crucible's own duplication is down from 13 clones to 12: the test, doctest and nextest
+  argument builders, libtest's counters and Clover's method visit share their code.
+- One hundred and ninety-five tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

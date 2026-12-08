@@ -188,6 +188,168 @@ pub fn rustdoc_args(
     args
 }
 
+/// The suffix a compiled Markdown test file carries in the duplication scan.
+pub const COMPILED: &str = ".crucible.md.rs";
+
+/// A `.crucible.md` as the Rust the duplication check reads: each Rust block
+/// a function of its own, every other line blank, so a line is the Markdown's.
+pub fn compile(markdown: &str) -> String {
+    let mut out = Vec::new();
+    // The open fence's character and length, and whether its block is Rust.
+    let mut open: Option<(char, usize, bool)> = None;
+
+    for (index, line) in markdown.lines().enumerate() {
+        let fence = fence(line);
+
+        match (open, fence) {
+            (None, Some((character, length, info))) => {
+                let rust = is_rust(info);
+                out.push(if rust {
+                    format!("fn crucible_block_{}() {{", index + 1)
+                } else {
+                    String::new()
+                });
+                open = Some((character, length, rust));
+            }
+            (Some((character, length, rust)), Some((closing, closing_length, info)))
+                if closing == character && closing_length >= length && info.is_empty() =>
+            {
+                out.push(if rust { "}".to_string() } else { String::new() });
+                open = None;
+            }
+            (Some((_, _, true)), _) => out.push(visible(line)),
+            _ => out.push(String::new()),
+        }
+    }
+
+    if let Some((_, _, true)) = open {
+        out.push("}".to_string());
+    }
+
+    let mut compiled = out.join("\n");
+    compiled.push('\n');
+    compiled
+}
+
+/// A CommonMark fence: up to three spaces, then three or more backticks or
+/// tildes, and the info string after them.
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let character = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let length = rest.len() - rest.trim_start_matches(character).len();
+    if length < 3 {
+        return None;
+    }
+    let info = rest[length..].trim();
+    if character == '`' && info.contains('`') {
+        return None;
+    }
+    Some((character, length, info))
+}
+
+/// rustdoc's rule: a block is Rust unless its info string names only
+/// something else (`text`, `sh`); `rust` or one of rustdoc's attributes keeps it Rust.
+fn is_rust(info: &str) -> bool {
+    let mut rust = false;
+    let mut other = false;
+
+    for token in info
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|token| !token.is_empty())
+    {
+        let attribute = matches!(
+            token,
+            "rust"
+                | "ignore"
+                | "should_panic"
+                | "no_run"
+                | "compile_fail"
+                | "test_harness"
+                | "standalone_crate"
+        ) || token.starts_with("ignore-")
+            || token.starts_with("edition")
+            || (token.len() == 5
+                && token.starts_with('E')
+                && token[1..].bytes().all(|byte| byte.is_ascii_digit()));
+        if attribute {
+            rust = true;
+        } else {
+            other = true;
+        }
+    }
+
+    rust || !other
+}
+
+/// A code line as rustdoc compiles it: a hidden `# ` line is code too.
+fn visible(line: &str) -> String {
+    let trimmed = line.trim_start();
+    let indent = &line[..line.len() - trimmed.len()];
+
+    if trimmed == "#" {
+        String::new()
+    } else if let Some(code) = trimmed.strip_prefix("# ") {
+        format!("{indent}{code}")
+    } else if let Some(code) = trimmed.strip_prefix("##") {
+        format!("{indent}#{code}")
+    } else {
+        line.to_string()
+    }
+}
+
+/// The clones of a `cargo cpd --format json` report that touch a compiled
+/// Markdown file, each named by its `.md` at the same lines. Under `changed`,
+/// only those that touch a changed file, as `cargo cpd --changed` reports.
+pub fn markdown_clones(report: &str, changed: Option<&[String]>) -> Vec<String> {
+    let Ok(report) = serde_json::from_str::<serde_json::Value>(report) else {
+        return Vec::new();
+    };
+    let clones = report["clones"].as_array().cloned().unwrap_or_default();
+    let mut found = Vec::new();
+
+    for clone in clones {
+        let occurrences = clone["occurrences"].as_array().cloned().unwrap_or_default();
+        let mut names = Vec::new();
+        let mut markdown = false;
+
+        for occurrence in &occurrences {
+            let Some(file) = occurrence["file"].as_str() else {
+                continue;
+            };
+            let file = match file.strip_suffix(COMPILED) {
+                Some(stem) => {
+                    markdown = true;
+                    format!("{stem}{SUFFIX}")
+                }
+                None => file.to_string(),
+            };
+            names.push((
+                file,
+                occurrence["start_line"].as_u64().unwrap_or_default(),
+                occurrence["end_line"].as_u64().unwrap_or_default(),
+            ));
+        }
+
+        let touched =
+            changed.is_none_or(|changed| names.iter().any(|(file, _, _)| changed.contains(file)));
+        if markdown && touched {
+            found.push(
+                names
+                    .iter()
+                    .map(|(file, start, end)| format!("{file}:{start}-{end}"))
+                    .collect::<Vec<_>>()
+                    .join(" = "),
+            );
+        }
+    }
+
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +459,63 @@ mod tests {
             ],
             args
         );
+    }
+
+    #[test]
+    fn a_compiled_file_keeps_each_line_on_its_markdown_line() {
+        let markdown = "# Copy\n\nProse.\n\n```\nlet a = 1;\n# let hidden = 2;\n```\n\n```text\nnot code\n```\n\n~~~rust,should_panic\npanic!();\n~~~\n";
+
+        let compiled = compile(markdown);
+
+        assert_eq!(
+            markdown.lines().count(),
+            compiled.lines().count(),
+            "{compiled}"
+        );
+        assert_eq!(
+            vec![
+                "",
+                "",
+                "",
+                "",
+                "fn crucible_block_5() {",
+                "let a = 1;",
+                "let hidden = 2;",
+                "}",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "fn crucible_block_14() {",
+                "panic!();",
+                "}",
+            ],
+            compiled.lines().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_clone_in_markdown_is_named_by_its_file_and_lines() {
+        let report = include_str!("../tests/fixtures/markdown/cpd.json");
+
+        assert_eq!(
+            vec!["src/lib.rs:1-7 = tests/copy.crucible.md:4-10".to_string()],
+            markdown_clones(report, None)
+        );
+        assert_eq!(
+            vec!["src/lib.rs:1-7 = tests/copy.crucible.md:4-10".to_string()],
+            markdown_clones(report, Some(&["tests/copy.crucible.md".to_string()]))
+        );
+        assert!(markdown_clones(report, Some(&["src/other.rs".to_string()])).is_empty());
+    }
+
+    #[test]
+    fn a_clone_between_rust_files_alone_is_not_a_markdown_clone() {
+        let report = r#"{"schema_version":1,"summary":{},"clones":[{"occurrences":[
+            {"file":"src/a.rs","start_line":1,"end_line":7},
+            {"file":"src/b.rs","start_line":3,"end_line":9}]}]}"#;
+
+        assert!(markdown_clones(report, None).is_empty());
     }
 }

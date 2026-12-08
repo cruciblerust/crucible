@@ -830,15 +830,37 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                         let score = (check == "mutants")
                             .then(|| mutants_score(root, since, line_hits.as_ref()))
                             .flatten();
+                        // A `.crucible.md` is code to the duplication check
+                        // too (D-043): cpd scans it as the Rust it compiles to.
+                        let cpd_ran = matches!(output.exit_code, Some(0 | 1));
+                        let markdown_clones = if check == "cpd" && cpd_ran {
+                            cpd_markdown(root, cli.changed.as_deref())
+                        } else {
+                            Ok(Vec::new())
+                        };
+                        let markdown_clones = match markdown_clones {
+                            Ok(clones) => clones,
+                            Err(error) => vec![format!("the Markdown scan failed: {error}")],
+                        };
                         let summary = match check.as_str() {
-                            "cpd" => cpd_summary(&output.stdout),
+                            "cpd" => cpd_summary(&output.stdout).map(|summary| {
+                                if markdown_clones.is_empty() {
+                                    summary
+                                } else {
+                                    format!(
+                                        "{summary} markdown_clones={}\n{}",
+                                        markdown_clones.len(),
+                                        markdown_clones.join("\n")
+                                    )
+                                }
+                            }),
                             "mutants" => score.map(|score| score.detail()),
                             _ => None,
                         };
                         let passed = if check == "mutants" {
                             coverage::mutants_passed(output.exit_code, score.as_ref())
                         } else {
-                            output.success()
+                            output.success() && markdown_clones.is_empty()
                         };
 
                         // A tool that is not installed is missing, not a failure (D-037).
@@ -867,7 +889,17 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                             record(
                                 &mut report,
                                 progress,
-                                Step::failed(check.clone(), output.exit_code, detail, duration),
+                                Step::failed(
+                                    check.clone(),
+                                    // cpd's own code for findings, when only Markdown's are.
+                                    if markdown_clones.is_empty() {
+                                        output.exit_code
+                                    } else {
+                                        output.exit_code.map(|code| code.max(1))
+                                    },
+                                    detail,
+                                    duration,
+                                ),
                             );
                         }
                     }
@@ -1117,7 +1149,13 @@ impl FailOn {
 
 /// Ignored tests over libtest's `test result:` lines (D-033).
 fn libtest_ignored(stdout: &str) -> Option<usize> {
-    let mut ignored = None;
+    libtest_count(stdout, &["ignored"])
+}
+
+/// The sum of the counts libtest's `test result:` lines give for `kinds`, or
+/// `None` when there is no such line.
+fn libtest_count(stdout: &str, kinds: &[&str]) -> Option<usize> {
+    let mut total = None;
 
     for line in stdout.lines() {
         let Some(result) = line.strip_prefix("test result: ") else {
@@ -1127,15 +1165,16 @@ fn libtest_ignored(stdout: &str) -> Option<usize> {
         for part in result.split(';') {
             let mut words = part.split_whitespace().rev();
 
-            if let (Some("ignored"), Some(count)) = (words.next(), words.next())
+            if let (Some(kind), Some(count)) = (words.next(), words.next())
+                && kinds.contains(&kind)
                 && let Ok(count) = count.parse::<usize>()
             {
-                *ignored.get_or_insert(0) += count;
+                *total.get_or_insert(0) += count;
             }
         }
     }
 
-    ignored
+    total
 }
 
 /// Selected ignored tests in a `cargo nextest list --run-ignored only` JSON
@@ -1229,25 +1268,7 @@ fn tests_ran(executor: Executor, output: &CommandOutput) -> Option<usize> {
 /// Passed plus failed tests over libtest's `test result:` lines, one per test
 /// binary and doctest crate. Libtest prints them unindented on cargo's stdout.
 fn libtest_ran(stdout: &str) -> Option<usize> {
-    let mut ran = None;
-
-    for line in stdout.lines() {
-        let Some(result) = line.strip_prefix("test result: ") else {
-            continue;
-        };
-
-        for part in result.split(';') {
-            let mut words = part.split_whitespace().rev();
-
-            if let (Some("passed" | "failed"), Some(count)) = (words.next(), words.next())
-                && let Ok(count) = count.parse::<usize>()
-            {
-                *ran.get_or_insert(0) += count;
-            }
-        }
-    }
-
-    ran
+    libtest_count(stdout, &["passed", "failed"])
 }
 
 /// The `N` of nextest's `Summary [...] N tests run:`, or of `N/M tests run:`
@@ -1355,6 +1376,129 @@ fn markdown_commands(
             markdown::rustdoc_args(relative, run_in, &package, options)
         })
         .collect())
+}
+
+/// What `cargo cpd` reads under `root`, relative to it: the `.rs` files and
+/// manifests git does not ignore, and the `.crucible.md` files beside them.
+fn cpd_sources(root: &Path) -> Vec<String> {
+    let wanted = |path: &str| {
+        let read = path.ends_with(".rs")
+            || path.ends_with(markdown::SUFFIX)
+            || path == "Cargo.toml"
+            || path.ends_with("/Cargo.toml");
+        read && !path
+            .split('/')
+            .any(|part| part == "target" || part == "node_modules" || part.starts_with('.'))
+    };
+    let args = [
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ]
+    .map(str::to_string);
+
+    match command::run(root, "git", &args) {
+        Ok(output) if output.success() => {
+            let mut files = output
+                .stdout
+                .split('\0')
+                .filter(|path| !path.is_empty() && wanted(path) && root.join(path).is_file())
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            files.sort();
+            files.dedup();
+            files
+        }
+        // Not a repository: every file, as cpd walks one.
+        _ => {
+            let mut files = Vec::new();
+            let mut directories = vec![PathBuf::new()];
+            while let Some(directory) = directories.pop() {
+                let Ok(entries) = std::fs::read_dir(root.join(&directory)) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let relative = directory.join(entry.file_name());
+                    let name = relative.to_string_lossy().replace('\\', "/");
+                    if entry.path().is_dir() {
+                        let part = entry.file_name().to_string_lossy().to_string();
+                        if part != "target" && part != "node_modules" && !part.starts_with('.') {
+                            directories.push(relative);
+                        }
+                    } else if wanted(&name) {
+                        files.push(name);
+                    }
+                }
+            }
+            files.sort();
+            files
+        }
+    }
+}
+
+/// The clones that touch a `.crucible.md` (D-043). The sources and each
+/// Markdown file compiled to Rust, every line on its Markdown line, go to a
+/// folder of this run's own, which `cargo cpd` scans; a clone in a compiled
+/// file is named by its `.md`. The project's own scan keeps its orphans and
+/// its other clones, so this one leaves both out.
+fn cpd_markdown(root: &Path, changed: Option<&str>) -> Result<Vec<String>> {
+    let sources = cpd_sources(root);
+    if !sources.iter().any(|path| path.ends_with(markdown::SUFFIX)) {
+        return Ok(Vec::new());
+    }
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let folder = std::env::temp_dir().join(format!("crucible-cpd-{}-{nanos}", std::process::id()));
+
+    let scanned = (|| -> Result<CommandOutput> {
+        for path in &sources {
+            let (target, text) = if path.ends_with(markdown::SUFFIX) {
+                (
+                    folder.join(format!("{path}.rs")),
+                    markdown::compile(&std::fs::read_to_string(root.join(path))?),
+                )
+            } else {
+                (folder.join(path), std::fs::read_to_string(root.join(path))?)
+            };
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(target, text)?;
+        }
+
+        command::run(
+            root,
+            "cargo",
+            &[
+                "cpd".to_string(),
+                "--format".to_string(),
+                "json".to_string(),
+                "--no-orphans".to_string(),
+                folder.display().to_string(),
+            ],
+        )
+    })();
+    let _ = std::fs::remove_dir_all(&folder);
+    let scanned = scanned?;
+
+    if !matches!(scanned.exit_code, Some(0 | 1)) {
+        anyhow::bail!("{}", failure_detail(&scanned));
+    }
+
+    let changed = match changed {
+        Some(reference) => Some(selection::changed_files_since(root, reference)?),
+        None => None,
+    };
+
+    Ok(markdown::markdown_clones(
+        &scanned.stdout,
+        changed.as_deref(),
+    ))
 }
 
 /// The `markdown` step: each `.crucible.md` run by `rustdoc --test` with the

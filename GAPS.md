@@ -29,7 +29,6 @@ PHP has these; Rust has no decision either way:
 
 | Area | PHP Crucible | Rust Crucible |
 |---|---|---|
-| Markdown tests and duplication | the duplication check reads `.crucible.md` (PHP D-208) | `cargo cpd` reads `.rs` only; the reading belongs in cpd (**D-043**) |
 | Plugin kinds | checks, report formats, subscribers, progress views, `extensions` listing | check plugins only; built-in views but no report/subscriber/progress-view registry |
 | Selection ergonomics | suites, groups, test ids, file lists, `--todos` | package selectors, one Cargo/nextest filter and `--exclude-filter` |
 | Test listing | `--list-tests-json` with each test's id, file and line; `path:line` runs one test (PHP D-201) | `--list` prints names only |
@@ -51,6 +50,8 @@ PHP has these; Rust has no decision either way:
 
 - the duplication check uses the detector's own thresholds unless the project sets them (PHP
   D-214); Rust passes none to `cargo cpd`;
+- the duplication check reads a `.crucible.md` as the code it compiles to and names a clone at
+  its Markdown lines (PHP D-208; **D-043**);
 - SARIF, JSON and Markdown reports;
 - a deadline and a working directory on a configured check or command gate;
 - the live event stream: `--log-events-json`, `-text` and `-verbose` in PHP's envelope, for the

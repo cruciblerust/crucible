@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "tool": "cargo-cpd",
+  "version": "0.1.0",
+  "root": "/work/mirror",
+  "presets": [
+    "none"
+  ],
+  "settings": {
+    "min_lines": 5,
+    "min_tokens": 100,
+    "raw": false,
+    "reordered": true,
+    "min_similarity": 0.7,
+    "orphans": false,
+    "show_boilerplate": false,
+    "changed_only": false
+  },
+  "summary": {
+    "files": 2,
+    "lines": 18,
+    "duplicated_lines": 14,
+    "duplicated_percent": 77.78,
+    "clones": 1,
+    "reordered_clones": 0,
+    "orphan_files": 0,
+    "orphan_handlers": 0,
+    "suppressed": 0,
+    "boilerplate": 0,
+    "coincidental": 0,
+    "test_clones": 0
+  },
+  "clones": [
+    {
+      "kind": "exact",
+      "test": false,
+      "divergence": 0.0,
+      "lines": 7,
+      "tokens": 124,
+      "occurrences": [
+        {
+          "file": "src/lib.rs",
+          "start_line": 1,
+          "end_line": 7
+        },
+        {
+          "file": "tests/copy.crucible.md.rs",
+          "start_line": 4,
+          "end_line": 10
+        }
+      ]
+    }
+  ],
+  "orphan_files": [],
+  "orphan_handlers": []
+}

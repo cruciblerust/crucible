@@ -156,8 +156,14 @@ A test is named by its file, the heading above it and its line:
 through a function of the crate or rustdoc's hidden `# ` lines. `--list` lists them, and a
 filter selects them as it selects doctests. rustdoc splits a filter on spaces and runs a test
 any word matches, so select one with a fragment that has no space (`Deps`, `5)`).
-`target`, hidden directories and a nested package's directory are not searched. `cargo cpd`
-does not read `.crucible.md` files.
+`target`, hidden directories and a nested package's directory are not searched.
+
+The `cpd` check reads them too. `cargo cpd` scans Rust, so Crucible compiles each
+`.crucible.md` to the Rust it holds, every other line blank, in a folder of the run's own
+beside a copy of what cpd reads, and scans that folder. A clone that touches a Markdown file
+fails the check and is named at the Markdown's lines:
+`src/lib.rs:1-7 = tests/copy.crucible.md:4-10`. With `--changed`, only a clone that touches a
+changed file counts, as cpd's own `--changed` does.
 
 ## Shell completion
 

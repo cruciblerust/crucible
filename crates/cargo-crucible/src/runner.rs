@@ -146,6 +146,14 @@ pub fn nextest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String
         args.push(retries.to_string());
     }
 
+    args.extend(nextest_selection(options));
+    args
+}
+
+/// What selects nextest's tests: the shard, the filter and the exclusions.
+fn nextest_selection(options: TestOptions<'_>) -> Vec<String> {
+    let mut args = Vec::new();
+
     if let Some((index, total)) = options.shard {
         args.push("--partition".to_string());
         args.push(format!("hash:{index}/{total}"));
@@ -182,20 +190,7 @@ pub fn nextest_ignored_args(packages: &[String], options: TestOptions<'_>) -> Ve
         args.push(package.clone());
     }
 
-    if let Some((index, total)) = options.shard {
-        args.push("--partition".to_string());
-        args.push(format!("hash:{index}/{total}"));
-    }
-
-    if let Some(filter) = options.filter {
-        args.push(filter.to_string());
-    }
-
-    if !options.skip.is_empty() {
-        args.push("--".to_string());
-        args.extend(skip_args(options.skip));
-    }
-
+    args.extend(nextest_selection(options));
     args
 }
 
@@ -257,24 +252,10 @@ pub fn has_doctest_target(root: &Path, packages: &[String]) -> bool {
     })
 }
 
+/// `cargo test --doc` with the run's options, as the tests take them.
 pub fn doctest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
-    let mut args = vec!["test".to_string(), "--doc".to_string()];
-
-    if !options.stop_on_failure {
-        args.push("--no-fail-fast".to_string());
-    }
-
-    if let Some(jobs) = options.jobs {
-        args.push("--jobs".to_string());
-        args.push(jobs.to_string());
-    }
-
-    for package in packages {
-        args.push("-p".to_string());
-        args.push(package.clone());
-    }
-
-    args.extend(libtest_args(options));
+    let mut args = cargo_test_args(packages, options);
+    args.insert(1, "--doc".to_string());
     args
 }
 

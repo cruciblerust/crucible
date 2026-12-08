@@ -894,9 +894,21 @@ PHP; there is no `crucible.md` scope.
   the filter `Std_only` ran that file alone; `--list` lists the four; three `--reproducible`
   runs give one report. On Crucible's own workspace, which has no `.crucible.md`, the run is
   unchanged.
-- **Not read by the duplication check.** `cargo cpd` scans `.rs` files: with one function in
-  `src/lib.rs`, a copy in `src/copy.rs` and another in a `.crucible.md`, it counted 2 files
-  and the one clone between the `.rs` files. PHP's duplication check compiles a `.crucible.md`
-  and names a clone by its line (D-208). cpd owns detection (D-011), and a compiled `.rs`
-  handed to it would be an orphan file outside the module tree, so the reading belongs in
-  `cargo cpd`, not in a copy Crucible writes.
+- **Read by the duplication check, as PHP's is** (PHP D-208). `cargo cpd` scans `.rs` files
+  alone (measured: with one function in `src/lib.rs`, a copy in `src/copy.rs` and another in a
+  `.crucible.md`, it counted 2 files and the one clone between the `.rs` files). cpd owns
+  detection (D-011); Crucible owns handing it the code, as PHP compiles a `.crucible.md` into
+  a folder of the run's own and adds it to the detector's paths. `cargo cpd` takes one path,
+  so the folder holds a copy of what cpd reads (the `.rs` files and manifests git does not
+  ignore) and each `.crucible.md` as `<path>.crucible.md.rs`: a Rust block (rustdoc's rule) is
+  a function of its own, its fences the function's first and last lines, a hidden `# ` line its
+  code, every other line blank, so a line is the Markdown's. That scan runs with
+  `--no-orphans`; the project's own scan keeps the orphans and the clones between `.rs` files,
+  and the second adds the clones that touch a Markdown file, named by the `.md`. Under
+  `--changed` it keeps those that touch a file changed since the reference, as cpd's
+  `--changed` does. The folder is removed after the scan.
+- ✓ Measured: with `tests/copy.crucible.md` copying `src/lib.rs`'s function, the check passed
+  before the change (`clones=0`) and fails after it with `exit=1` and
+  `src/lib.rs:1-7 = tests/copy.crucible.md:4-10`, the block's lines in the Markdown; with
+  `--changed` it passes while nothing changed and fails once the Markdown changes; the
+  workspace with Markdown tests and no copy passes; no folder is left behind.
