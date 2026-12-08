@@ -57,6 +57,8 @@ struct RunnerSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestResult {
     pub name: String,
+    /// The file the runner names for the test, as it names it.
+    pub file: Option<String>,
     /// The line in the compiled file, which is the Markdown's line.
     pub line: Option<usize>,
     pub outcome: TestOutcome,
@@ -190,6 +192,18 @@ pub fn for_package(metadata: &str, directory: &Path) -> Result<Vec<Runner>> {
 /// refuses ("No test files found").
 pub fn unexplained_failure(success: bool, tests: &[TestResult]) -> bool {
     !success && !tests.iter().any(|test| test.outcome == TestOutcome::Failed)
+}
+
+/// A report source's test id: the file the runner names for it, from `root`,
+/// or the runner's name when it names none.
+pub fn report_id(root: &Path, runner: &str, test: &TestResult) -> String {
+    match &test.file {
+        Some(file) => {
+            let file = Path::new(file);
+            test_id(file.strip_prefix(root).unwrap_or(file), test)
+        }
+        None => test_id(Path::new(runner), test),
+    }
 }
 
 /// A test's id: its document, its name, and its line when known.
@@ -338,6 +352,7 @@ fn vitest(text: &str) -> Result<Vec<TestResult>> {
                 _ => TestOutcome::Skipped,
             };
             tests.push(TestResult {
+                file: file["name"].as_str().map(str::to_string),
                 name: test["fullName"]
                     .as_str()
                     .or(test["title"].as_str())
@@ -368,6 +383,8 @@ fn crucible_tests(text: &str) -> Result<Vec<TestResult>> {
     struct Test {
         name: String,
         #[serde(default)]
+        file: Option<String>,
+        #[serde(default)]
         line: Option<usize>,
         outcome: String,
         #[serde(default)]
@@ -388,6 +405,7 @@ fn crucible_tests(text: &str) -> Result<Vec<TestResult>> {
                 other => bail!("unknown outcome `{other}` for `{}`", test.name),
             };
             Ok(TestResult {
+                file: test.file,
                 name: test.name,
                 line: test.line,
                 outcome,
@@ -466,6 +484,7 @@ fn junit(text: &str) -> Result<Vec<TestResult>> {
         };
 
         tests.push(TestResult {
+            file: attribute(tag, "file"),
             name,
             line: None,
             outcome,
@@ -831,6 +850,7 @@ mod tests {
     #[test]
     fn a_runner_that_fails_without_a_failing_test_fails_the_step() {
         let failed = TestResult {
+            file: None,
             name: "breaks".to_string(),
             line: None,
             outcome: TestOutcome::Failed,
@@ -849,8 +869,37 @@ mod tests {
     }
 
     #[test]
+    fn a_report_sources_test_is_named_by_its_file() {
+        let root = Path::new("/work/app");
+
+        let vitest = read(ResultFormat::VitestJson, VITEST, None).expect("vitest");
+        assert_eq!(
+            "tests/cart.crucible.md.test.mjs - breaks (line 14)",
+            report_id(root, "vitest", &vitest[1])
+        );
+
+        let node = read(ResultFormat::Junit, NODE, None).expect("node");
+        assert_eq!(
+            "tests/cart.crucible.md.test.mjs - adds",
+            report_id(root, "node", &node[0])
+        );
+
+        let json =
+            r#"{"tests":[{"name":"adds","file":"spec/cart.rb","line":4,"outcome":"passed"}]}"#;
+        let own = read(ResultFormat::CrucibleTestsJson, json, None).expect("own");
+        assert_eq!(
+            "spec/cart.rb - adds (line 4)",
+            report_id(root, "rspec", &own[0])
+        );
+
+        let pytest = read(ResultFormat::Junit, PYTEST, None).expect("pytest");
+        assert_eq!("pytest - test_adds", report_id(root, "pytest", &pytest[0]));
+    }
+
+    #[test]
     fn a_test_is_named_by_its_document_and_line() {
         let test = |line| TestResult {
+            file: None,
             name: "adds".to_string(),
             line,
             outcome: TestOutcome::Passed,

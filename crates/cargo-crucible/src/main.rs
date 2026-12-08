@@ -1471,6 +1471,31 @@ fn invoke(
     Ok((output, text))
 }
 
+/// How a runner's tests are named (D-044).
+#[derive(Clone, Copy)]
+enum Label<'a> {
+    /// By the `.crucible.md` document whose blocks were piped in.
+    Document(&'a Path),
+    /// By the file the runner names for each test, from the workspace root.
+    Source(&'a Path),
+}
+
+impl Label<'_> {
+    fn test(self, runner: &runners::Runner, test: &runners::TestResult) -> String {
+        match self {
+            Label::Document(document) => runners::test_id(document, test),
+            Label::Source(root) => runners::report_id(root, &runner.name, test),
+        }
+    }
+
+    fn heading(self, runner: &runners::Runner) -> String {
+        match self {
+            Label::Document(document) => format!("{} ({})", document.display(), runner.name),
+            Label::Source(_) => runner.name.clone(),
+        }
+    }
+}
+
 /// What runners report, folded into a step (D-044).
 #[derive(Default)]
 struct RunnerTotals {
@@ -1487,7 +1512,7 @@ fn fold_runner(
     runner: &runners::Runner,
     directory: &Path,
     input: Option<&str>,
-    label: &Path,
+    label: Label<'_>,
     folder: &Path,
     options: TestOptions<'_>,
     progress: &Progress,
@@ -1503,9 +1528,8 @@ fn fold_runner(
         Err(error) => {
             totals.exit_code = output.exit_code.filter(|code| *code != 0).or(Some(1));
             totals.failures.push(format!(
-                "---- {} ({}) ----\n{error}\n{}",
-                label.display(),
-                runner.name,
+                "---- {} ----\n{error}\n{}",
+                label.heading(runner),
                 failure_detail(&output)
             ));
             return Ok(());
@@ -1525,9 +1549,8 @@ fn fold_runner(
         };
         totals.exit_code = output.exit_code.or(Some(1));
         totals.failures.push(format!(
-            "---- {} ({}) ----\nthe runner exited {} reporting {} test(s) and no failure\n{}",
-            label.display(),
-            runner.name,
+            "---- {} ----\nthe runner exited {} reporting {} test(s) and no failure\n{}",
+            label.heading(runner),
             output
                 .exit_code
                 .map_or_else(|| "by a signal".to_string(), |code| code.to_string()),
@@ -1537,7 +1560,7 @@ fn fold_runner(
     }
 
     for test in tests {
-        let id = runners::test_id(label, &test);
+        let id = label.test(runner, &test);
         let outcome = match test.outcome {
             runners::TestOutcome::Passed => Outcome::Passed,
             runners::TestOutcome::Failed => Outcome::Failed,
@@ -1584,7 +1607,7 @@ fn run_runners(
                         runner,
                         directory,
                         Some(&code),
-                        document,
+                        Label::Document(document),
                         &folder,
                         options,
                         progress,
@@ -1666,12 +1689,11 @@ fn run_report_sources(
         }
         let folder = runner_folder();
         let mut totals = RunnerTotals::default();
-        let label = PathBuf::from(&runner.name);
         let outcome = fold_runner(
             &runner,
             &directory,
             None,
-            &label,
+            Label::Source(&canonical),
             &folder,
             options,
             progress,

@@ -947,7 +947,9 @@ another language is run by the runner configured for its tag, so no language is 
   without reporting a failing test fails its step, saying so: Vitest exits 1 with no test for
   a file it refuses. Markdown runners fold into the `markdown` step, a report source into a
   step of its own name; both feed the live map, the event stream, the report and the exit
-  policy.
+  policy. A Markdown test is named by its document, a report source's by the file the
+  runner names for it, from the workspace root (Vitest's per file, JUnit's `file`, Crucible's
+  `file`), else by the runner's name.
 - ✓ Measured with Vitest 3, Node 24's test runner and pytest 9.2: Node runs piped code
   (`node --input-type=module --test-reporter=junit -`), resolving its imports from the working
   directory, its JUnit naming each test and a failure's line as `[eval1]:6`; Vitest (`run -`,

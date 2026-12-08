@@ -172,7 +172,7 @@ A block in another language runs through a runner configured for its tag (D-044)
 standard input gets a document's blocks of its tag piped in, every other line blank, so a
 failure's line is the Markdown's. A runner that cannot, Vitest among them, is a report
 source: Crucible runs the tool's own tests as the tool defines them and reads its report, in a
-step of its own name.
+step of its own name, each test named by the file the tool names for it.
 
 ```toml
 [package.metadata.crucible.runners.js]
