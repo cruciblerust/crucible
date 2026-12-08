@@ -105,7 +105,14 @@ pub fn nextest_available(root: &Path) -> bool {
 /// The nextest argument list, kept separate so it is testable without a
 /// nextest installation.
 pub fn nextest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
-    let mut args = vec!["nextest".to_string(), "run".to_string()];
+    // A run with no test passes, as PHP Crucible's does; the exit policy
+    // decides otherwise (D-033).
+    let mut args = vec![
+        "nextest".to_string(),
+        "run".to_string(),
+        "--no-tests".to_string(),
+        "pass".to_string(),
+    ];
 
     for package in packages {
         args.push("-p".to_string());
@@ -311,6 +318,8 @@ mod tests {
             vec![
                 "nextest",
                 "run",
+                "--no-tests",
+                "pass",
                 "-p",
                 "cart",
                 "-p",
@@ -332,7 +341,7 @@ mod tests {
     #[test]
     fn nextest_args_omit_unset_options() {
         assert_eq!(
-            vec!["nextest", "run"],
+            vec!["nextest", "run", "--no-tests", "pass"],
             nextest_args(&[], TestOptions::default())
         );
     }
@@ -396,6 +405,8 @@ mod tests {
             vec![
                 "nextest",
                 "run",
+                "--no-tests",
+                "pass",
                 "-p",
                 "nx",
                 "--test-threads",

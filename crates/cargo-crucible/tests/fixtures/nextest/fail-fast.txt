@@ -1,0 +1,27 @@
+ Nextest run ID ddc86d1a-de7e-40cf-8bf9-2f64c3e4196f with nextest profile: default
+    Starting 4 tests across 1 binary (8 tests skipped)
+        FAIL [   0.015s] (1/4) nx tests::fails
+  stdout ───
+
+    running 1 test
+    test tests::fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::fails' (707472) panicked at src/lib.rs:9:26:
+    no
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure
+────────────
+     Summary [   0.018s] 1/4 tests run: 0 passed, 1 failed, 8 skipped
+        FAIL [   0.015s] (1/4) nx tests::fails
+warning: 3/4 tests were not run due to test failure (run with --no-fail-fast to run all tests, or run with --max-fail)
+error: test run failed

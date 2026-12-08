@@ -1,7 +1,7 @@
 # Crucible for Rust — Manual
 
-**Status:** `0.1.4`, published on crates.io. This manual describes what the binary does today,
-and marks the next decisions separately. It is the document the website renders.
+**Status:** `0.1.4` is published; `main` is the `0.1.5` candidate. This manual describes what
+the binary does today, and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is
 
@@ -82,7 +82,8 @@ explicitly; an explicit nextest that is not installed is an error, not a silent 
 The executors keep their own contracts (D-012). Cargo runs every test in every selected test
 binary. Nextest runs each test as its own process and, after a failure, cancels the tests not yet
 started; the `tests` step then carries its `N/M tests were not run` warning. A run with no test to
-run, such as a selected package without tests, passes with cargo and fails with nextest (exit 4).
+run, such as a selected package without tests, passes on both executors (nextest gets `--no-tests
+pass`); `--fail-on-empty-test-suite` fails it.
 
 `--retries N` and `--shard M/N` are nextest options and require the nextest executor. `--shard`
 uses nextest's `hash:M/N` partition, so adding tests does not move the existing ones between
@@ -284,6 +285,16 @@ Exit codes:
 | `0` | Every step passed |
 | `1` | A step failed |
 | `2` | The run could not proceed: metadata, git, or an invocation error |
+
+By default only a failed step fails the run, as in PHP Crucible; an exit-policy option promotes
+something else (D-033):
+
+| Option | Adds a failed step when |
+|---|---|
+| `--fail-on-empty-test-suite` | the tests and doctests together ran no test (`empty-test-suite`) |
+
+An ignored test is not a test that ran. Libtest has no risky, incomplete, deprecation, notice or
+warning outcome, so PHP's options for those have no Rust counterpart.
 
 An agent step looks like:
 

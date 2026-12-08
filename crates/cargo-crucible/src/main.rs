@@ -111,6 +111,10 @@ struct Cli {
     )]
     test_threads: Option<u32>,
 
+    /// Fail the run when it ran no test.
+    #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
+    fail_on_empty_test_suite: bool,
+
     /// Leave out tests whose name contains NAME; repeatable. Passed as `--skip`.
     #[arg(
         long,
@@ -177,7 +181,7 @@ struct Cli {
 }
 
 /// `--rules` and `--explain` read no project and run nothing (D-031).
-const RULE_MODE_CONFLICTS: [&str; 17] = [
+const RULE_MODE_CONFLICTS: [&str; 18] = [
     "doctor",
     "watch",
     "no_tests",
@@ -186,6 +190,7 @@ const RULE_MODE_CONFLICTS: [&str; 17] = [
     "shard",
     "test_threads",
     "exclude_filter",
+    "fail_on_empty_test_suite",
     "jobs",
     "changed",
     "related",
@@ -736,9 +741,14 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
         }
     };
 
+    // Tests that ran, for the exit policy (D-033); `None` when unknown.
+    let mut tests_count = None;
+    let mut doctests_count = Some(0);
+
     match test_output {
         Ok(output) => {
             let duration = started.elapsed().as_millis();
+            tests_count = tests_ran(executor, &output);
             let step = if output.success() {
                 Step::passed("tests", output.exit_code, duration)
             } else {
@@ -766,6 +776,7 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
             match cargo_doctest(root, &report.packages, options) {
                 Ok(output) => {
                     let duration = started.elapsed().as_millis();
+                    doctests_count = libtest_ran(&output.stdout);
                     let step = if output.success() {
                         Step::passed("doctests", output.exit_code, duration)
                     } else {
@@ -778,14 +789,82 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
                     };
                     record(report, progress, step);
                 }
-                Err(error) => record(
-                    report,
-                    progress,
-                    Step::error("doctests", error.to_string(), started.elapsed().as_millis()),
-                ),
+                Err(error) => {
+                    doctests_count = None;
+                    record(
+                        report,
+                        progress,
+                        Step::error("doctests", error.to_string(), started.elapsed().as_millis()),
+                    );
+                }
             }
         }
     }
+
+    let ran = tests_count
+        .zip(doctests_count)
+        .map(|(tests, doctests)| tests + doctests);
+
+    if let Some(step) = empty_suite_step(cli.fail_on_empty_test_suite, ran) {
+        record(report, progress, step);
+    }
+}
+
+/// Passed plus failed tests in the tests step's output; `None` when the
+/// output does not say (D-033).
+fn tests_ran(executor: Executor, output: &CommandOutput) -> Option<usize> {
+    match executor {
+        Executor::Cargo => libtest_ran(&output.stdout),
+        Executor::Nextest => nextest_ran(&output.stderr),
+    }
+}
+
+/// Passed plus failed tests over libtest's `test result:` lines, one per test
+/// binary and doctest crate. Libtest prints them unindented on cargo's stdout.
+fn libtest_ran(stdout: &str) -> Option<usize> {
+    let mut ran = None;
+
+    for line in stdout.lines() {
+        let Some(result) = line.strip_prefix("test result: ") else {
+            continue;
+        };
+
+        for part in result.split(';') {
+            let mut words = part.split_whitespace().rev();
+
+            if let (Some("passed" | "failed"), Some(count)) = (words.next(), words.next())
+                && let Ok(count) = count.parse::<usize>()
+            {
+                *ran.get_or_insert(0) += count;
+            }
+        }
+    }
+
+    ran
+}
+
+/// The `N` of nextest's `Summary [...] N tests run:`, or of `N/M tests run:`
+/// when a failure stopped the run early.
+fn nextest_ran(stderr: &str) -> Option<usize> {
+    let line = stderr
+        .lines()
+        .find(|line| line.trim_start().starts_with("Summary ["))?;
+    let (_, after) = line.split_once("] ")?;
+    let count = after.split_whitespace().next()?;
+    let ran = count.split('/').next()?;
+    ran.parse().ok()
+}
+
+/// The `empty-test-suite` step when the option is on and no test ran.
+fn empty_suite_step(fail_on_empty: bool, ran: Option<usize>) -> Option<Step> {
+    (fail_on_empty && ran == Some(0)).then(|| {
+        Step::failed(
+            "empty-test-suite",
+            None,
+            "the run ran no test (--fail-on-empty-test-suite)",
+            0,
+        )
+    })
 }
 
 fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress) {
@@ -1210,6 +1289,70 @@ mod tests {
         assert!(error.contains("view-missing"), "{error}");
 
         assert!(rules_listing(None, Format::Markdown).is_err());
+    }
+
+    fn finished(exit_code: i32, stdout: &str, stderr: &str) -> CommandOutput {
+        CommandOutput {
+            exit_code: Some(exit_code),
+            stdout: stdout.to_string(),
+            stderr: stderr.to_string(),
+        }
+    }
+
+    #[test]
+    fn cargo_counts_the_tests_libtest_ran() {
+        // Each expectation is the capture's `test result:` lines: passed + failed.
+        for (capture, ran) in [
+            (include_str!("../tests/fixtures/cargo/no-match.txt"), 0),
+            (include_str!("../tests/fixtures/cargo/only-ignored.txt"), 0),
+            (include_str!("../tests/fixtures/cargo/one-passed.txt"), 1),
+            (include_str!("../tests/fixtures/cargo/doctest-only.txt"), 1),
+        ] {
+            assert_eq!(
+                Some(ran),
+                tests_ran(Executor::Cargo, &finished(0, capture, ""))
+            );
+            assert_eq!(Some(ran), libtest_ran(capture));
+        }
+    }
+
+    #[test]
+    fn nextest_counts_the_tests_its_summary_ran() {
+        // `0 tests run`, `1/4 tests run` (stopped early), `4 tests run`
+        for (capture, ran) in [
+            (include_str!("../tests/fixtures/nextest/no-tests.txt"), 0),
+            (include_str!("../tests/fixtures/nextest/fail-fast.txt"), 1),
+            (include_str!("../tests/fixtures/nextest/default.txt"), 4),
+        ] {
+            assert_eq!(
+                Some(ran),
+                tests_ran(Executor::Nextest, &finished(0, "", capture))
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_run_fails_only_with_the_option() {
+        let step = empty_suite_step(true, Some(0)).expect("a step");
+        assert_eq!("empty-test-suite", step.name);
+        assert_eq!(report::Outcome::Failed, step.outcome);
+
+        assert!(empty_suite_step(false, Some(0)).is_none());
+        assert!(empty_suite_step(true, Some(3)).is_none());
+        assert!(empty_suite_step(true, None).is_none());
+    }
+
+    #[test]
+    fn the_exit_policy_options_describe_a_test_run() {
+        assert!(Cli::try_parse_from(["cargo-crucible", "--fail-on-empty-test-suite"]).is_ok());
+
+        for mode in ["--list", "--doctor", "--no-tests", "--rules"] {
+            assert!(
+                Cli::try_parse_from(["cargo-crucible", "--fail-on-empty-test-suite", mode])
+                    .is_err(),
+                "{mode}"
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,14 @@
 # Crucible for Rust — Released
 
+## v0.1.5 — unreleased
+
+- The exit policy follows PHP Crucible's where Rust has the event (D-033). A run that selects no
+  test passes on both executors: nextest failed it with exit 4, including a selected package with
+  no tests, and now gets `--no-tests pass`. `--fail-on-empty-test-suite` fails such a run with an
+  `empty-test-suite` step; the count is libtest's result lines with cargo and nextest's `Summary`.
+- One hundred and twenty-two tests, fmt, clippy and the workspace suite are clean.
+- Not published yet; `0.1.4` remains the crates.io release.
+
 ## v0.1.4 — 2026-12-07
 
 Published on crates.io as `cargo-crucible` 0.1.4.

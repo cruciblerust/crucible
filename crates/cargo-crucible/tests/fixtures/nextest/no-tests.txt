@@ -1,0 +1,4 @@
+ Nextest run ID b178c1b6-bf62-426b-a3aa-f260ecdab9d0 with nextest profile: default
+    Starting 0 tests across 1 binary
+────────────
+     Summary [   0.000s] 0 tests run: 0 passed, 0 skipped

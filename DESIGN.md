@@ -154,8 +154,9 @@ failing one, and Crucible passes `--no-fail-fast`, so every selected binary runs
 each test as its own process and by default cancels the tests not yet started after a failure: on
 four tests run serially, one failure left three unrun and a second failing test unreported, the
 `tests` step carries nextest's `3/4 tests were not run` warning, and the map stops short of 100%.
-A run with no test to run passes with cargo and fails with nextest (exit 4), including a selected
-package that has no tests, which is common in Rust: a binary or a proc-macro.
+By its own default, nextest fails a run with no test to run (exit 4), including a selected package
+that has no tests, which is common in Rust: a binary or a proc-macro. The exit policy (D-033)
+passes `--no-tests pass`, so such a run passes on both executors, as it does in PHP Crucible.
 
 ### D-013: the PDF is a deterministic, dependency-free report view
 
@@ -460,3 +461,36 @@ receive the filter and runs every doctest.
 Like `--test-threads`, it describes a test run, so it conflicts with `--list`, `--doctor` and
 `--no-tests`. An exclusion that matches nothing excludes nothing; Crucible does not check the
 names, because the runner owns them.
+
+### D-033: the exit policy is PHP Crucible's, where Rust has the event
+
+PHP Crucible's rule is that by default only failures fail the run and the run does not stop
+early; everything else is opt-in. Crucible keeps that rule and the options whose event exists in
+a Rust test run. The exit code is Crucible's (D-012), so the executors are made to agree with it.
+Measured on Rust 1.100.1 and cargo-nextest 0.9.152.
+
+- A run that selects no test passes, as it does in PHP. In Rust that is common: a selected
+  binary or proc-macro package has no tests. Cargo already passes it; nextest fails it with exit 4
+  by default, so Crucible passes `--no-tests pass`.
+- `--fail-on-empty-test-suite` fails the run when it ran no test: the passed and failed tests of
+  the tests step and the doctest step add up to none. Cargo's count is libtest's `test result:`
+  lines, one per test binary and doctest crate; nextest's is its `Summary` line's `N tests run`.
+  An ignored test is not a test that ran.
+- The run does not stop at the first failure. Cargo already gets `--no-fail-fast`; nextest gets it
+  too, or a failure cancels the tests not yet started and a second failure goes unreported.
+- `--stop-on-failure` stops at the first failure at the runner's own granularity: nextest's
+  `--fail-fast` cancels the tests not yet started; cargo without `--no-fail-fast` finishes the
+  failing test binary, because libtest runs every test in a binary, and skips the binaries after
+  it.
+- `--fail-on-flaky` fails the run when a test passed only on retry. Only nextest retries; a flaky
+  run exits 0, and its `Summary` line counts it (`3 passed (1 slow, 1 flaky)`).
+- `--fail-on-all-issues` turns on every fail-on option above.
+
+A fail-on option that applies adds a failed step after the tests, named for what it found
+(`empty-test-suite`, `flaky`), so the `tests` step still says what the runner did. The options
+describe a test run and conflict with `--list`, `--doctor` and `--no-tests`.
+
+Not mapped, because a Rust test run has no such event: risky, incomplete, deprecation, notice and
+warning, and a separate error outcome (a test that panics or returns `Err` fails).
+`--fail-on-skipped` waits for a measurement: nextest's `skipped` count also holds the tests a
+filter left out, not only `#[ignore]`.

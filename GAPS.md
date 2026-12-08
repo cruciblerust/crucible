@@ -36,7 +36,7 @@ PHP has these; Rust has no decision either way:
 | Mutation depth | `mutate`, mutation index, score | `cargo mutants --workspace` as a check |
 | Report depth | JSON, SARIF, Markdown, PDF, JUnit, OTR, testdox, TeamCity, live events | human, agent, JSON, Markdown, JUnit, SARIF, NDJSON, PDF |
 | Reproducible output | `--reproducible`, `SOURCE_DATE_EPOCH`, durations omitted | deterministic PDF only; no global switch |
-| Exit policy | fail-on risky/skipped/deprecation/notice/warning/flaky, stop-on-* | 0/1/2 only |
+| Exit policy | fail-on skipped/flaky/all-issues, stop-on-failure | 0/1/2 and `--fail-on-empty-test-suite`; risky, incomplete, deprecation, notice and warning have no libtest event |
 | Slow-test profile | `--profile` with runtime shares | none |
 | DX | `--init`, `manual`, `completion`, migration tools | `--doctor` only |
 
