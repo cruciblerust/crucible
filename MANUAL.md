@@ -624,6 +624,15 @@ the value, placed at `{options}` or last; an option with no template is not pass
 is the name the runner gives piped code, so a failure's line is found in its text. A runner
 that exits non-zero without reporting a failing test fails its step.
 
+### Starting and reading
+
+`cargo crucible --init` appends a starter table to the `Cargo.toml` in the current directory
+(D-053): `[package.metadata.crucible]`, or `[workspace.metadata.crucible]` for a virtual
+workspace, with a commented check to copy from. Everything above it is kept byte for byte,
+comments and layout with it. A table already there is left alone, and the command exits 1.
+
+`cargo crucible manual`, or `--manual`, prints this manual, built into the binary.
+
 ### Shell completion
 
 `--completion <bash|zsh|fish>` prints the tab-completion script for the shell (D-042), generated
@@ -734,6 +743,7 @@ The decisions live in `DESIGN.md`:
 - **D-050** — report formats, subscribers and progress views are process plugins; `extensions` lists them.
 - **D-051** — `--coverage-xml` writes PHPUnit's coverage XML; path coverage waits on the owner.
 - **D-052** — resuming a mutation run, measured and back with the owner.
+- **D-053** — `--init` writes a starter table; `manual` prints the manual.
 
 ## 10. Current limits and next decisions
 

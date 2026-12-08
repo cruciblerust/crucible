@@ -1191,3 +1191,16 @@ The owner, 2026-12-08: approved. PHP's `--init` and `manual`.
   workspace's, into `Cargo.toml`, keeping its comments and layout. It refuses, exit 1, when
   the table is already there.
 - `cargo crucible manual` (and `--manual`) prints MANUAL.md, built into the binary.
+- **Appended, not rewritten.** There is no TOML editor among the dependencies; the starter is
+  appended after the manifest's last byte, so nothing above it moves. Whether the table is there
+  is `cargo metadata`'s answer, so a dotted key or an inline table counts too. The starter is
+  the empty table and a commented check: a check that ran would fail where its tool is missing.
+  Not PHP's prompts: the entry asks for no question, and a Cargo project has no test or source
+  directory to ask for.
+- **The manual ships in the crate.** `crates/cargo-crucible/MANUAL.md` links to the root's, and
+  `cargo package` copies the file the link names.
+- ✓ Built: before it, `--init` was an unknown argument; after it, on a new package with a
+  trailing comment, `diff` shows only the appended lines, `cargo metadata` reads
+  `{"crucible": {}}`, a second `--init` exits 1, a virtual workspace gets its own table, the run
+  still passes; `cargo crucible manual` and `--manual` print MANUAL.md byte for byte, and the
+  packaged crate carries it, identical, and builds.

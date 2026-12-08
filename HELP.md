@@ -42,6 +42,9 @@ cargo crucible [OPTIONS] [FILTER]
 | `--jobs <N>` | Number of build jobs. |
 | `--doctor` | Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests. |
 | `--completion <bash\|zsh\|fish>` | Print the shell completion script and exit. |
+| `--init` | Append a starter `[package.metadata.crucible]` table, or the workspace's, to `Cargo.toml`; exit 1 when it is there. |
+| `--manual`, `manual` | Print this manual. |
+| `extensions [--key <name>] [--format human\|json]` | List every report format, subscriber, progress view, check and runner, and whether its program is found. |
 | `--watch` | Re-run when source files change. Ctrl-C stops it. |
 | `--no-tests` | Run only the checks; skip the test suite and doctests. Needs `--check` or a configured check. |
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |

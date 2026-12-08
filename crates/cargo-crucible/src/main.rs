@@ -11,6 +11,7 @@ mod events;
 #[cfg(test)]
 mod fixtures;
 mod framework;
+mod init;
 mod laravel;
 mod markdown;
 mod order;
@@ -128,6 +129,14 @@ struct Cli {
     /// Write the live event stream as `seq event key=value` lines to FILE.
     #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
     log_events_verbose: Option<PathBuf>,
+
+    /// Write a starter [package.metadata.crucible] table into Cargo.toml (D-053).
+    #[arg(long, exclusive = true)]
+    init: bool,
+
+    /// Print the manual; the same as `cargo crucible manual` (D-053).
+    #[arg(long, exclusive = true)]
+    manual: bool,
 
     /// Replace the progress output with TeamCity service messages (D-049).
     #[arg(long, conflicts_with_all = ["testdox", "watch", "list", "doctor"])]
@@ -532,6 +541,10 @@ fn main() {
 
 fn run() -> Result<()> {
     let args = normalize_args(std::env::args().collect());
+    if args.get(1).map(String::as_str) == Some("manual") && args.len() == 2 {
+        print!("{}", init::MANUAL);
+        return Ok(());
+    }
     if args.get(1).map(String::as_str) == Some("extensions") {
         let mut args = args;
         args.remove(1);
@@ -540,6 +553,15 @@ fn run() -> Result<()> {
     let cli = Cli::parse_from(args);
     let root = std::env::current_dir()?;
     let format = Format::from(cli.format);
+
+    if cli.manual {
+        print!("{}", init::MANUAL);
+        return Ok(());
+    }
+
+    if cli.init {
+        std::process::exit(run_init(&root)?);
+    }
 
     if let Some(shell) = cli.completion {
         print!("{}", completion::script(shell, &Cli::command()));
@@ -938,6 +960,38 @@ fn extension_entries(
         });
     }
     entries
+}
+
+/// `--init` (D-053): a starter table appended to the directory's Cargo.toml,
+/// the root package's or else the workspace's; exit 1 when it is there.
+fn run_init(root: &Path) -> Result<i32> {
+    let path = root.join("Cargo.toml");
+    if !path.is_file() {
+        anyhow::bail!("there is no Cargo.toml in {}", root.display());
+    }
+    let metadata = cargo_metadata::MetadataCommand::new()
+        .manifest_path(&path)
+        .no_deps()
+        .exec()
+        .context("could not read Cargo.toml")?;
+    let (table, name, existing) = match metadata.root_package() {
+        Some(package) => (init::Table::Package, "package", &package.metadata),
+        None => (
+            init::Table::Workspace,
+            "workspace",
+            &metadata.workspace_metadata,
+        ),
+    };
+    if existing.get("crucible").is_some() {
+        println!("A [{name}.metadata.crucible] table already exists in Cargo.toml.");
+        return Ok(1);
+    }
+    let manifest = std::fs::read_to_string(&path)
+        .with_context(|| format!("could not read {}", path.display()))?;
+    std::fs::write(&path, init::appended(&manifest, table))
+        .with_context(|| format!("could not write {}", path.display()))?;
+    println!("Created [{name}.metadata.crucible] in {}.", path.display());
+    Ok(0)
 }
 
 /// `cargo crucible extensions [--key NAME] [--format human|json]` (D-050).
