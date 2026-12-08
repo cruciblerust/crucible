@@ -14,7 +14,11 @@
   complexity and CRAP index, a statement row per measured line, `conditionals` from branch
   coverage. On Crucible's own workspace the document's elements equal llvm-cov's measured
   lines, 7131 of 7131, once functions not compiled for the target stopped being reported.
-- One hundred and sixty tests, fmt, clippy and the workspace suite are clean.
+- `--coverage-crap4j <file>` writes PHP Crucible's Crap4J document over the same methods
+  (D-040), with PHP's threshold of 30. On Crucible's own workspace it lists the same 492 methods,
+  complexities and CRAP indexes as the Clover document of the same run; the two print an index
+  on an exact half 0.01 apart, as PHP 8.5's own two writers do.
+- One hundred and sixty-three tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

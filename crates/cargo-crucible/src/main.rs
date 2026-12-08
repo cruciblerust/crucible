@@ -145,6 +145,10 @@ struct Cli {
     #[arg(long, value_name = "FILE")]
     coverage_openclover: Option<PathBuf>,
 
+    /// Write a Crap4J XML report to FILE; runs the coverage check (D-040).
+    #[arg(long, value_name = "FILE")]
+    coverage_crap4j: Option<PathBuf>,
+
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
     retries: Option<u32>,
@@ -1389,14 +1393,23 @@ fn wants_coverage(cli: &Cli) -> bool {
         || !clover_reports(cli).is_empty()
 }
 
-/// The Clover documents Crucible writes itself: (file, OpenClover framing) (D-039).
-fn clover_reports(cli: &Cli) -> Vec<(PathBuf, bool)> {
+/// A coverage document Crucible writes itself from llvm-cov's lines.
+#[derive(Clone, Copy)]
+enum Document {
+    Clover,
+    OpenClover,
+    Crap4j,
+}
+
+/// The coverage documents Crucible writes itself (D-039, D-040).
+fn clover_reports(cli: &Cli) -> Vec<(PathBuf, Document)> {
     [
-        (&cli.coverage_clover, false),
-        (&cli.coverage_openclover, true),
+        (&cli.coverage_clover, Document::Clover),
+        (&cli.coverage_openclover, Document::OpenClover),
+        (&cli.coverage_crap4j, Document::Crap4j),
     ]
     .into_iter()
-    .filter_map(|(path, open)| Some((path.clone()?, open)))
+    .filter_map(|(path, document)| Some((path.clone()?, document)))
     .collect()
 }
 
@@ -1423,11 +1436,12 @@ fn coverage_reports(cli: &Cli) -> Vec<Vec<String>> {
 /// The report files a coverage run writes: llvm-cov's own, and Crucible's Clover.
 struct CoverageReports {
     llvm_cov: Vec<Vec<String>>,
-    clover: Vec<(PathBuf, bool)>,
+    clover: Vec<(PathBuf, Document)>,
 }
 
-/// Write Crucible's Clover documents from the last instrumented run (D-039).
-fn write_clover(root: &Path, mode: &CoverageMode, clover: &[(PathBuf, bool)]) -> Result<()> {
+/// Write Crucible's own coverage documents from the last instrumented run
+/// (D-039, D-040).
+fn write_clover(root: &Path, mode: &CoverageMode, clover: &[(PathBuf, Document)]) -> Result<()> {
     let lcov = cargo_llvm_cov_report(root, mode, &["--lcov"])?;
     if !lcov.success() {
         anyhow::bail!("cargo llvm-cov report --lcov: {}", failure_detail(&lcov));
@@ -1441,12 +1455,19 @@ fn write_clover(root: &Path, mode: &CoverageMode, clover: &[(PathBuf, bool)]) ->
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or(0);
 
-    for (path, open) in clover {
+    for (path, document) in clover {
         let path = root.join(path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, clover::write(&files, timestamp, *open))?;
+        let text = match document {
+            Document::Clover => clover::write(&files, timestamp, false),
+            Document::OpenClover => clover::write(&files, timestamp, true),
+            Document::Crap4j => {
+                clover::write_crap4j(&files, &canonical.display().to_string(), timestamp)
+            }
+        };
+        std::fs::write(&path, text)?;
     }
 
     Ok(())
@@ -1953,7 +1974,11 @@ mod tests {
 
     #[test]
     fn a_clover_report_asks_for_coverage() {
-        for option in ["--coverage-clover", "--coverage-openclover"] {
+        for option in [
+            "--coverage-clover",
+            "--coverage-openclover",
+            "--coverage-crap4j",
+        ] {
             let cli = Cli::try_parse_from(["cargo-crucible", option, "out/clover.xml"])
                 .unwrap_or_else(|error| panic!("{option}: {error}"));
             assert!(wants_coverage(&cli), "{option}");

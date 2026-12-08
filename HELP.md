@@ -45,6 +45,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--coverage-lcov <file>` | Write llvm-cov's LCOV to `<file>`, the format most CI coverage services read; runs the coverage check. |
 | `--coverage-clover <file>` | Write a Clover XML report to `<file>`, built from llvm-cov's lines; runs the coverage check. |
 | `--coverage-openclover <file>` | Write an OpenClover XML report to `<file>`, built from llvm-cov's lines; runs the coverage check. |
+| `--coverage-crap4j <file>` | Write a Crap4J XML report (complexity against coverage) to `<file>`; runs the coverage check. |
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `--rules` | List the Laravel rules and what each reports. Reads no project. Supports `human`, `agent` and `json`. |
@@ -328,6 +329,11 @@ its path in the file (`Counter::bump`), covered when a line of it ran, with its 
 in Clover, its CRAP index; closures count toward the function they are in. Rust has no classes,
 so `classes` is 0. A function not compiled for this target has no measured line and is not
 reported. Branch counts fill `conditionals` under `--coverage-branch`.
+
+`--coverage-crap4j <file>` writes PHP Crucible's Crap4J document over the same methods (D-040):
+each with its CRAP index, complexity and coverage, and PHP's threshold of 30 for the crappy
+count and load. `className` is the path the function sits in (`Counter`, `tests`), empty at the
+top of a file. The timestamp is UTC.
 
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those

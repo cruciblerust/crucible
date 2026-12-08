@@ -698,3 +698,23 @@ its first Clover wrong for carrying statement lines only, so the method structur
   metrics are that package's own sums; PHP's writer repeats the project totals there.
 - `--coverage-clover <file>` and `--coverage-openclover <file>` ask for the coverage check. A
   source file outside the root, a dependency or the standard library, is not reported.
+
+### D-040: Crap4J is PHP Crucible's document, from the Clover methods
+
+`--coverage-crap4j <file>` writes PHP Crucible's Crap4J document from the same methods,
+complexity, line coverage and CRAP index the Clover report reads (D-039), so the two hold the
+same methods with the same numbers. A function llvm-cov did not measure is left out here too.
+Only the printing differs, as in PHP: its Clover prints with `sprintf('%.2F')`, its Crap4J
+rounds half up first, so an index on an exact half prints 0.01 apart. PHP 8.5 prints 26.125 as
+26.12 in Clover and 26.13 in Crap4J; on Crucible's own workspace 2 of 492 methods land there
+(complexity 11 and 3 at 50% coverage), and each document prints them as PHP's does.
+
+- Each method: `package` is the Cargo package, `className` the path the method sits in
+  (`Counter`, `tests`; empty for a function at the top of its file, since Rust has no class to
+  name), `methodName` its own name, `methodSignature` and `fullMethod` PHP's signature
+  (`bump()`, `private classifies()`), `crap` and `coverage` to two places, `complexity`.
+- PHP's threshold of 30: a method at or above it is crappy, its load is c·(1−cov)+c/30 rounded,
+  and the stats are PHP's: method count, crappy count, total load, total CRAP, crappy percent.
+- `project` is the root's path. The timestamp is `YYYY-MM-DD HH:MM:SS` in UTC; PHP writes the
+  server's local time, which std Rust cannot read without a dependency, and UTC is the zone
+  every other Crucible timestamp already uses.

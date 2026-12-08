@@ -320,6 +320,41 @@ pub fn crap(complexity: u64, coverage: f64) -> f64 {
     }
 }
 
+/// The methods llvm-cov measured, each with its line coverage in percent and
+/// whether a line of it ran. A function with no measured line was not compiled
+/// for this target (`#[cfg]`) and is not reported, as its lines are not (D-039).
+fn measured(source: &SourceFile) -> Vec<(Method, f64, bool)> {
+    methods(&source.source)
+        .into_iter()
+        .filter_map(|method| {
+            let span: Vec<u64> = (method.start..=method.end)
+                .filter_map(|line| source.lines.get(&line).copied())
+                .collect();
+            if span.is_empty() {
+                return None;
+            }
+            let executed = span.iter().filter(|hits| **hits > 0).count();
+            let coverage = 100.0 * executed as f64 / span.len() as f64;
+            Some((method, coverage, executed > 0))
+        })
+        .collect()
+}
+
+/// PHP's signature: visibility unless public, `static`, the name, `()`.
+fn signature(method: &Method, name: &str) -> String {
+    let mut signature = String::new();
+    if method.visibility != "public" {
+        signature.push_str(method.visibility);
+        signature.push(' ');
+    }
+    if method.is_static {
+        signature.push_str("static ");
+    }
+    signature.push_str(name);
+    signature.push_str("()");
+    signature
+}
+
 type Counts = BTreeMap<&'static str, u64>;
 
 const CLOVER_FILE: &[&str] = &[
@@ -394,34 +429,15 @@ fn file(source: &SourceFile, open: bool) -> (String, Counts) {
 
     let mut method_rows = BTreeMap::new();
 
-    for method in methods(&source.source) {
-        let span: Vec<u64> = (method.start..=method.end)
-            .filter_map(|line| source.lines.get(&line).copied())
-            .collect();
-        // Not compiled for this target (`#[cfg]`): llvm-cov measured none of
-        // it, and what llvm-cov does not measure is not reported (D-039).
-        if span.is_empty() {
-            continue;
-        }
-        let executed = span.iter().filter(|hits| **hits > 0).count();
-        let coverage = 100.0 * executed as f64 / span.len() as f64;
-        let covered = u64::from(executed > 0);
+    for (method, coverage, covered) in measured(source) {
+        let covered = u64::from(covered);
 
         *counts.entry("complexity").or_default() += method.complexity;
         *counts.entry("methods").or_default() += 1;
         *counts.entry("coveredmethods").or_default() += covered;
 
         let row = if open {
-            let mut signature = String::new();
-            if method.visibility != "public" {
-                signature.push_str(method.visibility);
-                signature.push(' ');
-            }
-            if method.is_static {
-                signature.push_str("static ");
-            }
-            signature.push_str(&method.name);
-            signature.push_str("()");
+            let signature = signature(&method, &method.name);
             format!(
                 "        <line num=\"{}\" type=\"method\" complexity=\"{}\" count=\"{covered}\" signature=\"{}\" visibility=\"{}\"/>\n",
                 method.start,
@@ -548,6 +564,72 @@ pub fn write(files: &[SourceFile], timestamp: u64, open: bool) -> String {
             metrics(&totals, &keys),
         )
     }
+}
+
+/// PHP Crucible's Crap4J document over the same methods (D-040).
+pub fn write_crap4j(files: &[SourceFile], project: &str, timestamp: u64) -> String {
+    const THRESHOLD: f64 = 30.0;
+    let mut sorted: Vec<&SourceFile> = files.iter().collect();
+    sorted.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let (mut count, mut crappy, mut total_crap, mut total_load) = (0u64, 0u64, 0.0, 0.0);
+    let mut rows = String::new();
+
+    for source in sorted {
+        for (method, coverage, _) in measured(source) {
+            let crap = crap(method.complexity, coverage);
+            let complexity = method.complexity as f64;
+            let load = if crap >= THRESHOLD {
+                crappy += 1;
+                complexity * (1.0 - coverage / 100.0) + complexity / THRESHOLD
+            } else {
+                0.0
+            };
+            count += 1;
+            total_crap += crap;
+            total_load += load;
+
+            let (class, name) = method
+                .name
+                .rsplit_once("::")
+                .unwrap_or(("", method.name.as_str()));
+            let signature = escape(&signature(&method, name));
+            rows.push_str(&format!(
+                "      <method>\n        <package>{}</package>\n        <className>{}</className>\n        <methodName>{}</methodName>\n        <methodSignature>{signature}</methodSignature>\n        <fullMethod>{signature}</fullMethod>\n        <crap>{}</crap>\n        <complexity>{}</complexity>\n        <coverage>{}</coverage>\n        <crapLoad>{}</crapLoad>\n      </method>\n",
+                escape(&source.package),
+                escape(class),
+                escape(name),
+                two_places(crap),
+                method.complexity,
+                two_places(coverage),
+                load.round() as u64,
+            ));
+        }
+    }
+
+    let percent = if count == 0 {
+        0.0
+    } else {
+        100.0 * crappy as f64 / count as f64
+    };
+    let (year, month, day) = crate::events::civil((timestamp / 86_400) as i64);
+    let of_day = timestamp % 86_400;
+
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<crap_result>\n  <project>{}</project>\n  <timestamp>{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}</timestamp>\n  <stats>\n    <name>Method Crap Stats</name>\n    <methodCount>{count}</methodCount>\n    <crapMethodCount>{crappy}</crapMethodCount>\n    <crapLoad>{}</crapLoad>\n    <totalCrap>{}</totalCrap>\n    <crapMethodPercent>{}</crapMethodPercent>\n  </stats>\n  <methods>\n{rows}  </methods>\n</crap_result>\n",
+        escape(project),
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60,
+        total_load.round() as u64,
+        two_places(total_crap),
+        two_places(percent),
+    )
+}
+
+/// PHP's `sprintf('%01.2F', round($value, 2))`.
+fn two_places(value: f64) -> String {
+    format!("{:.2}", (value * 100.0).round() / 100.0)
 }
 
 #[cfg(test)]
@@ -783,6 +865,97 @@ impl Unit {
             document.contains(r#"elements="3" coveredelements="3""#),
             "{document}"
         );
+    }
+
+    #[test]
+    fn the_crap4j_document_is_phps() {
+        let method = |package: &str,
+                      class: &str,
+                      name: &str,
+                      signature: &str,
+                      crap: &str,
+                      complexity: u64,
+                      coverage: &str| {
+            format!(
+                "      <method>\n        <package>{package}</package>\n        <className>{class}</className>\n        <methodName>{name}</methodName>\n        <methodSignature>{signature}</methodSignature>\n        <fullMethod>{signature}</fullMethod>\n        <crap>{crap}</crap>\n        <complexity>{complexity}</complexity>\n        <coverage>{coverage}</coverage>\n        <crapLoad>0</crapLoad>\n      </method>\n"
+            )
+        };
+        let methods = [
+            method("clo", "", "classify", "classify()", "3.03", 3, "85.71"),
+            method("clo", "Counter", "bump", "bump()", "1.00", 1, "100.00"),
+            method("clo", "Counter", "reset", "reset()", "2.00", 1, "0.00"),
+            method("clo", "", "largest", "largest()", "3.00", 3, "100.00"),
+            method(
+                "clo",
+                "",
+                "unused_generic",
+                "unused_generic()",
+                "2.00",
+                1,
+                "0.00",
+            ),
+            method(
+                "clo",
+                "tests",
+                "classifies",
+                "private classifies()",
+                "1.00",
+                1,
+                "100.00",
+            ),
+            method(
+                "clo",
+                "tests",
+                "bumps",
+                "private bumps()",
+                "1.00",
+                1,
+                "100.00",
+            ),
+        ]
+        .concat();
+        let expected = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<crap_result>\n  <project>/work/clo</project>\n  <timestamp>2026-12-08 10:00:00</timestamp>\n  <stats>\n    <name>Method Crap Stats</name>\n    <methodCount>7</methodCount>\n    <crapMethodCount>0</crapMethodCount>\n    <crapLoad>0</crapLoad>\n    <totalCrap>13.03</totalCrap>\n    <crapMethodPercent>0.00</crapMethodPercent>\n  </stats>\n  <methods>\n{methods}  </methods>\n</crap_result>\n"
+        );
+
+        assert_eq!(
+            expected,
+            write_crap4j(&[fixture()], "/work/clo", 1_796_724_000)
+        );
+    }
+
+    #[test]
+    fn a_method_at_the_threshold_is_crappy_and_carries_a_load() {
+        // Complexity 5 and never run: c²+c = 30, PHP's threshold.
+        let source = "fn tangled(a: bool, b: bool, c: bool, d: bool) {\n    if a {}\n    if b {}\n    if c {}\n    if d {}\n}\n";
+        let file = SourceFile {
+            path: "/work/lib.rs".to_string(),
+            package: "work".to_string(),
+            source: source.to_string(),
+            lines: (1..=6).map(|line| (line, 0)).collect(),
+            branches: (0, 0),
+        };
+
+        let document = write_crap4j(&[file], "/work", 0);
+
+        for expected in [
+            "<timestamp>1970-01-01 00:00:00</timestamp>",
+            "<crapMethodCount>1</crapMethodCount>",
+            // 5·(1−0) + 5/30 rounds to 5.
+            "<crapLoad>5</crapLoad>\n    <totalCrap>30.00</totalCrap>",
+            "<crapMethodPercent>100.00</crapMethodPercent>",
+            "<crap>30.00</crap>\n        <complexity>5</complexity>\n        <coverage>0.00</coverage>\n        <crapLoad>5</crapLoad>",
+        ] {
+            assert!(document.contains(expected), "{expected}\n{document}");
+        }
+    }
+
+    #[test]
+    fn an_exact_half_prints_as_each_of_phps_documents_does() {
+        // PHP 8.5: sprintf('%.2F', 26.125) is 26.12; sprintf('%01.2F', round(26.125, 2)) is 26.13.
+        assert_eq!(26.125, crap(11, 50.0));
+        assert_eq!("26.12", format!("{:.2}", crap(11, 50.0)));
+        assert_eq!("26.13", two_places(crap(11, 50.0)));
     }
 
     #[test]

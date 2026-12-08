@@ -215,6 +215,11 @@ in Clover, its CRAP index; closures count toward the function they are in. Rust 
 so `classes` is 0. A function not compiled for this target has no measured line and is not
 reported. Branch counts fill `conditionals` under `--coverage-branch`.
 
+`--coverage-crap4j <file>` writes PHP Crucible's Crap4J document over the same methods (D-040):
+each with its CRAP index, complexity and coverage, and PHP's threshold of 30 for the crappy
+count and load. `className` is the path the function sits in (`Counter`, `tests`), empty at the
+top of a file. The timestamp is UTC.
+
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those
 plus missed), as `score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)`. A missed

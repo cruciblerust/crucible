@@ -31,7 +31,7 @@ PHP has these; Rust has no decision either way:
 | Selection ergonomics | suites, groups, test ids, file lists, `--todos` | package selectors, one Cargo/nextest filter and `--exclude-filter` |
 | Test listing | `--list-tests-json` with each test's id, file and line; `path:line` runs one test (PHP D-201) | `--list` prints names only |
 | Ordering, flakiness | `--order-by`, random seed, `--repeat`, flakes, duration/defect history | nextest retries and shards only |
-| Coverage depth | built-in line/branch/path coverage, thresholds, Clover/Cobertura/HTML/XML/text | `cargo llvm-cov` as a check: line and branch totals, `--min`, Cobertura/HTML/text/LCOV, Clover and OpenClover with methods, complexity and CRAP; no path coverage |
+| Coverage depth | built-in line/branch/path coverage, thresholds, Clover/Cobertura/HTML/XML/text | `cargo llvm-cov` as a check: line and branch totals, `--min`, Cobertura/HTML/text/LCOV, Clover, OpenClover and Crap4J with methods, complexity and CRAP; no path coverage |
 | Mutation depth | `mutate`, mutation index, score over covered mutants, resume | `cargo mutants --workspace` after coverage: PHP's score and verdict, `--changed` via `--in-diff`; no resume |
 | Report depth | JSON, SARIF, Markdown, PDF, JUnit, OTR, testdox, TeamCity | human, agent, JSON, Markdown, JUnit, SARIF, NDJSON, PDF |
 | Reproducible output | `--reproducible`, `SOURCE_DATE_EPOCH`, durations omitted | deterministic PDF only; no global switch |
