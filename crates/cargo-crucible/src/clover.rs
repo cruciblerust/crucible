@@ -447,12 +447,12 @@ fn file(source: &SourceFile, open: bool) -> (String, Counts) {
             )
         } else {
             format!(
-                "        <line num=\"{}\" type=\"method\" name=\"{}\" visibility=\"{}\" complexity=\"{}\" crap=\"{:.2}\" count=\"{covered}\"/>\n",
+                "        <line num=\"{}\" type=\"method\" name=\"{}\" visibility=\"{}\" complexity=\"{}\" crap=\"{}\" count=\"{covered}\"/>\n",
                 method.start,
                 escape(&method.name),
                 method.visibility,
                 method.complexity,
-                crap(method.complexity, coverage),
+                two_places(crap(method.complexity, coverage)),
             )
         };
         method_rows.entry(method.start).or_insert(row);
@@ -627,7 +627,7 @@ pub fn write_crap4j(files: &[SourceFile], project: &str, timestamp: u64) -> Stri
     )
 }
 
-/// PHP's `sprintf('%01.2F', round($value, 2))`.
+/// Two places, a half rounded up: PHP's `round($value, 2)`, for every printed index (D-040).
 fn two_places(value: f64) -> String {
     format!("{:.2}", (value * 100.0).round() / 100.0)
 }
@@ -951,11 +951,25 @@ impl Unit {
     }
 
     #[test]
-    fn an_exact_half_prints_as_each_of_phps_documents_does() {
-        // PHP 8.5: sprintf('%.2F', 26.125) is 26.12; sprintf('%01.2F', round(26.125, 2)) is 26.13.
-        assert_eq!(26.125, crap(11, 50.0));
-        assert_eq!("26.12", format!("{:.2}", crap(11, 50.0)));
-        assert_eq!("26.13", two_places(crap(11, 50.0)));
+    fn both_documents_print_a_method_with_the_same_crap_index() {
+        // Complexity 11 at 50% line coverage: CRAP is exactly 26.125.
+        let source = format!("fn f(a: bool) {{\n{}}}\n", "    if a {}\n".repeat(10));
+        let file = SourceFile {
+            path: "/work/lib.rs".to_string(),
+            package: "work".to_string(),
+            source,
+            lines: (1..=12).map(|line| (line, u64::from(line <= 6))).collect(),
+            branches: (0, 0),
+        };
+
+        let clover = write(std::slice::from_ref(&file), 0, false);
+        let crap4j = write_crap4j(&[file], "/work", 0);
+
+        assert!(crap4j.contains("<crap>26.13</crap>"), "{crap4j}");
+        assert!(
+            clover.contains(r#"complexity="11" crap="26.13""#),
+            "{clover}"
+        );
     }
 
     #[test]

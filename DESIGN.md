@@ -704,10 +704,11 @@ its first Clover wrong for carrying statement lines only, so the method structur
 `--coverage-crap4j <file>` writes PHP Crucible's Crap4J document from the same methods,
 complexity, line coverage and CRAP index the Clover report reads (D-039), so the two hold the
 same methods with the same numbers. A function llvm-cov did not measure is left out here too.
-Only the printing differs, as in PHP: its Clover prints with `sprintf('%.2F')`, its Crap4J
-rounds half up first, so an index on an exact half prints 0.01 apart. PHP 8.5 prints 26.125 as
-26.12 in Clover and 26.13 in Crap4J; on Crucible's own workspace 2 of 492 methods land there
-(complexity 11 and 3 at 50% coverage), and each document prints them as PHP's does.
+Both print an index the same way, to two places with a half rounded up (PHP's `round($v, 2)`).
+PHP itself does not: its Clover prints with `sprintf('%.2F')`, which PHP 8.5 rounds 26.125 down
+to 26.12, while its Crap4J prints 26.13. That is PHP disagreeing with itself, not a format
+rule, so Crucible does not copy it: on Crucible's own workspace 2 of 492 methods sat on an exact
+half (complexity 11 and 3 at 50% coverage) and printed 0.01 apart until both used one rule.
 
 - Each method: `package` is the Cargo package, `className` the path the method sits in
   (`Counter`, `tests`; empty for a function at the top of its file, since Rust has no class to
