@@ -116,6 +116,10 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
     stop_on_failure: bool,
 
+    /// Fail the run when a test passed only on retry; needs cargo nextest's retries.
+    #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
+    fail_on_flaky: bool,
+
     /// Fail the run when it ran no test.
     #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
     fail_on_empty_test_suite: bool,
@@ -186,7 +190,7 @@ struct Cli {
 }
 
 /// `--rules` and `--explain` read no project and run nothing (D-031).
-const RULE_MODE_CONFLICTS: [&str; 19] = [
+const RULE_MODE_CONFLICTS: [&str; 20] = [
     "doctor",
     "watch",
     "no_tests",
@@ -197,6 +201,7 @@ const RULE_MODE_CONFLICTS: [&str; 19] = [
     "exclude_filter",
     "fail_on_empty_test_suite",
     "stop_on_failure",
+    "fail_on_flaky",
     "jobs",
     "changed",
     "related",
@@ -752,12 +757,14 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     let mut tests_count = None;
     let mut doctests_count = Some(0);
     let mut tests_failed = true;
+    let mut flaky = None;
 
     match test_output {
         Ok(output) => {
             let duration = started.elapsed().as_millis();
             tests_count = tests_ran(executor, &output);
             tests_failed = !output.success();
+            flaky = flaky_count(executor, &output);
             let step = if output.success() {
                 Step::passed("tests", output.exit_code, duration)
             } else {
@@ -823,6 +830,44 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     if let Some(step) = empty_suite_step(cli.fail_on_empty_test_suite, ran) {
         record(report, progress, step);
     }
+
+    if let Some(step) = flaky_step(cli.fail_on_flaky, flaky) {
+        record(report, progress, step);
+    }
+}
+
+/// Tests that passed only on retry, from nextest's `Summary` line; cargo has
+/// no retries (D-033).
+fn flaky_count(executor: Executor, output: &CommandOutput) -> Option<usize> {
+    if executor != Executor::Nextest {
+        return None;
+    }
+
+    // `Summary [...] 3 tests run: 3 passed (1 slow, 1 flaky), 1 failed`
+    let line = output
+        .stderr
+        .lines()
+        .find(|line| line.trim_start().starts_with("Summary ["))?;
+    let flaky = line
+        .split(['(', ')', ','])
+        .filter_map(|part| part.trim().strip_suffix(" flaky"))
+        .find_map(|count| count.parse().ok())
+        .unwrap_or(0);
+
+    Some(flaky)
+}
+
+/// The `flaky` step when the option is on and a test passed only on retry.
+fn flaky_step(fail_on_flaky: bool, flaky: Option<usize>) -> Option<Step> {
+    let flaky = flaky.filter(|flaky| fail_on_flaky && *flaky > 0)?;
+    let tests = if flaky == 1 { "test" } else { "tests" };
+
+    Some(Step::failed(
+        "flaky",
+        None,
+        format!("{flaky} {tests} passed only on retry (--fail-on-flaky)"),
+        0,
+    ))
 }
 
 /// Passed plus failed tests in the tests step's output; `None` when the
@@ -1363,6 +1408,41 @@ mod tests {
     }
 
     #[test]
+    fn nextest_counts_the_flaky_tests_in_its_summary() {
+        // `2 passed (1 flaky)`, exit 0; `3 passed (1 slow, 1 flaky), 1 failed`; `2 passed (1 slow)`
+        for (capture, flaky) in [
+            (include_str!("../tests/fixtures/nextest/flaky.txt"), 1),
+            (include_str!("../tests/fixtures/nextest/retries.txt"), 1),
+            (include_str!("../tests/fixtures/nextest/default.txt"), 0),
+        ] {
+            let output = finished(0, "", capture);
+            assert_eq!(Some(flaky), flaky_count(Executor::Nextest, &output));
+        }
+
+        let cargo = finished(
+            0,
+            include_str!("../tests/fixtures/cargo/one-passed.txt"),
+            "",
+        );
+        assert_eq!(None, flaky_count(Executor::Cargo, &cargo));
+    }
+
+    #[test]
+    fn a_flaky_run_fails_only_with_the_option() {
+        let step = flaky_step(true, Some(1)).expect("a step");
+        assert_eq!("flaky", step.name);
+        assert_eq!(report::Outcome::Failed, step.outcome);
+        assert_eq!(
+            Some("1 test passed only on retry (--fail-on-flaky)"),
+            step.detail.as_deref()
+        );
+
+        assert!(flaky_step(false, Some(1)).is_none());
+        assert!(flaky_step(true, Some(0)).is_none());
+        assert!(flaky_step(true, None).is_none());
+    }
+
+    #[test]
     fn stop_on_failure_skips_the_doctests_after_a_failure() {
         assert!(!runs_doctests(true, true));
         assert!(runs_doctests(true, false));
@@ -1371,7 +1451,11 @@ mod tests {
 
     #[test]
     fn the_exit_policy_options_describe_a_test_run() {
-        for option in ["--fail-on-empty-test-suite", "--stop-on-failure"] {
+        for option in [
+            "--fail-on-empty-test-suite",
+            "--stop-on-failure",
+            "--fail-on-flaky",
+        ] {
             assert!(
                 Cli::try_parse_from(["cargo-crucible", option]).is_ok(),
                 "{option}"

@@ -294,6 +294,7 @@ something else (D-033):
 | Option | Adds a failed step when |
 |---|---|
 | `--fail-on-empty-test-suite` | the tests and doctests together ran no test (`empty-test-suite`) |
+| `--fail-on-flaky` | a test passed only on retry (`flaky`); only nextest retries, and a flaky run exits 0 |
 
 An ignored test is not a test that ran. Libtest has no risky, incomplete, deprecation, notice or
 warning outcome, so PHP's options for those have no Rust counterpart.

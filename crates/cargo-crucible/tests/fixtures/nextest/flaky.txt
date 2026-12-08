@@ -1,0 +1,26 @@
+ Nextest run ID a2de5af1-7214-43ae-a90a-a86f51b8c581 with nextest profile: default
+    Starting 2 tests across 1 binary (10 tests skipped)
+        PASS [   0.016s] (1/2) nx tests::passes
+  TRY 1 FAIL [   0.017s] (───) nx tests::flaky
+  stdout ───
+
+    running 1 test
+    test tests::flaky ... FAILED
+
+    failures:
+
+    failures:
+        tests::flaky
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::flaky' (789583) panicked at src/lib.rs:16:9:
+    first attempt fails
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 PASS [   0.017s] (2/2) nx tests::flaky
+────────────
+     Summary [   0.038s] 2 tests run: 2 passed (1 flaky), 10 skipped
+   FLAKY 2/3 [   0.017s] (2/2) nx tests::flaky

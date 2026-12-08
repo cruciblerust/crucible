@@ -11,7 +11,9 @@
   `--no-fail-fast`, as cargo always did. `--stop-on-failure` stops at the first failure at the
   runner's granularity: nextest's `--fail-fast` between tests, cargo after the failing test
   binary; the doctests are skipped on both.
-- One hundred and twenty-four tests, fmt, clippy and the workspace suite are clean.
+- `--fail-on-flaky` fails the run with a `flaky` step when a test passed only on retry. A flaky
+  nextest run exits 0; the count is its `Summary` line (`2 passed (1 flaky)`).
+- One hundred and twenty-six tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07
