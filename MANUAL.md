@@ -183,8 +183,14 @@ Runs through Crucible's executor and through nextest keep each test's last eight
 last duration in `target/crucible/history.json`. A test that passed only on a retry is listed
 in a `flaky` step with the runs it has been flaky in; `--fail-on-flaky` makes that step fail.
 
+`--profile` lists the ten slowest tests in a `profile` step, each with its time and its share of
+all the tests' time; a retried test counts every attempt, an ignored one is left out, and a run
+with no time prints none. Libtest gives no test's time on stable, so without nextest the run
+goes through Crucible's executor, and the executor line says `profile`.
+
 | Option | Meaning |
 |---|---|
+| `--profile` | List the ten slowest tests in a `profile` step, each with its time and its share of all the tests' time. Uses nextest's times, or runs through Crucible's executor when the run would use cargo. |
 | `--order-by <order>` | `default`, `reverse`, `random`, `defects`, `duration` or `size`. Any but `default` runs each test alone through Crucible's executor. |
 | `--random-order-seed <N>` | The seed for `--order-by random`, so an order can be replayed. A random run prints its seed in the executor line. |
 | `--repeat <N>` | Run every selected test N times, pass or fail, through Crucible's executor. |
@@ -659,6 +665,7 @@ The decisions live in `DESIGN.md`:
 - **D-045** — a test carries its file and line; the listing speaks JSON; a line runs its test.
 - **D-046** — suites, groups, test ids, file lists and `--todos` select.
 - **D-047** — Crucible owns the order, the repeat and the history.
+- **D-048** — `--profile` lists the slowest tests with their share of the run.
 
 ## 10. Current limits and next decisions
 

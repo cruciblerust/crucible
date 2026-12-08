@@ -1078,6 +1078,13 @@ The owner, 2026-12-08: approved. PHP D-087.
   (`PASS [0.317s] probe tests::slow`), and libtest's `--report-time` refuses stable. So the
   duration is nextest's, or D-047's executor's own clock. Under the libtest executor,
   `--profile` runs through D-047's executor, and says so.
+- **A step, as `flaky` is.** The list is a passing `profile` step, so every format carries it.
+  An ignored test ran nothing and is left out.
+- ✓ Built: before it, `--profile` was an unknown argument; after it, on the probe package, the
+  0.3 s test heads the list at 97.7% under nextest and 99.4% under Crucible's executor, whose
+  executor line reads `crucible (order=default, profile)`, the ignored tests left out;
+  `--profile=10` is refused; on Crucible's own suite it names the event-stream test, 0.486 s,
+  9.1%.
 
 ### D-049: TeamCity, testdox and the OTR log are readers of the same events
 

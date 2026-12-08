@@ -10,5 +10,4 @@ a decision entry in DESIGN.md.
 | Coverage | path coverage; the XML report |
 | Mutation | resume an interrupted run |
 | Reports | OTR, testdox, TeamCity |
-| Slow tests | `--profile` with each test's share of the run time |
 | DX | `--init`; a `manual` command |

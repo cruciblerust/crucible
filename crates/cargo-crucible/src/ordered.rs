@@ -97,6 +97,28 @@ pub struct Ran {
     pub outcome: crate::order::Kept,
     pub seconds: f64,
     pub flaky: bool,
+    /// Every try's time: a retried test cost each attempt (D-048).
+    pub spent: f64,
+}
+
+/// The slowest tests, at most `limit`, each with its time and its share of
+/// all the tests' time (D-048); `None` for a run with no time.
+pub fn profile(spent: &[(String, f64)], limit: usize) -> Option<String> {
+    let total: f64 = spent.iter().map(|(_, seconds)| seconds).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut slowest = spent.to_vec();
+    slowest.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Some(
+        slowest
+            .iter()
+            .take(limit)
+            .map(|(id, seconds)| {
+                format!("{seconds:.3}s  {:>4.1}%  {id}\n", seconds / total * 100.0)
+            })
+            .collect(),
+    )
 }
 
 /// Each test's last result in nextest's output, a pass after a failed try
@@ -147,9 +169,13 @@ pub fn nextest_results(stderr: &str) -> Vec<Ran> {
             outcome,
             seconds,
             flaky: retried && outcome == Kept::Passed,
+            spent: seconds,
         };
         match results.iter_mut().find(|known| known.id == ran.id) {
-            Some(known) => *known = ran,
+            Some(known) => {
+                let spent = known.spent + ran.spent;
+                *known = Ran { spent, ..ran };
+            }
             None => results.push(ran),
         }
     }
@@ -235,36 +261,46 @@ mod tests {
      Summary [   0.011s] 3 tests run: 2 passed (1 flaky), 1 failed, 1 skipped
    FLAKY 2/3 [   0.004s] (2/4) probe::flaky sometimes
 ";
+        let ran = |id: &str, outcome, seconds, flaky, spent| Ran {
+            id: id.to_string(),
+            outcome,
+            seconds,
+            flaky,
+            spent,
+        };
 
         assert_eq!(
             vec![
-                Ran {
-                    id: "probe/lib::tests::quick".to_string(),
-                    outcome: Kept::Passed,
-                    seconds: 0.016,
-                    flaky: false
-                },
-                Ran {
-                    id: "probe/test:flaky::sometimes".to_string(),
-                    outcome: Kept::Passed,
-                    seconds: 0.004,
-                    flaky: true
-                },
-                Ran {
-                    id: "probe/test:api::posts".to_string(),
-                    outcome: Kept::Failed,
-                    seconds: 1.25,
-                    flaky: false
-                },
-                Ran {
-                    id: "probe/lib::tests::later".to_string(),
-                    outcome: Kept::Skipped,
-                    seconds: 0.0,
-                    flaky: false
-                },
+                ran("probe/lib::tests::quick", Kept::Passed, 0.016, false, 0.016),
+                ran(
+                    "probe/test:flaky::sometimes",
+                    Kept::Passed,
+                    0.004,
+                    true,
+                    0.005 + 0.004
+                ),
+                ran("probe/test:api::posts", Kept::Failed, 1.25, false, 1.25),
+                ran("probe/lib::tests::later", Kept::Skipped, 0.0, false, 0.0),
             ],
             nextest_results(stderr)
         );
+    }
+
+    #[test]
+    fn the_profile_lists_the_slowest_with_their_share() {
+        let spent = (1..=12)
+            .map(|n| (format!("app/lib::t{n:02}"), n as f64 / 10.0))
+            .collect::<Vec<_>>();
+
+        let listed = profile(&spent, 10).expect("a profile");
+        let lines = listed.lines().collect::<Vec<_>>();
+        // 7.8 s in all: t12 is 1.2 s, 15.4%.
+        assert_eq!(10, lines.len());
+        assert_eq!("1.200s  15.4%  app/lib::t12", lines[0]);
+        assert_eq!("0.300s   3.8%  app/lib::t03", lines[9]);
+
+        assert_eq!(None, profile(&[], 10));
+        assert_eq!(None, profile(&[("app/lib::a".to_string(), 0.0)], 10));
     }
 
     #[test]

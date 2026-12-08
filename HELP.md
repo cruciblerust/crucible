@@ -52,6 +52,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `--list-tests-json` | List the selected tests as one JSON document, `{"version":1,"tests":[{"id","file","name","line"}]}`. |
+| `--profile` | List the ten slowest tests in a `profile` step, each with its time and its share of all the tests' time. Uses nextest's times, or runs through Crucible's executor when the run would use cargo. |
 | `--order-by <order>` | `default`, `reverse`, `random`, `defects`, `duration` or `size`. Any but `default` runs each test alone through Crucible's executor. |
 | `--random-order-seed <N>` | The seed for `--order-by random`, so an order can be replayed. A random run prints its seed in the executor line. |
 | `--repeat <N>` | Run every selected test N times, pass or fail, through Crucible's executor. |
@@ -607,6 +608,11 @@ recently (failed 5, skipped 1, each run further back counting half, ties to the 
 Runs through Crucible's executor and through nextest keep each test's last eight outcomes and
 last duration in `target/crucible/history.json`. A test that passed only on a retry is listed
 in a `flaky` step with the runs it has been flaky in; `--fail-on-flaky` makes that step fail.
+
+`--profile` lists the ten slowest tests in a `profile` step, each with its time and its share of
+all the tests' time; a retried test counts every attempt, an ignored one is left out, and a run
+with no time prints none. Libtest gives no test's time on stable, so without nextest the run
+goes through Crucible's executor, and the executor line says `profile`.
 
 ## Listing
 

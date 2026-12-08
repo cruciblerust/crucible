@@ -261,6 +261,10 @@ struct Cli {
     #[arg(long, value_enum, value_name = "ORDER", default_value_t = order::OrderBy::Default)]
     order_by: order::OrderBy,
 
+    /// List the slowest tests, each with its share of the tests' time (D-048).
+    #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
+    profile: bool,
+
     /// The seed for --order-by random, so an order can be replayed.
     #[arg(long, value_name = "N")]
     random_order_seed: Option<u64>,
@@ -1193,6 +1197,16 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         }
     };
 
+    // Libtest gives no test's time on stable: a profile without nextest runs
+    // through Crucible's executor (D-048).
+    let executor = executor.map(|executor| {
+        if cli.profile && executor == Executor::Cargo && cli.shard.is_none() {
+            Executor::Crucible
+        } else {
+            executor
+        }
+    });
+
     if let Some(executor) = executor {
         if executor == Executor::Cargo && (cli.retries.is_some() || cli.shard.is_some()) {
             anyhow::bail!(
@@ -1218,6 +1232,9 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             }
             if let Some(retries) = cli.retries {
                 parts.push(format!("retries={retries}"));
+            }
+            if cli.profile {
+                parts.push("profile".to_string());
             }
             label = format!("crucible ({})", parts.join(", "));
         }
@@ -1440,7 +1457,7 @@ fn record(report: &mut Report, progress: &Progress, step: Step) {
 
 /// Each test alone, in the order asked for, `--repeat` times, retried up to
 /// `--retries` (D-047). The output is the runs' libtest output, one after
-/// another, and the ids of the tests that passed only on a retry.
+/// another, the tests that passed only on a retry, and each run's time.
 fn run_ordered(
     cli: &Cli,
     root: &Path,
@@ -1448,7 +1465,7 @@ fn run_ordered(
     tests: Vec<catalog::Test>,
     seed: u64,
     options: TestOptions<'_>,
-) -> Result<(CommandOutput, Vec<String>)> {
+) -> Result<OrderedRun> {
     let metadata = command::run(
         root,
         "cargo",
@@ -1509,6 +1526,7 @@ fn run_ordered(
         stderr: String::new(),
     };
     let mut flaky = Vec::new();
+    let mut spent = Vec::new();
 
     'tests: for test in &tests {
         let Some(executable) = &test.executable else {
@@ -1537,6 +1555,7 @@ fn run_ordered(
 
         for _ in 0..cli.repeat.unwrap_or(1) {
             let mut attempt = 0;
+            let mut attempts = 0.0;
             let (ran, outcome, seconds) = loop {
                 let started = Instant::now();
                 let ran = command::run_with_env(
@@ -1546,6 +1565,7 @@ fn run_ordered(
                     &env,
                 )?;
                 let seconds = started.elapsed().as_secs_f64();
+                attempts += seconds;
                 let outcome =
                     if libtest_count(&ran.stdout, &["failed"]).unwrap_or(0) > 0 || !ran.success() {
                         order::Kept::Failed
@@ -1561,6 +1581,10 @@ fn run_ordered(
                 break (ran, outcome, seconds);
             };
             let passed_on_retry = attempt > 0 && outcome == order::Kept::Passed;
+            // An ignored test ran nothing; the profile lists what ran (D-048).
+            if outcome != order::Kept::Skipped {
+                spent.push((test.id(), attempts));
+            }
             if passed_on_retry {
                 flaky.push(test.id());
             }
@@ -1585,7 +1609,21 @@ fn run_ordered(
     }
 
     history.save(root)?;
-    Ok((output, flaky))
+    Ok(OrderedRun {
+        output,
+        flaky,
+        spent,
+    })
+}
+
+/// What Crucible's executor ran (D-047, D-048).
+struct OrderedRun {
+    /// The runs' libtest output, one after another.
+    output: CommandOutput,
+    /// The tests that passed only on a retry.
+    flaky: Vec<String>,
+    /// Each run's time, every attempt counted.
+    spent: Vec<(String, f64)>,
 }
 
 /// The groups a selection by id runs, one per package and target (D-045).
@@ -1704,6 +1742,7 @@ fn run_tests(
     };
     let mut ordered_flaky = None;
     let mut flaky_ids: Vec<String> = Vec::new();
+    let mut spent: Vec<(String, f64)> = Vec::new();
     let test_output = if executor == Executor::Crucible {
         let tests = match selected {
             Some(tests) => Ok(tests.to_vec()),
@@ -1711,10 +1750,11 @@ fn run_tests(
         };
         tests
             .and_then(|tests| run_ordered(cli, root, progress, tests, seed, options))
-            .map(|(output, flaky)| {
-                ordered_flaky = Some(flaky.len());
-                flaky_ids = flaky;
-                output
+            .map(|run| {
+                ordered_flaky = Some(run.flaky.len());
+                flaky_ids = run.flaky;
+                spent = run.spent;
+                run.output
             })
     } else if selected.is_some() {
         let mut outputs = Vec::new();
@@ -1787,6 +1827,9 @@ fn run_tests(
                 let mut history = order::History::load(root);
                 for ran in ordered::nextest_results(&output.stderr) {
                     history.record(&ran.id, ran.outcome, ran.seconds, ran.flaky);
+                    if ran.outcome != order::Kept::Skipped {
+                        spent.push((ran.id.clone(), ran.spent));
+                    }
                     if ran.flaky {
                         flaky_ids.push(ran.id);
                     }
@@ -1962,6 +2005,14 @@ fn run_tests(
     let policy = FailOn::from_cli(cli);
 
     if let Some(step) = empty_suite_step(policy.empty_test_suite, ran) {
+        record(report, progress, step);
+    }
+
+    if cli.profile
+        && let Some(slowest) = ordered::profile(&spent, 10)
+    {
+        let mut step = Step::passed("profile", None, 0);
+        step.detail = Some(slowest.trim_end().to_string());
         record(report, progress, step);
     }
 
