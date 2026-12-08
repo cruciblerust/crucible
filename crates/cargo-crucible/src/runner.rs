@@ -44,18 +44,16 @@ pub fn cargo_test_args(packages: &[String], options: TestOptions<'_>) -> Vec<Str
         args.push(package.clone());
     }
 
-    if let Some(filter) = options.filter {
-        args.push(filter.to_string());
-    }
-
     args.extend(libtest_args(options));
     args
 }
 
-/// What cargo passes to libtest after `--`: the exclusions (D-032), then
-/// the thread count (D-027).
+/// What cargo passes to libtest after `--`: the filter, the exclusions
+/// (D-032), then the thread count (D-027). The filter goes after `--`
+/// because cargo 1.100 runs no doctests for a filter before it.
 fn libtest_args(options: TestOptions<'_>) -> Vec<String> {
-    let mut args = skip_args(options.skip);
+    let mut args: Vec<String> = options.filter.map(str::to_string).into_iter().collect();
+    args.extend(skip_args(options.skip));
 
     if let Some(threads) = options.test_threads {
         args.push(format!("--test-threads={threads}"));
@@ -485,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn cargo_test_args_put_threads_after_the_filter() {
+    fn cargo_test_args_give_the_filter_to_libtest_so_doctests_are_selected_too() {
         let args = cargo_test_args(
             &["cart".to_string()],
             TestOptions {
@@ -504,8 +502,8 @@ mod tests {
                 "4",
                 "-p",
                 "cart",
-                "adds",
                 "--",
+                "adds",
                 "--test-threads=1",
             ],
             args
@@ -529,8 +527,8 @@ mod tests {
                 "--no-fail-fast",
                 "-p",
                 "nx",
-                "tests",
                 "--",
+                "tests",
                 "--skip",
                 "slow",
                 "--skip",
@@ -567,6 +565,7 @@ mod tests {
                 "-p",
                 "nx",
                 "--",
+                "tests",
                 "--skip",
                 "slow",
                 "--skip",

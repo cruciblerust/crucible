@@ -19,6 +19,11 @@
   complexities and CRAP indexes as the Clover document of the same run. Both print an index to
   two places with a half rounded up; PHP's Clover rounds an exact half down, so it and PHP's
   Crap4J disagree there, and Crucible's two documents first did too (26.12 against 26.13).
+- A `FILTER` selects doctests on both executors. The cargo executor gave the filter to cargo
+  before `--`, where cargo 1.100 runs no doctest at all, so a failing doctest the filter selects
+  passed; the nextest doctest step got no filter, so a failing doctest the filter left out
+  failed the run. The filter now goes to libtest after `--` on every runner. The 0.1.x notes
+  recorded both as executor differences; they were Crucible's.
 - One hundred and sixty-three tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 

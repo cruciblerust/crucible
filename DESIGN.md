@@ -455,10 +455,12 @@ takes the same libtest argument after `--`, measured on Rust 1.100.1 and cargo-n
 `-- --skip <name>` and leaves the excluded tests out of its `Starting N` total, so the map stays
 right; the nextest doctest step gets `cargo test --doc -- --skip <name>`, so an excluded test
 runs on neither executor. It combines with the positional filter: the filter selects, then the
-exclusion removes. The exclusion does not make the executors run the same doctests under a
-filter, and they did not before it: measured on Rust 1.100.1, `cargo test <filter>` runs no
-doctests at all, even one whose name contains the filter, while the nextest doctest step does not
-receive the filter and runs every doctest.
+exclusion removes. The filter goes to libtest after `--` on every runner, the doctest step
+included, so both executors run the same doctests under a filter: the ones whose name contains
+it. Measured on Rust 1.100.1, `cargo test <filter>` before `--` runs no doctest at all, while
+`cargo test -- <filter>` runs the matching ones. An earlier text recorded that the cargo
+executor ran no doctest under a filter and the nextest doctest step ran every one; those were
+Crucible's argument lists, not the executors' contracts, and both are fixed.
 
 Like `--test-threads`, it describes a test run, so it conflicts with `--list`, `--doctor` and
 `--no-tests`. An exclusion that matches nothing excludes nothing; Crucible does not check the
