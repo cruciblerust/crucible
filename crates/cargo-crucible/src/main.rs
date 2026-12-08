@@ -33,9 +33,9 @@ use progress::{Event, NextestStream, Phase, Progress, SharedLog, cargo_event};
 use report::{Finding, Format, Report, Step};
 use runner::{
     CoverageMode, TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt,
-    cargo_llvm_cov, cargo_llvm_cov_report, cargo_mutants, cargo_nextest, cargo_test,
-    cargo_test_args, cargo_test_list, coverage_mode, failure_detail, has_doctest_target,
-    nextest_args, nextest_available,
+    cargo_llvm_cov, cargo_llvm_cov_report, cargo_mutants, cargo_nextest, cargo_nextest_ignored,
+    cargo_test, cargo_test_args, cargo_test_list, coverage_mode, failure_detail,
+    has_doctest_target, nextest_args, nextest_available,
 };
 use runner::{check_tool, missing_tool, tool_missing};
 use selection::{changed_files_since, packages_for};
@@ -183,6 +183,10 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
     fail_on_empty_test_suite: bool,
 
+    /// Fail the run when a selected test is ignored (D-033).
+    #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
+    fail_on_skipped: bool,
+
     /// Leave out tests whose name contains NAME; repeatable. Passed as `--skip`.
     #[arg(
         long,
@@ -252,7 +256,7 @@ struct Cli {
 const EVENT_LOG_CONFLICTS: [&str; 5] = ["list", "doctor", "watch", "rules", "explain"];
 
 /// `--rules` and `--explain` read no project and run nothing (D-031).
-const RULE_MODE_CONFLICTS: [&str; 21] = [
+const RULE_MODE_CONFLICTS: [&str; 22] = [
     "doctor",
     "watch",
     "no_tests",
@@ -264,6 +268,7 @@ const RULE_MODE_CONFLICTS: [&str; 21] = [
     "fail_on_empty_test_suite",
     "stop_on_failure",
     "fail_on_flaky",
+    "fail_on_skipped",
     "fail_on_all_issues",
     "jobs",
     "changed",
@@ -931,6 +936,8 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     // Tests that ran, for the exit policy (D-033); `None` when unknown.
     let mut tests_count = None;
     let mut doctests_count = Some(0);
+    let mut tests_ignored = None;
+    let mut doctests_ignored = Some(0);
     let mut tests_failed = true;
     let mut flaky = None;
 
@@ -938,6 +945,9 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
         Ok(output) => {
             let duration = started.elapsed().as_millis();
             tests_count = tests_ran(executor, &output);
+            if executor == Executor::Cargo {
+                tests_ignored = libtest_ignored(&output.stdout);
+            }
             tests_failed = !output.success();
             flaky = flaky_count(executor, &output);
             let step = if output.success() {
@@ -974,6 +984,7 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
                 Ok(output) => {
                     let duration = started.elapsed().as_millis();
                     doctests_count = libtest_ran(&output.stdout);
+                    doctests_ignored = libtest_ignored(&output.stdout);
                     let step = if output.success() {
                         Step::passed("doctests", output.exit_code, duration)
                     } else {
@@ -988,6 +999,7 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
                 }
                 Err(error) => {
                     doctests_count = None;
+                    doctests_ignored = None;
                     record(
                         report,
                         progress,
@@ -1011,6 +1023,25 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
     if let Some(step) = flaky_step(policy.flaky, flaky) {
         record(report, progress, step);
     }
+
+    if policy.skipped {
+        // Nextest's run counts ignored and filtered-out tests alike; its
+        // listing tells them apart (D-033).
+        if executor == Executor::Nextest {
+            tests_ignored = cargo_nextest_ignored(root, &report.packages, options)
+                .ok()
+                .filter(CommandOutput::success)
+                .and_then(|output| nextest_ignored(&output.stdout));
+        }
+
+        let ignored = tests_ignored
+            .zip(doctests_ignored)
+            .map(|(tests, doctests)| tests + doctests);
+
+        if let Some(step) = skipped_step(true, ignored) {
+            record(report, progress, step);
+        }
+    }
 }
 
 /// The fail-on options in effect (D-033).
@@ -1018,6 +1049,7 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
 struct FailOn {
     empty_test_suite: bool,
     flaky: bool,
+    skipped: bool,
 }
 
 impl FailOn {
@@ -1025,6 +1057,75 @@ impl FailOn {
         Self {
             empty_test_suite: cli.fail_on_empty_test_suite || cli.fail_on_all_issues,
             flaky: cli.fail_on_flaky || cli.fail_on_all_issues,
+            skipped: cli.fail_on_skipped || cli.fail_on_all_issues,
+        }
+    }
+}
+
+/// Ignored tests over libtest's `test result:` lines (D-033).
+fn libtest_ignored(stdout: &str) -> Option<usize> {
+    let mut ignored = None;
+
+    for line in stdout.lines() {
+        let Some(result) = line.strip_prefix("test result: ") else {
+            continue;
+        };
+
+        for part in result.split(';') {
+            let mut words = part.split_whitespace().rev();
+
+            if let (Some("ignored"), Some(count)) = (words.next(), words.next())
+                && let Ok(count) = count.parse::<usize>()
+            {
+                *ignored.get_or_insert(0) += count;
+            }
+        }
+    }
+
+    ignored
+}
+
+/// Selected ignored tests in a `cargo nextest list --run-ignored only` JSON
+/// listing: those whose filter matches (D-033).
+fn nextest_ignored(json: &str) -> Option<usize> {
+    let listing: serde_json::Value = serde_json::from_str(json).ok()?;
+    let suites = listing.get("rust-suites")?.as_object()?;
+
+    Some(
+        suites
+            .values()
+            .filter_map(|suite| suite.get("testcases")?.as_object())
+            .flat_map(|cases| cases.values())
+            .filter(|case| case.pointer("/filter-match/status") == Some(&"matches".into()))
+            .count(),
+    )
+}
+
+/// The `skipped-tests` step when the option is on and a selected test is ignored.
+fn skipped_step(fail_on_skipped: bool, ignored: Option<usize>) -> Option<Step> {
+    if !fail_on_skipped {
+        return None;
+    }
+
+    match ignored {
+        None => Some(Step::error(
+            "skipped-tests",
+            "could not count the ignored tests (--fail-on-skipped)",
+            0,
+        )),
+        Some(0) => None,
+        Some(ignored) => {
+            let (tests, are) = if ignored == 1 {
+                ("test", "is")
+            } else {
+                ("tests", "are")
+            };
+            Some(Step::failed(
+                "skipped-tests",
+                None,
+                format!("{ignored} selected {tests} {are} ignored (--fail-on-skipped)"),
+                0,
+            ))
         }
     }
 }
@@ -1906,6 +2007,41 @@ mod tests {
     }
 
     #[test]
+    fn ignored_tests_are_counted_from_each_executors_own_output() {
+        // `cargo test -- alpha`: one ignored test and one ignored doctest.
+        let cargo = include_str!("../tests/fixtures/skipped/cargo-test.stdout");
+        assert_eq!(Some(2), libtest_ignored(cargo));
+        assert_eq!(None, libtest_ignored("no result line"));
+
+        // `cargo nextest list --run-ignored only alpha`: only alpha_ignored matches.
+        let listing = include_str!("../tests/fixtures/skipped/nextest-list.json");
+        assert_eq!(Some(1), nextest_ignored(listing));
+        assert_eq!(None, nextest_ignored("not json"));
+    }
+
+    #[test]
+    fn a_selected_ignored_test_fails_only_with_the_option() {
+        let step = skipped_step(true, Some(2)).expect("a step");
+        assert_eq!("skipped-tests", step.name);
+        assert_eq!(report::Outcome::Failed, step.outcome);
+        assert_eq!(
+            Some("2 selected tests are ignored (--fail-on-skipped)"),
+            step.detail.as_deref()
+        );
+        assert_eq!(
+            Some("1 selected test is ignored (--fail-on-skipped)"),
+            skipped_step(true, Some(1))
+                .and_then(|step| step.detail)
+                .as_deref()
+        );
+
+        assert!(skipped_step(false, Some(2)).is_none());
+        assert!(skipped_step(true, Some(0)).is_none());
+        let unknown = skipped_step(true, None).expect("an unknown count is not a pass");
+        assert_eq!(report::Outcome::Error, unknown.outcome);
+    }
+
+    #[test]
     fn fail_on_all_issues_turns_on_every_fail_on_option() {
         let all = |args: &[&str]| {
             let cli = Cli::try_parse_from([&["cargo-crucible"], args].concat()).expect("cli");
@@ -1914,6 +2050,7 @@ mod tests {
         let every = FailOn {
             empty_test_suite: true,
             flaky: true,
+            skipped: true,
         };
 
         assert_eq!(every, all(&["--fail-on-all-issues"]));
@@ -1922,6 +2059,7 @@ mod tests {
             FailOn {
                 empty_test_suite: false,
                 flaky: true,
+                skipped: false,
             },
             all(&["--fail-on-flaky"])
         );
@@ -2001,6 +2139,7 @@ mod tests {
             "--fail-on-empty-test-suite",
             "--stop-on-failure",
             "--fail-on-flaky",
+            "--fail-on-skipped",
             "--fail-on-all-issues",
         ] {
             assert!(

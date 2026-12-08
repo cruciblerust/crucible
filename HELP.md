@@ -28,6 +28,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--stop-on-failure` | Stop the test run at the first failure, at the runner's granularity. |
 | `--fail-on-all-issues` | Turn on every fail-on option. |
 | `--fail-on-flaky` | Fail the run when a test passed only on retry. Needs `--retries`. |
+| `--fail-on-skipped` | Fail the run when a selected test is ignored. |
 | `--fail-on-empty-test-suite` | Fail the run when the tests and doctests ran no test. |
 | `--exclude-filter <name>` | Leave out tests whose name contains `<name>`; repeatable. Passed as `--skip`. |
 | `--jobs <N>` | Number of build jobs. |
@@ -156,9 +157,13 @@ something else (D-033):
 |---|---|
 | `--fail-on-empty-test-suite` | the tests and doctests together ran no test (`empty-test-suite`) |
 | `--fail-on-flaky` | a test passed only on retry (`flaky`); only nextest retries, and a flaky run exits 0 |
+| `--fail-on-skipped` | a selected test or doctest is ignored (`skipped-tests`), PHP's skip as Rust's `#[ignore]` |
 | `--fail-on-all-issues` | any of the above: turns on every fail-on option |
 
-An ignored test is not a test that ran. Libtest has no risky, incomplete, deprecation, notice or
+An ignored test is not a test that ran. `--fail-on-skipped` counts the ignored tests the run
+selected, after its packages, `FILTER`, shard and exclusions: cargo from libtest's `N ignored`,
+nextest from `cargo nextest list --run-ignored only` with the same selection, since its run
+counts filtered-out tests as skipped too. Libtest has no risky, incomplete, deprecation, notice or
 warning outcome, so PHP's options for those have no Rust counterpart.
 
 `--stop-on-failure` stops the test run at the first failure, at the runner's granularity (see

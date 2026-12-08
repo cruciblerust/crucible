@@ -55,9 +55,8 @@ PHP has these; Rust has no decision either way:
   events both runners print; `test:start`, `test:output`, suite events and `--with-telemetry`
   have no counterpart (**D-034**);
 - the exit policy: only failures fail by default, with `--fail-on-empty-test-suite`,
-  `--fail-on-flaky`, `--fail-on-all-issues` and `--stop-on-failure`; risky, incomplete,
-  deprecation, notice and warning have no libtest event, and `--fail-on-skipped` has no count both
-  executors agree on (**D-033**);
+  `--fail-on-flaky`, `--fail-on-skipped`, `--fail-on-all-issues` and `--stop-on-failure`; risky,
+  incomplete, deprecation, notice and warning have no libtest event (**D-033**);
 - a listing of what can be named: PHP's `extensions` lists plugins, Rust's `--rules` and
   `--explain` list the Laravel rules.
 

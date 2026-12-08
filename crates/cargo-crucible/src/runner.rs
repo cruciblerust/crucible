@@ -163,6 +163,50 @@ pub fn nextest_args(packages: &[String], options: TestOptions<'_>) -> Vec<String
     args
 }
 
+/// The selected ignored tests, as nextest lists them: the run's packages,
+/// shard, filter and exclusions, with `--run-ignored only` (D-033).
+pub fn nextest_ignored_args(packages: &[String], options: TestOptions<'_>) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "nextest",
+        "list",
+        "--message-format",
+        "json",
+        "--run-ignored",
+        "only",
+    ]
+    .map(str::to_string)
+    .to_vec();
+
+    for package in packages {
+        args.push("-p".to_string());
+        args.push(package.clone());
+    }
+
+    if let Some((index, total)) = options.shard {
+        args.push("--partition".to_string());
+        args.push(format!("hash:{index}/{total}"));
+    }
+
+    if let Some(filter) = options.filter {
+        args.push(filter.to_string());
+    }
+
+    if !options.skip.is_empty() {
+        args.push("--".to_string());
+        args.extend(skip_args(options.skip));
+    }
+
+    args
+}
+
+pub fn cargo_nextest_ignored(
+    root: &Path,
+    packages: &[String],
+    options: TestOptions<'_>,
+) -> Result<CommandOutput> {
+    run(root, "cargo", &nextest_ignored_args(packages, options))
+}
+
 pub fn cargo_nextest(
     root: &Path,
     packages: &[String],
@@ -608,6 +652,39 @@ mod tests {
             nextest_args(&[], options)
         );
         assert_eq!(vec!["test", "--doc"], doctest_args(&[], options));
+    }
+
+    #[test]
+    fn the_ignored_listing_carries_the_runs_selection() {
+        let skip = ["slow".to_string()];
+        let options = TestOptions {
+            filter: Some("alpha"),
+            skip: &skip,
+            shard: Some((1, 2)),
+            test_threads: Some(4),
+            retries: Some(2),
+            ..TestOptions::default()
+        };
+
+        assert_eq!(
+            vec![
+                "nextest",
+                "list",
+                "--message-format",
+                "json",
+                "--run-ignored",
+                "only",
+                "-p",
+                "nx",
+                "--partition",
+                "hash:1/2",
+                "alpha",
+                "--",
+                "--skip",
+                "slow",
+            ],
+            nextest_ignored_args(&["nx".to_string()], options)
+        );
     }
 
     #[test]

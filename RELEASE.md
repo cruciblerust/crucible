@@ -38,7 +38,12 @@
 - The mutants step prints its score as PHP's `mutate` prints its MSI (D-035): one place and the
   covered count, `MSI 81.8% over 11 covered mutants (…)`, and `MSI 0.0%` with nothing covered.
   It printed `score 81.82%`, which 0.1.5's decision called PHP's score without checking.
-- One hundred and sixty-five tests, fmt, clippy and the workspace suite are clean.
+- `--fail-on-skipped` fails the run when a selected test or doctest is ignored, PHP's skip as
+  Rust's `#[ignore]` (D-033), and `--fail-on-all-issues` now includes it. 0.1.5 left it out
+  because nextest's run and plain listing disagreed with libtest's count; nextest's
+  `list --run-ignored only` with the run's selection agrees: on four selections of one crate,
+  both executors count 2, 1, 1 and 3 ignored.
+- One hundred and sixty-eight tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

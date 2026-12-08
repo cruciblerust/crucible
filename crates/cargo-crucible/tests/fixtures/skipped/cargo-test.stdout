@@ -1,0 +1,14 @@
+
+running 2 tests
+test tests::alpha_ignored ... ignored
+test tests::alpha_run ... ok
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+
+running 1 test
+test src/lib.rs - alpha_doc (line 18) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.38s; merged doctests compilation took 0.37s

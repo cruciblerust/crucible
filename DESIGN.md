@@ -497,12 +497,18 @@ describe a test run and conflict with `--list`, `--doctor` and `--no-tests`.
 
 Not mapped, because a Rust test run has no such event: risky, incomplete, deprecation, notice and
 warning, and a separate error outcome (a test that panics or returns `Err` fails).
-`--fail-on-skipped` is not mapped either. PHP's skip is a decision a running test takes; Rust's
-nearest is `#[ignore]`, fixed at compile time, and the executors do not agree on the count.
-Measured on one selection: libtest reports `3 ignored; 6 filtered out`, counting only the ignored
-tests the filter matches; nextest's run prints the same `SKIP` line for an ignored and a
-filtered-out test, and its listing reports 8 ignored, because the ignore reason wins over the
-filter. One run would fail on different counts depending on the executor.
+`--fail-on-skipped` fails the run when a selected test is ignored, PHP's skip mapped to Rust's
+`#[ignore]` (and a doctest's `ignore`), in a step named `skipped-tests`. Selected means what the
+run selected: its packages, `FILTER`, shard and `--exclude-filter`. Each executor counts from
+its own output. Cargo sums libtest's `N ignored` over its `test result:` lines, doctests
+included. Nextest's run cannot say: its `Summary` counts an ignored and a filtered-out test
+alike as `skipped` (measured `1 test run: 1 passed, 3 skipped` where 1 test was ignored), so
+Crucible asks `cargo nextest list --message-format json --run-ignored only` with the run's
+selection and counts the tests whose `filter-match` is `matches`, then adds the doctest step's
+`N ignored`. The listing runs only when the option is on. Measured on four tests, two ignored,
+filtered to one ignored test and one ignored doctest: both executors count 2, and 1 with the
+ignored test excluded. An earlier text left the option unmapped because the run's `SKIP` lines
+and the plain listing disagreed with libtest; `--run-ignored only` was not tried.
 
 ### D-034: the live event stream is PHP Crucible's, for the events Crucible observes
 
