@@ -1175,6 +1175,13 @@ The owner, 2026-12-08: approved. PHP's resumed `mutate`.
   caught. To be measured before code: that an interrupted run leaves an output `--iterate`
   reads, and that an edited source file makes its mutants run again, as PHP re-judges a mutant
   whose covering files changed. If either does not hold, the entry comes back to the owner.
+- **Measured, 2026-12-08: the first holds, the second does not.** On a package of 15 mutants
+  whose tests take 0.8 s each, a run sent SIGINT after 3 were caught left `caught.txt` with 3;
+  `--iterate` then logged "excludes 3 previously caught or unviable mutants" and tested 12, and
+  `previously_caught.txt` gathers every run's, so a third run excluded 15. Then `double`'s body
+  was edited from `a * 2` to `2 * a`, and next its test: `--iterate` still excluded 15 and tested
+  none. cargo-mutants knows a caught mutant by its name and place, not by the source it covers,
+  so an edited file's mutants are not judged again. Not built; back with the owner.
 
 ### D-053: `--init` and `manual`
 

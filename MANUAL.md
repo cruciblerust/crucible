@@ -733,6 +733,7 @@ The decisions live in `DESIGN.md`:
 - **D-049** — TeamCity, testdox and the OTR log are readers of the same events.
 - **D-050** — report formats, subscribers and progress views are process plugins; `extensions` lists them.
 - **D-051** — `--coverage-xml` writes PHPUnit's coverage XML; path coverage waits on the owner.
+- **D-052** — resuming a mutation run, measured and back with the owner.
 
 ## 10. Current limits and next decisions
 
