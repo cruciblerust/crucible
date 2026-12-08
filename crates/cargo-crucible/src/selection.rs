@@ -23,7 +23,9 @@ pub fn changed_files_since(root: &Path, reference: &str) -> Result<Vec<String>> 
     let mut files = Vec::new();
 
     for args in [
-        vec!["diff", "--name-only", "-z", reference],
+        // `--relative`: named from the workspace root, as `ls-files` names
+        // untracked files, and a change outside the workspace left out.
+        vec!["diff", "--name-only", "--relative", "-z", reference],
         vec!["ls-files", "--others", "--exclude-standard", "-z"],
     ] {
         let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
@@ -66,7 +68,8 @@ pub fn changed_diff(root: &Path, reference: &str) -> Result<String> {
         run(root, "git", &args)
     };
 
-    let tracked = git([vec!["diff"], plain.to_vec(), vec![reference]].concat())?;
+    // `--relative`: paths from the workspace root, as the new files' are.
+    let tracked = git([vec!["diff", "--relative"], plain.to_vec(), vec![reference]].concat())?;
     anyhow::ensure!(tracked.success(), "git diff {reference} failed");
     let mut diff = tracked.stdout;
 
@@ -160,6 +163,23 @@ mod tests {
 
     use super::*;
 
+    /// A package named `fixture` at `root`, with a `src` folder.
+    fn package(root: &Path) {
+        fs::create_dir_all(root.join("src")).expect("src");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("manifest");
+    }
+
+    /// A repository at `root` with everything in it committed.
+    fn commit_all(root: &Path) {
+        git(root, &["init", "-q"]);
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "fixture"]);
+    }
+
     fn git(root: &Path, args: &[&str]) {
         let status = Command::new("git")
             .arg("-C")
@@ -182,17 +202,10 @@ mod tests {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
 
-        fs::create_dir_all(root.join("src")).expect("src");
-        fs::write(
-            root.join("Cargo.toml"),
-            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        )
-        .expect("manifest");
+        package(root);
         fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("source");
 
-        git(root, &["init", "-q"]);
-        git(root, &["add", "-A"]);
-        git(root, &["commit", "-qm", "fixture"]);
+        commit_all(root);
 
         fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 2 }\n").expect("change");
 
@@ -201,6 +214,39 @@ mod tests {
 
         let packages = packages_for(root, &files).expect("packages");
         assert_eq!(vec!["fixture".to_string()], packages);
+    }
+
+    #[test]
+    fn a_workspace_below_the_repository_root_names_files_from_its_own_root() {
+        let directory = tempdir().expect("tempdir");
+        let top = directory.path();
+        let root = top.join("app");
+
+        package(&root);
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("lib");
+        fs::write(top.join("README.md"), "# Top\n").expect("readme");
+
+        commit_all(top);
+
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 2 }\n").expect("change");
+        fs::write(root.join("src/new.rs"), "pub fn two() -> i32 { 2 }\n").expect("new");
+        fs::write(top.join("README.md"), "# Changed\n").expect("outside");
+
+        let files = changed_files(&root).expect("changed files");
+
+        assert_eq!(
+            vec!["src/lib.rs".to_string(), "src/new.rs".to_string()],
+            files
+        );
+        assert_eq!(
+            vec!["fixture".to_string()],
+            packages_for(&root, &files).expect("packages")
+        );
+
+        let diff = changed_diff(&root, "HEAD").expect("diff");
+        assert!(diff.contains("+++ b/src/lib.rs"), "{diff}");
+        assert!(diff.contains("+++ b/src/new.rs"), "{diff}");
+        assert!(!diff.contains("README.md"), "{diff}");
     }
 
     #[test]
@@ -217,9 +263,7 @@ mod tests {
         .expect("manifest");
         fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("lib");
 
-        git(root, &["init", "-q"]);
-        git(root, &["add", "-A"]);
-        git(root, &["commit", "-qm", "one"]);
+        commit_all(root);
 
         fs::write(
             root.join("tests/two.rs"),
@@ -267,9 +311,7 @@ mod tests {
         )
         .expect("source");
 
-        git(root, &["init", "-q"]);
-        git(root, &["add", "-A"]);
-        git(root, &["commit", "-qm", "fixture"]);
+        commit_all(root);
 
         fs::write(
             root.join("Cargo.toml"),
@@ -291,9 +333,7 @@ mod tests {
         fs::create_dir_all(root.join("src")).expect("src");
         fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("lib");
         fs::write(root.join(".gitignore"), "target/\n").expect("ignore");
-        git(root, &["init", "-q"]);
-        git(root, &["add", "-A"]);
-        git(root, &["commit", "-qm", "one"]);
+        commit_all(root);
 
         fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 2 }\n").expect("edit");
         fs::write(root.join("src/new.rs"), "pub fn two() -> i32 { 2 }\n").expect("new");

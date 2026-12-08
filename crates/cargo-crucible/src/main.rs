@@ -843,17 +843,8 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                             Err(error) => vec![format!("the Markdown scan failed: {error}")],
                         };
                         let summary = match check.as_str() {
-                            "cpd" => cpd_summary(&output.stdout).map(|summary| {
-                                if markdown_clones.is_empty() {
-                                    summary
-                                } else {
-                                    format!(
-                                        "{summary} markdown_clones={}\n{}",
-                                        markdown_clones.len(),
-                                        markdown_clones.join("\n")
-                                    )
-                                }
-                            }),
+                            "cpd" => cpd_summary(&output.stdout)
+                                .map(|summary| cpd::with_markdown(summary, &markdown_clones)),
                             "mutants" => score.map(|score| score.detail()),
                             _ => None,
                         };

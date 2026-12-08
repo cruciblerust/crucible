@@ -57,6 +57,28 @@ pub fn summarize(stdout: &str) -> Option<String> {
     ))
 }
 
+/// The summary with the clones that touch a `.crucible.md` counted in it
+/// (D-043), and those clones named one per line after it.
+pub fn with_markdown(summary: String, markdown: &[String]) -> String {
+    if markdown.is_empty() {
+        return summary;
+    }
+
+    let counted = summary
+        .split(' ')
+        .map(|field| match field.strip_prefix("clones=") {
+            Some(count) => match count.parse::<usize>() {
+                Ok(count) => format!("clones={}", count + markdown.len()),
+                Err(_) => field.to_string(),
+            },
+            None => field.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    format!("{counted}\n{}", markdown.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,5 +113,17 @@ mod tests {
         assert_eq!(None, summarize(r#"{"schema_version":2,"summary":{}}"#));
         assert_eq!(None, summarize("not json"));
         assert_eq!(None, summarize(r#"{"summary":{}}"#));
+    }
+
+    #[test]
+    fn markdown_clones_are_counted_in_the_summary_and_named() {
+        let summary = "clones=0 reordered=0 orphan_files=0 orphan_handlers=0 suppressed=0 duplicated=0.00% files=1 lines=7".to_string();
+        let markdown = ["src/lib.rs:1-7 = tests/copy.crucible.md:4-10".to_string()];
+
+        assert_eq!(
+            "clones=1 reordered=0 orphan_files=0 orphan_handlers=0 suppressed=0 duplicated=0.00% files=1 lines=7\nsrc/lib.rs:1-7 = tests/copy.crucible.md:4-10",
+            with_markdown(summary.clone(), &markdown)
+        );
+        assert_eq!(summary, with_markdown(summary.clone(), &[]));
     }
 }
