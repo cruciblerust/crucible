@@ -56,6 +56,10 @@
   event stream, Clover, OpenClover, Crap4J and Cobertura carry `SOURCE_DATE_EPOCH`, or the
   epoch; llvm-cov's HTML loses its `Created:` heading; two coverage runs a minute apart write
   the same seven files. `human`, JUnit and the live view keep real times.
+- The README and the manual promised "one deterministic report", but a report has always
+  carried each step's duration, so two runs of the same code never wrote the same bytes. They
+  now promise what is measured: the same bytes under `--reproducible`. The PDF stays
+  deterministic as D-013 says: the same report renders the same bytes.
 - One hundred and eighty-three tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 

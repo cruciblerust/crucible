@@ -13,7 +13,8 @@ Crucible is the loop around it:
 
 - run the tests the change affects, not the whole workspace;
 - run the checks that belong to the change;
-- fold every outcome into one deterministic report and one exit code;
+- fold every outcome into one report and one exit code, and with `--reproducible` write the
+  same bytes for the same code (D-041);
 - speak a format an agent can read without spending its context.
 
 The same method as Crucible PHP: orchestrate the real thing, declare a foreign harness, and

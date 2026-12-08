@@ -16,7 +16,8 @@ Crucible does not replace that. It gives the loop around it:
 - run the affected tests, not the whole suite;
 - run the checks that belong to the change (`cargo cpd`, `cargo fmt`, `cargo clippy`, opt-in
   `cargo llvm-cov` / `cargo mutants`, and the first Laravel-specific pass);
-- fold everything into one deterministic report and one exit code;
+- fold everything into one report and one exit code, and with `--reproducible` write the same
+  bytes for the same code, as PHP Crucible does;
 - speak JSON and an agent format that costs little context, and write Markdown, JUnit, SARIF,
   NDJSON or a deterministic PDF for CI, code scanning and archives.
 
