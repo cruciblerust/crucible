@@ -475,6 +475,88 @@ pub fn cargo_clippy(root: &Path) -> Result<CommandOutput> {
 }
 
 /// The tail of a failed command's output, capped so a report stays readable.
+/// The tests step's failure detail for an executor.
+pub fn tests_failure_detail(nextest: bool, output: &CommandOutput) -> String {
+    if !nextest {
+        return failure_detail(output);
+    }
+
+    failure_detail(&CommandOutput {
+        exit_code: output.exit_code,
+        stdout: output.stdout.clone(),
+        stderr: nextest_in_name_order(&output.stderr),
+    })
+}
+
+/// The test a nextest status line names, `binary test`, when the line is one:
+/// `        FAIL [   0.017s] (1/5) repro tests::breaks`.
+fn nextest_status_key(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let (status, rest) = trimmed.split_once(" [")?;
+    if status.is_empty()
+        || !status
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' ')
+    {
+        return None;
+    }
+    let (time, rest) = rest.split_once("] ")?;
+    if !time.trim().ends_with('s') {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let rest = match rest.strip_prefix('(') {
+        Some(counter) => counter.split_once(") ")?.1,
+        None => rest,
+    };
+    Some(rest.trim())
+}
+
+/// nextest prints each test, with its output, in the order tests finish, so
+/// the tail of a failed run ends inside whichever failed last. Each status
+/// line and the lines under it are put in test-name order, and so are the
+/// summary's status lines, so the detail shows the same test every run.
+fn nextest_in_name_order(stderr: &str) -> String {
+    let lines = stderr.lines().collect::<Vec<_>>();
+    let mut out = Vec::with_capacity(lines.len());
+    let mut index = 0;
+
+    while index < lines.len() {
+        if nextest_status_key(lines[index]).is_none() {
+            out.push(lines[index].to_string());
+            index += 1;
+            continue;
+        }
+
+        // A run of status lines and their output, up to a line that is
+        // neither: the separator before the summary, or the summary itself.
+        let mut blocks: Vec<(String, Vec<&str>)> = Vec::new();
+        while index < lines.len() {
+            let line = lines[index];
+            if let Some(key) = nextest_status_key(line) {
+                blocks.push((key.to_string(), vec![line]));
+            } else if line.starts_with(' ') || line.is_empty() {
+                blocks.last_mut().expect("a block").1.push(line);
+            } else {
+                break;
+            }
+            index += 1;
+        }
+        blocks.sort_by(|left, right| left.0.cmp(&right.0));
+        out.extend(
+            blocks
+                .into_iter()
+                .flat_map(|(_, block)| block.into_iter().map(str::to_string)),
+        );
+    }
+
+    let mut text = out.join("\n");
+    if stderr.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
 pub fn failure_detail(output: &CommandOutput) -> String {
     let text = output.output();
     let lines = text.lines().collect::<Vec<_>>();
@@ -497,6 +579,51 @@ pub fn failure_detail(output: &CommandOutput) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a run decides on its own: times, `(k/n)` counters, thread ids.
+    fn without_run_values(text: &str) -> String {
+        text.lines()
+            .map(|line| {
+                let mut line = line.to_string();
+                for (open, close) in [("[", "s]"), ("(", "/5)")] {
+                    while let Some(start) = line.find(open) {
+                        let Some(end) = line[start..].find(close) else {
+                            break;
+                        };
+                        line.replace_range(start..start + end + close.len(), "");
+                    }
+                }
+                if let Some(start) = line.find("; finished in ") {
+                    line.truncate(start);
+                }
+                if let Some(start) = line.find("' (")
+                    && let Some(end) = line[start..].find(") panicked")
+                {
+                    line.replace_range(start + 1..start + end + 1, "");
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn a_nextest_detail_does_not_depend_on_which_test_failed_last() {
+        let detail = |stderr: &str| {
+            tests_failure_detail(
+                true,
+                &CommandOutput {
+                    exit_code: Some(100),
+                    stdout: String::new(),
+                    stderr: stderr.to_string(),
+                },
+            )
+        };
+        let a = detail(include_str!("../tests/fixtures/nextest/order-a.stderr"));
+        let b = detail(include_str!("../tests/fixtures/nextest/order-b.stderr"));
+
+        assert_eq!(without_run_values(&a), without_run_values(&b));
+    }
 
     #[test]
     fn nextest_args_carry_packages_threads_retries_shard_and_filter() {

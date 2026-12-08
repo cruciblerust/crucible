@@ -43,7 +43,12 @@
   because nextest's run and plain listing disagreed with libtest's count; nextest's
   `list --run-ignored only` with the run's selection agrees: on four selections of one crate,
   both executors count 2, 1, 1 and 3 ignored.
-- One hundred and sixty-eight tests, fmt, clippy and the workspace suite are clean.
+- A failed nextest run's detail names the same failure every run. nextest prints each test
+  with its output in the order tests finish, so the detail's last lines ended inside whichever
+  test failed last: on one crate with four failures, six runs showed five different details.
+  The failures and the summary's status lines are now taken in test-name order, as libtest
+  already lists them, and the six runs show the same panic.
+- One hundred and sixty-nine tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

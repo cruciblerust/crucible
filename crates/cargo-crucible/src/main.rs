@@ -35,7 +35,7 @@ use runner::{
     CoverageMode, TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt,
     cargo_llvm_cov, cargo_llvm_cov_report, cargo_mutants, cargo_nextest, cargo_nextest_ignored,
     cargo_test, cargo_test_args, cargo_test_list, coverage_mode, failure_detail,
-    has_doctest_target, nextest_args, nextest_available,
+    has_doctest_target, nextest_args, nextest_available, tests_failure_detail,
 };
 use runner::{check_tool, missing_tool, tool_missing};
 use selection::{changed_files_since, packages_for};
@@ -953,7 +953,12 @@ fn run_tests(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress, e
             let step = if output.success() {
                 Step::passed("tests", output.exit_code, duration)
             } else {
-                Step::failed("tests", output.exit_code, failure_detail(&output), duration)
+                Step::failed(
+                    "tests",
+                    output.exit_code,
+                    tests_failure_detail(executor == Executor::Nextest, &output),
+                    duration,
+                )
             };
             record(report, progress, step);
         }

@@ -1,0 +1,90 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+────────────
+ Nextest run ID eb131a4b-a353-40f0-94db-b3663c6aa32b with nextest profile: default
+    Starting 5 tests across 1 binary
+        FAIL [   0.017s] (1/5) repro tests::breaks
+  stdout ───
+
+    running 1 test
+    test tests::breaks ... FAILED
+
+    failures:
+
+    failures:
+        tests::breaks
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::breaks' (68447) panicked at src/lib.rs:6:27:
+    assertion `left == right` failed
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.022s] (2/5) repro more::b1
+  stdout ───
+
+    running 1 test
+    test more::b1 ... FAILED
+
+    failures:
+
+    failures:
+        more::b1
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'more::b1' (68448) panicked at src/lib.rs:10:23:
+    one
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.023s] (3/5) repro more::b3
+  stdout ───
+
+    running 1 test
+    test more::b3 ... FAILED
+
+    failures:
+
+    failures:
+        more::b3
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'more::b3' (68450) panicked at src/lib.rs:12:23:
+    three
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.026s] (4/5) repro more::b2
+  stdout ───
+
+    running 1 test
+    test more::b2 ... FAILED
+
+    failures:
+
+    failures:
+        more::b2
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'more::b2' (68449) panicked at src/lib.rs:11:80:
+    two
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.056s] (5/5) repro tests::adds
+────────────
+     Summary [   0.057s] 5 tests run: 1 passed, 4 failed, 0 skipped
+        FAIL [   0.017s] (1/5) repro tests::breaks
+        FAIL [   0.022s] (2/5) repro more::b1
+        FAIL [   0.023s] (3/5) repro more::b3
+        FAIL [   0.026s] (4/5) repro more::b2
+error: test run failed
