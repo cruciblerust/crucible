@@ -56,6 +56,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--coverage-clover <file>` | Write a Clover XML report to `<file>`, built from llvm-cov's lines; runs the coverage check. |
 | `--coverage-openclover <file>` | Write an OpenClover XML report to `<file>`, built from llvm-cov's lines; runs the coverage check. |
 | `--coverage-crap4j <file>` | Write a Crap4J XML report (complexity against coverage) to `<file>`; runs the coverage check. |
+| `--coverage-xml <dir>` | Write PHPUnit's coverage XML into `<dir>`; runs the coverage check. |
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `--list-tests-json` | List the selected tests as one JSON document, `{"version":1,"tests":[{"id","file","name","line"}]}`. |
@@ -499,6 +500,13 @@ reported. Branch counts fill `conditionals` under `--coverage-branch`.
 each with its CRAP index, complexity and coverage, and PHP's threshold of 30 for the crappy
 count and load. `className` is the path the function sits in (`Counter`, `tests`), empty at the
 top of a file. The timestamp is UTC.
+
+`--coverage-xml <dir>` writes PHPUnit's coverage XML (D-051): `index.xml` with the build, the
+totals and a `<file>` per source, and one document per source named by the SHA-1 of its path.
+Each document lists its functions as `<function>` with their CRAP index, the lines that ran
+with their counts, and the source as tokens per line. Rust has no classes, so every `fn` is a
+function and `classes` and `methods` are 0. llvm-cov counts no test per line, so a line carries
+its count and no `<covered by>`.
 
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those

@@ -116,7 +116,9 @@
   configured under `[package.metadata.crucible.plugins]`, chosen with `--report <name>=<file>`,
   `--subscriber` and `--view`; `cargo crucible extensions` lists them with the checks and
   runners, and whether each program is found.
-- Two hundred and sixty tests, fmt, clippy and the workspace suite are clean.
+- `--coverage-xml <dir>` (D-051) writes PHPUnit's coverage XML: `index.xml` and a document per
+  source with its functions, CRAP indexes, lines and tokens.
+- Two hundred and sixty-five tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

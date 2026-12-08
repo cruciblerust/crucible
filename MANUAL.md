@@ -292,6 +292,13 @@ each with its CRAP index, complexity and coverage, and PHP's threshold of 30 for
 count and load. `className` is the path the function sits in (`Counter`, `tests`), empty at the
 top of a file. The timestamp is UTC.
 
+`--coverage-xml <dir>` writes PHPUnit's coverage XML (D-051): `index.xml` with the build, the
+totals and a `<file>` per source, and one document per source named by the SHA-1 of its path.
+Each document lists its functions as `<function>` with their CRAP index, the lines that ran
+with their counts, and the source as tokens per line. Rust has no classes, so every `fn` is a
+function and `classes` and `methods` are 0. llvm-cov counts no test per line, so a line carries
+its count and no `<covered by>`.
+
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those
 plus missed), printed as PHP prints its MSI, `MSI 81.8% over 11 covered mutants (9 caught, 0 timed
@@ -725,6 +732,7 @@ The decisions live in `DESIGN.md`:
 - **D-048** — `--profile` lists the slowest tests with their share of the run.
 - **D-049** — TeamCity, testdox and the OTR log are readers of the same events.
 - **D-050** — report formats, subscribers and progress views are process plugins; `extensions` lists them.
+- **D-051** — `--coverage-xml` writes PHPUnit's coverage XML; path coverage waits on the owner.
 
 ## 10. Current limits and next decisions
 

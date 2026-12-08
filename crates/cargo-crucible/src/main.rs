@@ -4,6 +4,7 @@ mod clover;
 mod command;
 mod completion;
 mod coverage;
+mod coverage_xml;
 mod cpd;
 mod doctor;
 mod events;
@@ -197,6 +198,10 @@ struct Cli {
     /// Write a Crap4J XML report to FILE; runs the coverage check (D-040).
     #[arg(long, value_name = "FILE")]
     coverage_crap4j: Option<PathBuf>,
+
+    /// Write PHPUnit's coverage XML into DIR; runs the coverage check (D-051).
+    #[arg(long, value_name = "DIR")]
+    coverage_xml: Option<PathBuf>,
 
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
@@ -3717,11 +3722,13 @@ fn wants_coverage(cli: &Cli) -> bool {
 }
 
 /// A coverage document Crucible writes itself from llvm-cov's lines.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Document {
     Clover,
     OpenClover,
     Crap4j,
+    /// A directory: `index.xml` and a document per source file (D-051).
+    Xml,
 }
 
 /// The coverage documents Crucible writes itself (D-039, D-040).
@@ -3730,6 +3737,7 @@ fn clover_reports(cli: &Cli) -> Vec<(PathBuf, Document)> {
         (&cli.coverage_clover, Document::Clover),
         (&cli.coverage_openclover, Document::OpenClover),
         (&cli.coverage_crap4j, Document::Crap4j),
+        (&cli.coverage_xml, Document::Xml),
     ]
     .into_iter()
     .filter_map(|(path, document)| Some((path.clone()?, document)))
@@ -3821,6 +3829,33 @@ fn write_clover(
 
     for (path, document) in clover {
         let path = root.join(path);
+        if *document == Document::Xml {
+            let version = |program: &str, args: &[&str]| {
+                command::run(
+                    root,
+                    program,
+                    &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(),
+                )
+                .ok()
+                .filter(CommandOutput::success)
+                .and_then(|output| output.stdout.split_whitespace().nth(1).map(str::to_string))
+                .unwrap_or_else(|| "unknown".to_string())
+            };
+            let build = coverage_xml::Build {
+                time: timestamp,
+                crucible: env!("CARGO_PKG_VERSION"),
+                runtime: &version("rustc", &["--version"]),
+                driver: &version("cargo", &["llvm-cov", "--version"]),
+            };
+            std::fs::create_dir_all(&path)
+                .with_context(|| format!("could not create {}", path.display()))?;
+            for (name, text) in
+                coverage_xml::write(&files, &canonical.display().to_string(), &build)
+            {
+                std::fs::write(path.join(name), text)?;
+            }
+            continue;
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -3830,6 +3865,7 @@ fn write_clover(
             Document::Crap4j => {
                 clover::write_crap4j(&files, &canonical.display().to_string(), timestamp)
             }
+            Document::Xml => continue,
         };
         std::fs::write(&path, text)?;
     }

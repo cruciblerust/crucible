@@ -1149,6 +1149,22 @@ The owner, 2026-12-08: approved. PHP's `--coverage-xml` and `--path-coverage`.
   measured before code: whether cargo-llvm-cov 0.9.4 reports MC/DC on the nightly here. If it
   does, `--path-coverage` is that, on the toolchain that has it, as branch coverage is (D-036);
   if it does not, the entry comes back to the owner.
+- **Measured, 2026-12-08: it does not.** On rustc 1.102.0-nightly (2026-12-07),
+  `cargo +nightly llvm-cov --mcdc` fails to compile: `incorrect value mcdc for unstable option
+  coverage-options - block | branch | condition was expected`. The nearest left is `condition`:
+  on `if a && b`, it reports each operand as a branch (`b`'s False never taken), which is
+  condition coverage, not paths. `--path-coverage` is not built and is back with the owner.
+- **The XML report has no classes.** Every `fn` is a `<function>`, as PHPUnit's schema has for
+  a free function, so `methods` and `classes` are 0, as Clover's `classes` is. A function's
+  signature is its visibility unless public, then its name. llvm-cov counts no test per line,
+  so a ran line carries its count and no `<covered by>`, as PHP writes a line no recorded test
+  reached. The source is tokens per line, lossless, under PHP's token names where one fits;
+  `<build>` names Rust and llvm-cov where PHP names PHP and its driver. The document names are
+  PHP's, the SHA-1 of the relative path, with no dependency added.
+- ✓ Built: before it, `--coverage-xml` was an unknown argument; after it, on the probe package,
+  `index.xml` and one document parse as XML, the totals read 40.00% (2 of 5), as the coverage
+  step does, the names and hashes equal Python's `hashlib.sha1`, and the tokens rebuild
+  `src/lib.rs` byte for byte.
 
 ### D-052: an interrupted mutation run resumes
 

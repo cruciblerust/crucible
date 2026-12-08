@@ -315,7 +315,7 @@ pub fn crap(complexity: u64, coverage: f64) -> f64 {
 /// The methods llvm-cov measured, each with its line coverage in percent and
 /// whether a line of it ran. A function with no measured line was not compiled
 /// for this target (`#[cfg]`) and is not reported, as its lines are not (D-039).
-fn measured(source: &SourceFile) -> Vec<(Method, f64, bool)> {
+pub(crate) fn measured(source: &SourceFile) -> Vec<(Method, f64, bool)> {
     methods(&source.source)
         .into_iter()
         .filter_map(|method| {
@@ -396,7 +396,7 @@ fn metrics(counts: &Counts, keys: &[&str]) -> String {
     format!("<metrics{attributes}/>")
 }
 
-fn escape(value: &str) -> String {
+pub(crate) fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -620,7 +620,7 @@ pub fn write_crap4j(files: &[SourceFile], project: &str, timestamp: u64) -> Stri
 }
 
 /// Two places, a half rounded up: PHP's `round($value, 2)`, for every printed index (D-040).
-fn two_places(value: f64) -> String {
+pub(crate) fn two_places(value: f64) -> String {
     format!("{:.2}", (value * 100.0).round() / 100.0)
 }
 
