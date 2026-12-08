@@ -1,6 +1,8 @@
 # Crucible for Rust — Released
 
-## v0.1.5 — unreleased
+## v0.1.5 — 2026-12-08
+
+Published on crates.io as `cargo-crucible` 0.1.5.
 
 - The exit policy follows PHP Crucible's where Rust has the event (D-033). A run that selects no
   test passes on both executors: nextest failed it with exit 4, including a selected package with
@@ -42,7 +44,6 @@
   cargo's "no such command" or rustup's "is not installed for the toolchain" when the check
   fails, so an installed tool costs nothing extra.
 - One hundred and forty-nine tests, fmt, clippy and the workspace suite are clean.
-- Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07
 

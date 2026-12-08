@@ -1,7 +1,7 @@
 # Crucible for Rust — Manual
 
-**Status:** `0.1.4` is published; `main` is the `0.1.5` candidate. This manual describes what
-the binary does today, and marks the next decisions separately. It is the document the website renders.
+**Status:** `0.1.5`, published on crates.io. This manual describes what the binary does today,
+and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is
 
