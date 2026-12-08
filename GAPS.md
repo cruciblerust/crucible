@@ -6,7 +6,7 @@ a decision entry in DESIGN.md.
 | Area | To build |
 |---|---|
 | Plugins | report-format, subscriber and progress-view plugins; an `extensions` listing |
-| Ordering and flaky tests | `--order-by`, a random seed, `--repeat`, flaky-test tracking, duration and defect history |
+| Ordering and flaky tests | the history from `--executor cargo` runs: libtest's output under Cargo names no package or target for a test |
 | Coverage | path coverage; the XML report |
 | Mutation | resume an interrupted run |
 | Reports | OTR, testdox, TeamCity |

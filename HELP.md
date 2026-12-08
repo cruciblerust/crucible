@@ -23,7 +23,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--log-events-text <file>` | Write the live event stream as `seq event` lines. |
 | `--log-events-verbose <file>` | Write the live event stream with each payload field. |
 | `--reproducible` | Leave out what the run's timing decides in what is written for machines, and stamp times with `SOURCE_DATE_EPOCH`. |
-| `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
+| `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`, or Crucible's executor (`--order-by`, `--repeat`). |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
 | `--test-threads <N>` | Number of test threads. Serial tests: `--test-threads 1`. |
 | `--stop-on-failure` | Stop the test run at the first failure, at the runner's granularity. |
@@ -52,6 +52,9 @@ cargo crucible [OPTIONS] [FILTER]
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `--list-tests-json` | List the selected tests as one JSON document, `{"version":1,"tests":[{"id","file","name","line"}]}`. |
+| `--order-by <order>` | `default`, `reverse`, `random`, `defects`, `duration` or `size`. Any but `default` runs each test alone through Crucible's executor. |
+| `--random-order-seed <N>` | The seed for `--order-by random`, so an order can be replayed. A random run prints its seed in the executor line. |
+| `--repeat <N>` | Run every selected test N times, pass or fail, through Crucible's executor. |
 | `--testsuite <suite,...>` | Run only these suites: `lib`, `bin:<n>`, `test:<n>`, `example:<n>`, `bench:<n>`, `doc`, `md`, or a runner's name. |
 | `--exclude-testsuite <suite,...>` | Never run these suites; exclusion wins over `--testsuite`. |
 | `--group <group,...>` | Run only tests marked with one of these groups. |
@@ -589,6 +592,21 @@ filters, since rustdoc's names match nothing under `--exact`; a Markdown name go
 word, `N)`, which also selects a test of that document whose line ends in the same digits. A
 runner's tests are selected by its suite name. `--group`, `--run-test-id` or
 `--test-files-file` with runner suites alone is an error that names both.
+
+## Order, repeat and history
+
+`--order-by` and `--repeat` run the tests through Crucible's own executor: it builds the test
+binaries, then runs each test alone, `<binary> --exact <name>`, in the package's directory with
+the variables Cargo gives a running test, as nextest does. Libtest's shuffle is nightly-only and
+nextest has no order, so the order is Crucible's: `random` is a Fisher–Yates shuffle over
+SplitMix64, so a seed replays its permutation; `defects` runs first the tests that failed
+recently (failed 5, skipped 1, each run further back counting half, ties to the shorter);
+`duration` the fastest first; `size` reads `crucible(size = "small"|"medium"|"large")`.
+`--retries` works there too. Doctests and Markdown tests run after, in their own steps.
+
+Runs through Crucible's executor and through nextest keep each test's last eight outcomes and
+last duration in `target/crucible/history.json`. A test that passed only on a retry is listed
+in a `flaky` step with the runs it has been flaky in; `--fail-on-flaky` makes that step fail.
 
 ## Listing
 

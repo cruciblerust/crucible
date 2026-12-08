@@ -168,6 +168,27 @@ directory contains it, using `cargo metadata`. The runner passes `-p <package>` 
 - `target/` is ignored even when a project's `.gitignore` does not cover it.
 - Without git, or with a ref git cannot read, the whole workspace runs rather than nothing.
 
+### Order, repeat and history
+
+`--order-by` and `--repeat` run the tests through Crucible's own executor: it builds the test
+binaries, then runs each test alone, `<binary> --exact <name>`, in the package's directory with
+the variables Cargo gives a running test, as nextest does. Libtest's shuffle is nightly-only and
+nextest has no order, so the order is Crucible's: `random` is a Fisher–Yates shuffle over
+SplitMix64, so a seed replays its permutation; `defects` runs first the tests that failed
+recently (failed 5, skipped 1, each run further back counting half, ties to the shorter);
+`duration` the fastest first; `size` reads `crucible(size = "small"|"medium"|"large")`.
+`--retries` works there too. Doctests and Markdown tests run after, in their own steps.
+
+Runs through Crucible's executor and through nextest keep each test's last eight outcomes and
+last duration in `target/crucible/history.json`. A test that passed only on a retry is listed
+in a `flaky` step with the runs it has been flaky in; `--fail-on-flaky` makes that step fail.
+
+| Option | Meaning |
+|---|---|
+| `--order-by <order>` | `default`, `reverse`, `random`, `defects`, `duration` or `size`. Any but `default` runs each test alone through Crucible's executor. |
+| `--random-order-seed <N>` | The seed for `--order-by random`, so an order can be replayed. A random run prints its seed in the executor line. |
+| `--repeat <N>` | Run every selected test N times, pass or fail, through Crucible's executor. |
+
 ### Selecting tests
 
 Every test has an id, the way Cargo runs it: `<package>/<target>::<name>`, `<target>` being
@@ -637,6 +658,7 @@ The decisions live in `DESIGN.md`:
   standard input is a report source.
 - **D-045** — a test carries its file and line; the listing speaks JSON; a line runs its test.
 - **D-046** — suites, groups, test ids, file lists and `--todos` select.
+- **D-047** — Crucible owns the order, the repeat and the history.
 
 ## 10. Current limits and next decisions
 

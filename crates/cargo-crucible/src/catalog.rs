@@ -99,6 +99,8 @@ pub struct Test {
     pub file: Option<String>,
     pub line: Option<usize>,
     pub marks: Marks,
+    /// The test executable Cargo built, for a test Crucible runs itself (D-047).
+    pub executable: Option<PathBuf>,
 }
 
 impl Test {
@@ -393,6 +395,7 @@ pub fn target_tests(
                 marks.ignored = Some(String::new());
             }
             Test {
+                executable: Some(artifact.executable.clone()),
                 package: artifact.package.clone(),
                 target: artifact.target.clone(),
                 name: name.clone(),
@@ -789,6 +792,7 @@ mod tests {
 
     fn test(name: &str, file: Option<&str>, line: Option<usize>) -> Test {
         Test {
+            executable: None,
             package: "app".to_string(),
             target: Target::Lib,
             name: name.to_string(),
@@ -834,6 +838,7 @@ mod tests {
 
     fn marked(package: &str, target: Target, name: &str, file: &str, groups: &[&str]) -> Test {
         Test {
+            executable: None,
             package: package.to_string(),
             target,
             name: name.to_string(),

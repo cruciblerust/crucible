@@ -12,6 +12,8 @@ mod fixtures;
 mod framework;
 mod laravel;
 mod markdown;
+mod order;
+mod ordered;
 mod pdf;
 mod progress;
 mod report;
@@ -255,6 +257,18 @@ struct Cli {
     #[arg(long)]
     list: bool,
 
+    /// Run the tests in this order, each alone, through Crucible's executor (D-047).
+    #[arg(long, value_enum, value_name = "ORDER", default_value_t = order::OrderBy::Default)]
+    order_by: order::OrderBy,
+
+    /// The seed for --order-by random, so an order can be replayed.
+    #[arg(long, value_name = "N")]
+    random_order_seed: Option<u64>,
+
+    /// Run every selected test N times, pass or fail, through Crucible's executor.
+    #[arg(long, value_name = "N", value_parser = parse_positive)]
+    repeat: Option<u32>,
+
     /// Run only these suites: lib, bin:<n>, test:<n>, example:<n>, bench:<n>, doc, md,
     /// or a runner's name; comma-separate (D-046).
     #[arg(long, value_name = "SUITE", value_delimiter = ',')]
@@ -425,6 +439,8 @@ enum ExecutorChoice {
 enum Executor {
     Cargo,
     Nextest,
+    /// Each test alone, in Crucible's order (D-047).
+    Crucible,
 }
 
 impl Executor {
@@ -432,6 +448,7 @@ impl Executor {
         let name = match self {
             Self::Cargo => "cargo",
             Self::Nextest => "nextest",
+            Self::Crucible => "crucible",
         };
 
         match (retries, shard) {
@@ -814,6 +831,7 @@ fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>>
         for name in listed(root, "cargo", &list)? {
             let (file, line) = place(directory, &name).unzip();
             tests.push(catalog::Test {
+                executable: None,
                 package: package.clone(),
                 target: catalog::Target::Doc,
                 marks: catalog::Marks {
@@ -848,6 +866,7 @@ fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>>
             for name in listed(root, &rustdoc, &args)? {
                 let (file, line) = place(directory, &name).unzip();
                 tests.push(catalog::Test {
+                    executable: None,
                     package: package.clone(),
                     target: catalog::Target::Markdown,
                     name,
@@ -865,6 +884,7 @@ fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>>
                 .map(|(name, _)| name.clone())
                 .unwrap_or_default();
             tests.push(catalog::Test {
+                executable: None,
                 package,
                 target: catalog::Target::Runner(listed.runner),
                 name: listed.name,
@@ -1147,8 +1167,22 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
     ));
 
     // An executor that is not installed is missing; the checks still run (D-037).
+    let ordered = cli.order_by != order::OrderBy::Default || cli.repeat.is_some();
+    if cli.random_order_seed.is_some() && cli.order_by != order::OrderBy::Random {
+        anyhow::bail!("--random-order-seed needs --order-by random");
+    }
+    if ordered && cli.executor != ExecutorChoice::Auto {
+        anyhow::bail!(
+            "--order-by and --repeat run each test through Crucible's executor; leave --executor out"
+        );
+    }
+    if ordered && cli.shard.is_some() {
+        anyhow::bail!("--shard needs cargo nextest, which --order-by and --repeat do not use");
+    }
     let executor = if cli.no_tests {
         None
+    } else if ordered {
+        Some(Executor::Crucible)
     } else {
         match resolve_executor(root, cli.executor) {
             Ok(executor) => Some(executor),
@@ -1166,7 +1200,27 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             );
         }
 
-        let label = executor.label(cli.retries, cli.shard);
+        // A random order's seed is printed on every run, so it can be replayed.
+        let seed = cli.random_order_seed.unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos() as u64)
+                .unwrap_or_default()
+        });
+        let mut label = executor.label(cli.retries, cli.shard);
+        if executor == Executor::Crucible {
+            let mut parts = vec![format!("order={:?}", cli.order_by).to_lowercase()];
+            if cli.order_by == order::OrderBy::Random {
+                parts.push(format!("seed={seed}"));
+            }
+            if let Some(repeat) = cli.repeat {
+                parts.push(format!("repeat={repeat}"));
+            }
+            if let Some(retries) = cli.retries {
+                parts.push(format!("retries={retries}"));
+            }
+            label = format!("crucible ({})", parts.join(", "));
+        }
         report.executor = Some(label.clone());
         progress.send(Event::Executor(label));
         progress.phase(Phase::Testing);
@@ -1177,6 +1231,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             progress,
             executor,
             selection.as_ref(),
+            seed,
         );
     }
 
@@ -1383,6 +1438,156 @@ fn record(report: &mut Report, progress: &Progress, step: Step) {
     report.steps.push(step);
 }
 
+/// Each test alone, in the order asked for, `--repeat` times, retried up to
+/// `--retries` (D-047). The output is the runs' libtest output, one after
+/// another, and the ids of the tests that passed only on a retry.
+fn run_ordered(
+    cli: &Cli,
+    root: &Path,
+    progress: &Progress,
+    tests: Vec<catalog::Test>,
+    seed: u64,
+    options: TestOptions<'_>,
+) -> Result<(CommandOutput, Vec<String>)> {
+    let metadata = command::run(
+        root,
+        "cargo",
+        &["metadata", "--format-version", "1", "--no-deps"].map(str::to_string),
+    )?;
+    if !metadata.success() {
+        anyhow::bail!("{}", failure_detail(&metadata));
+    }
+    let metadata: serde_json::Value = serde_json::from_str(&metadata.stdout)?;
+    let target_directory = PathBuf::from(metadata["target_directory"].as_str().unwrap_or("target"));
+    let rustc = |args: &[&str]| -> Result<String> {
+        let output = command::run(
+            root,
+            "rustc",
+            &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(),
+        )?;
+        Ok(output.stdout)
+    };
+    let sysroot = PathBuf::from(rustc(&["--print", "sysroot"])?.trim());
+    let host = rustc(&["-vV"])?
+        .lines()
+        .find_map(|line| line.strip_prefix("host: ").map(str::to_string))
+        .unwrap_or_default();
+    let package = |name: &str| {
+        metadata["packages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|package| package["name"] == name)
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    let mut history = order::History::load(root);
+    let tests = order::order(
+        tests
+            .into_iter()
+            .filter(|test| test.executable.is_some())
+            .filter(|test| {
+                options
+                    .filter
+                    .is_none_or(|filter| test.name.contains(filter))
+            })
+            .filter(|test| {
+                !options
+                    .skip
+                    .iter()
+                    .any(|skip| test.name.contains(skip.as_str()))
+            })
+            .collect(),
+        cli.order_by,
+        seed,
+        &history,
+    );
+    let mut output = CommandOutput {
+        exit_code: Some(0),
+        stdout: String::new(),
+        stderr: String::new(),
+    };
+    let mut flaky = Vec::new();
+
+    'tests: for test in &tests {
+        let Some(executable) = &test.executable else {
+            continue;
+        };
+        let package = package(&test.package);
+        let directory = package["manifest_path"]
+            .as_str()
+            .and_then(|manifest| Path::new(manifest).parent())
+            .unwrap_or(root)
+            .to_path_buf();
+        let env = ordered::cargo_env(
+            &package,
+            &target_directory,
+            &sysroot,
+            &host,
+            std::env::var_os(if cfg!(target_os = "macos") {
+                "DYLD_FALLBACK_LIBRARY_PATH"
+            } else if cfg!(windows) {
+                "PATH"
+            } else {
+                "LD_LIBRARY_PATH"
+            }),
+        );
+        let args = ["--exact", &test.name].map(str::to_string);
+
+        for _ in 0..cli.repeat.unwrap_or(1) {
+            let mut attempt = 0;
+            let (ran, outcome, seconds) = loop {
+                let started = Instant::now();
+                let ran = command::run_with_env(
+                    &directory,
+                    &executable.display().to_string(),
+                    &args,
+                    &env,
+                )?;
+                let seconds = started.elapsed().as_secs_f64();
+                let outcome =
+                    if libtest_count(&ran.stdout, &["failed"]).unwrap_or(0) > 0 || !ran.success() {
+                        order::Kept::Failed
+                    } else if libtest_count(&ran.stdout, &["passed"]).unwrap_or(0) > 0 {
+                        order::Kept::Passed
+                    } else {
+                        order::Kept::Skipped
+                    };
+                if outcome == order::Kept::Failed && attempt < cli.retries.unwrap_or(0) {
+                    attempt += 1;
+                    continue;
+                }
+                break (ran, outcome, seconds);
+            };
+            let passed_on_retry = attempt > 0 && outcome == order::Kept::Passed;
+            if passed_on_retry {
+                flaky.push(test.id());
+            }
+            history.record(&test.id(), outcome, seconds, passed_on_retry);
+            progress.send(Event::TestFinished {
+                name: test.name.clone(),
+                outcome: match outcome {
+                    order::Kept::Passed => Outcome::Passed,
+                    order::Kept::Failed => Outcome::Failed,
+                    order::Kept::Skipped => Outcome::Skipped,
+                },
+            });
+            if output.success() && !ran.success() {
+                output.exit_code = ran.exit_code;
+            }
+            output.stdout.push_str(&ran.stdout);
+            output.stderr.push_str(&ran.stderr);
+            if cli.stop_on_failure && outcome == order::Kept::Failed {
+                break 'tests;
+            }
+        }
+    }
+
+    history.save(root)?;
+    Ok((output, flaky))
+}
+
 /// The groups a selection by id runs, one per package and target (D-045).
 fn selection_groups(tests: &[catalog::Test]) -> Vec<(String, catalog::Target, Vec<String>)> {
     let mut groups = std::collections::BTreeMap::<_, Vec<String>>::new();
@@ -1422,6 +1627,7 @@ fn run_tests(
     progress: &Progress,
     executor: Executor,
     selection: Option<&catalog::Selection>,
+    seed: u64,
 ) {
     let selected = selection.map(|selection| selection.tests.as_slice());
     let live = progress.is_live();
@@ -1452,7 +1658,7 @@ fn run_tests(
     let execute = |executor: Executor, packages: &[String], options: TestOptions<'_>| {
         if live {
             let source = match executor {
-                Executor::Cargo => LiveSource {
+                Executor::Cargo | Executor::Crucible => LiveSource {
                     args: cargo_test_args(packages, options),
                     stream: Stream::Stdout,
                     parser: Box::new(cargo_event),
@@ -1482,7 +1688,7 @@ fn run_tests(
             })
         } else {
             match executor {
-                Executor::Cargo => cargo_test(root, packages, options),
+                Executor::Cargo | Executor::Crucible => cargo_test(root, packages, options),
                 Executor::Nextest => cargo_nextest(root, packages, options),
             }
         }
@@ -1496,7 +1702,21 @@ fn run_tests(
         catalog::Target::Doc => executor == Executor::Cargo,
         _ => true,
     };
-    let test_output = if selected.is_some() {
+    let mut ordered_flaky = None;
+    let mut flaky_ids: Vec<String> = Vec::new();
+    let test_output = if executor == Executor::Crucible {
+        let tests = match selected {
+            Some(tests) => Ok(tests.to_vec()),
+            None => catalog_tests(root, &report.packages),
+        };
+        tests
+            .and_then(|tests| run_ordered(cli, root, progress, tests, seed, options))
+            .map(|(output, flaky)| {
+                ordered_flaky = Some(flaky.len());
+                flaky_ids = flaky;
+                output
+            })
+    } else if selected.is_some() {
         let mut outputs = Vec::new();
         let mut failed = None;
         for (package, target, names) in groups.iter().filter(|(_, target, _)| in_tests_step(target))
@@ -1539,7 +1759,9 @@ fn run_tests(
     // A selection with no test in the tests step records none.
     let test_output = match test_output {
         Ok(output)
-            if selected.is_some() && !groups.iter().any(|(_, target, _)| in_tests_step(target)) =>
+            if executor != Executor::Crucible
+                && selected.is_some()
+                && !groups.iter().any(|(_, target, _)| in_tests_step(target)) =>
         {
             tests_count = Some(0);
             tests_ignored = Some(0);
@@ -1555,11 +1777,22 @@ fn run_tests(
         Some(Ok(output)) => {
             let duration = started.elapsed().as_millis();
             tests_count = tests_ran(executor, &output);
-            if executor == Executor::Cargo {
+            if executor != Executor::Nextest {
                 tests_ignored = libtest_ignored(&output.stdout);
             }
             tests_failed = !output.success();
-            flaky = flaky_count(executor, &output);
+            flaky = ordered_flaky.or_else(|| flaky_count(executor, &output));
+            // nextest names each test's binary and time: the history keeps them (D-047).
+            if executor == Executor::Nextest {
+                let mut history = order::History::load(root);
+                for ran in ordered::nextest_results(&output.stderr) {
+                    history.record(&ran.id, ran.outcome, ran.seconds, ran.flaky);
+                    if ran.flaky {
+                        flaky_ids.push(ran.id);
+                    }
+                }
+                let _ = history.save(root);
+            }
             let step = if output.success() {
                 Step::passed("tests", output.exit_code, duration)
             } else {
@@ -1579,7 +1812,7 @@ fn run_tests(
         ),
     }
 
-    if executor == Executor::Nextest {
+    if executor != Executor::Cargo {
         let started = Instant::now();
 
         if !runs_doctests(cli.stop_on_failure, tests_failed) {
@@ -1732,7 +1965,15 @@ fn run_tests(
         record(report, progress, step);
     }
 
-    if let Some(step) = flaky_step(policy.flaky, flaky) {
+    let history = order::History::load(root);
+    let named = flaky_ids
+        .iter()
+        .map(|id| {
+            let runs = history.tests.get(id).map_or(1, |entry| entry.flaky);
+            (id.clone(), runs)
+        })
+        .collect::<Vec<_>>();
+    if let Some(step) = flaky_step(policy.flaky, flaky, &named) {
         record(report, progress, step);
     }
 
@@ -1872,23 +2113,45 @@ fn flaky_count(executor: Executor, output: &CommandOutput) -> Option<usize> {
 }
 
 /// The `flaky` step when the option is on and a test passed only on retry.
-fn flaky_step(fail_on_flaky: bool, flaky: Option<usize>) -> Option<Step> {
-    let flaky = flaky.filter(|flaky| fail_on_flaky && *flaky > 0)?;
+fn flaky_step(fail_on_flaky: bool, flaky: Option<usize>, named: &[(String, u32)]) -> Option<Step> {
+    let flaky = flaky.filter(|flaky| *flaky > 0)?;
+    if !fail_on_flaky && named.is_empty() {
+        return None;
+    }
     let tests = if flaky == 1 { "test" } else { "tests" };
+    let policy = if fail_on_flaky {
+        " (--fail-on-flaky)"
+    } else {
+        ""
+    };
+    let mut detail = format!("{flaky} {tests} passed only on retry{policy}");
+    // Each named with the runs it has been flaky in, from the history (D-047).
+    if !named.is_empty() {
+        let names = named
+            .iter()
+            .map(|(id, runs)| {
+                let plural = if *runs == 1 { "run" } else { "runs" };
+                format!("{id} (flaky in {runs} {plural})")
+            })
+            .collect::<Vec<_>>();
+        detail.push_str(": ");
+        detail.push_str(&names.join(", "));
+    }
 
-    Some(Step::failed(
-        "flaky",
-        None,
-        format!("{flaky} {tests} passed only on retry (--fail-on-flaky)"),
-        0,
-    ))
+    Some(if fail_on_flaky {
+        Step::failed("flaky", None, detail, 0)
+    } else {
+        let mut step = Step::passed("flaky", None, 0);
+        step.detail = Some(detail);
+        step
+    })
 }
 
 /// Passed plus failed tests in the tests step's output; `None` when the
 /// output does not say (D-033).
 fn tests_ran(executor: Executor, output: &CommandOutput) -> Option<usize> {
     match executor {
-        Executor::Cargo => libtest_ran(&output.stdout),
+        Executor::Cargo | Executor::Crucible => libtest_ran(&output.stdout),
         Executor::Nextest => nextest_ran(&output.stderr),
     }
 }
@@ -3533,7 +3796,7 @@ mod tests {
 
     #[test]
     fn a_flaky_run_fails_only_with_the_option() {
-        let step = flaky_step(true, Some(1)).expect("a step");
+        let step = flaky_step(true, Some(1), &[]).expect("a step");
         assert_eq!("flaky", step.name);
         assert_eq!(report::Outcome::Failed, step.outcome);
         assert_eq!(
@@ -3541,9 +3804,35 @@ mod tests {
             step.detail.as_deref()
         );
 
-        assert!(flaky_step(false, Some(1)).is_none());
-        assert!(flaky_step(true, Some(0)).is_none());
-        assert!(flaky_step(true, None).is_none());
+        assert!(flaky_step(true, Some(0), &[]).is_none());
+        assert!(flaky_step(true, None, &[]).is_none());
+        assert!(flaky_step(false, Some(1), &[]).is_none());
+    }
+
+    #[test]
+    fn the_tests_that_passed_only_on_retry_are_listed_with_their_runs() {
+        let named = [
+            ("app/test:flaky::sometimes".to_string(), 3),
+            ("app/lib::tests::net".to_string(), 1),
+        ];
+
+        let step = flaky_step(false, Some(2), &named).expect("a step");
+        assert_eq!(report::Outcome::Passed, step.outcome);
+        assert_eq!(
+            Some(
+                "2 tests passed only on retry: app/test:flaky::sometimes (flaky in 3 runs), app/lib::tests::net (flaky in 1 run)"
+            ),
+            step.detail.as_deref()
+        );
+
+        let step = flaky_step(true, Some(2), &named).expect("a step");
+        assert_eq!(report::Outcome::Failed, step.outcome);
+        assert_eq!(
+            Some(
+                "2 tests passed only on retry (--fail-on-flaky): app/test:flaky::sometimes (flaky in 3 runs), app/lib::tests::net (flaky in 1 run)"
+            ),
+            step.detail.as_deref()
+        );
     }
 
     #[test]

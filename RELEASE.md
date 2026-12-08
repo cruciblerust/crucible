@@ -101,7 +101,13 @@
   `--run-test-id`, `--test-id-filter-file` and `--test-files-file`; `--list-suites`,
   `--list-groups`, and `--todos` with `--assignee` and `--issue`.
 - `--list` names a runner's tests by the file the runner names, as the run does.
-- Two hundred and thirty tests, fmt, clippy and the workspace suite are clean.
+- `--order-by default|reverse|random|defects|duration|size`, `--random-order-seed` and
+  `--repeat` (D-047) run each test alone through Crucible's own executor, with Cargo's
+  environment. The random order is a seeded Fisher–Yates over SplitMix64, printed and
+  replayable; `defects` and `duration` read a history of each test's last eight outcomes and
+  duration, kept from Crucible's and nextest's runs. A test that passed only on a retry is
+  listed in a `flaky` step with the runs it has been flaky in.
+- Two hundred and forty-three tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

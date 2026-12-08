@@ -1050,6 +1050,23 @@ The owner, 2026-12-08: approved. PHP D-021 and D-038.
   back counting half, ties going to the shorter test; `duration` runs the fastest first; a test
   that passed on a retry is flaky, counted per test across runs, and listed.
 - **`--repeat N`** runs every selected test N times, pass or fail; each run is a test event.
+- **The environment is Cargo's.** ✓ Measured: `cargo test` gives a running test `CARGO`,
+  `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, every `CARGO_PKG_*` from the manifest and a
+  library path of the target's `debug` folder and the toolchain's libraries, in the package's
+  directory; nextest gives the same. Crucible's executor sets them from `cargo metadata`.
+- **Whose runs the history keeps.** Crucible's executor's and nextest's: ✓ measured, nextest
+  names each test's binary and time (`PASS [ 0.016s] (1/2) probe tests::quick`, `TRY 2 PASS`,
+  `FLAKY 2/3`), and its binary id names the target (`probe::api` is `test:api`). PHP's history
+  keeps eight outcomes per test (`ResultCache::HISTORY_LIMIT`); so does Crucible's. A test that
+  passed only on a retry is listed in a `flaky` step with its runs, failing under
+  `--fail-on-flaky`.
+- ✓ Built: before it, `--order-by`, `--random-order-seed` and `--repeat` were unknown
+  arguments; after it, on a probe package, `reverse` and `size` give their orders, seed 7 gives
+  the same permutation twice and seed 8 another, `defects` runs the failed test first, the
+  skipped next and the rest fastest first, `duration` the 0.3 s test last, `--repeat 2 quick`
+  runs `tests::quick` twice and nothing else, and `--retries 1` lists the test that fails once
+  as flaky, under Crucible's executor and nextest's, failing the run with `--fail-on-flaky`.
+  Crucible's own 243 tests pass run one per process in seed 11's order, in 2.9 s.
 
 ### D-048: `--profile` lists the slowest tests with their share of the run
 
