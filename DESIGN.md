@@ -788,6 +788,13 @@ detail.
   `Finished … in 0.04s`, rustdoc's `all doctests ran in 0.54s; merged doctests compilation
   took 0.53s`, nextest's `[   0.046s]` and `(k/n)`, and the thread id in
   `thread 'name' (21001) panicked`; with cargo, removing them made six runs of six identical.
+  A failing doctest also panics in a directory rustdoc names at random
+  (`/tmp/rustdoctestBMjsiM/doctest_bundle_2024.rs:6:1`), which differed between two runs in
+  the tests or doctests step and in mutants' baseline; the location keeps its file, line and
+  column. ✓ Measured: with fmt, clippy, cpd, coverage, mutants and typecheck failing or passing
+  on one crate, three runs give one report with cargo and with nextest; the Laravel step gives
+  one over three runs on Crucible's own workspace (no findings) and on a crate without
+  `laravel-rust` (an error); a run with Laravel findings is not measured.
   This is the one rule PHP does not have: it builds its report from its own events and quotes
   no tool's output.
 - **Not this flag's job: which failure a detail shows.** With nextest the 20-line tail ends

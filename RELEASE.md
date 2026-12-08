@@ -51,11 +51,12 @@
 - `--reproducible` writes the same bytes for the same code, PHP Crucible's D-138 (D-041). Two
   runs of one crate with four failures differed in every format; over six runs under the
   flag agent, JSON, NDJSON, Markdown, SARIF and PDF give one, with cargo and with nextest. They
-  leave out step durations and the times and thread ids in the tool output they quote. The
+  leave out step durations, and the times, thread ids and rustdoc's random doctest directory
+  in the tool output they quote; every check step was measured. The
   event stream, Clover, OpenClover, Crap4J and Cobertura carry `SOURCE_DATE_EPOCH`, or the
   epoch; llvm-cov's HTML loses its `Created:` heading; two coverage runs a minute apart write
   the same seven files. `human`, JUnit and the live view keep real times.
-- One hundred and eighty-two tests, fmt, clippy and the workspace suite are clean.
+- One hundred and eighty-three tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

@@ -71,6 +71,15 @@ fn untimed_line(line: &str) -> Option<String> {
         line.replace_range(start + 1..start + 3 + end + 1, "");
     }
 
+    // rustdoc compiles a doctest in a directory with a random name:
+    // `panicked at /tmp/rustdoctestBMjsiM/doctest_bundle_2024.rs:6:1:`.
+    if let Some(found) = line.find("/rustdoctest")
+        && let Some(start) = line[..found].rfind(' ')
+        && let Some(end) = line[found + 1..].find('/')
+    {
+        line.replace_range(start + 1..found + 1 + end + 1, "");
+    }
+
     // nextest: `Nextest run ID <uuid> with nextest profile: default`.
     if let Some(rest) = trimmed.strip_prefix("Nextest run ID ")
         && let Some((_, profile)) = rest.split_once(' ')
@@ -221,6 +230,26 @@ mod tests {
         assert_eq!(
             "    thread 'more::b1' panicked at src/lib.rs:10:23:",
             untimed_output("    thread 'more::b1' (26321) panicked at src/lib.rs:10:23:")
+        );
+    }
+
+    #[test]
+    fn a_doctest_panic_loses_rustdocs_random_directory() {
+        assert_eq!(
+            "thread 'main' panicked at doctest_bundle_2024.rs:6:1:",
+            untimed_output(
+                "thread 'main' panicked at /tmp/rustdoctestBMjsiM/doctest_bundle_2024.rs:6:1:"
+            )
+        );
+        assert_eq!(
+            "    thread 'main' panicked at doctest_bundle_2024.rs:6:1:",
+            untimed_output(
+                "    thread 'main' (4417) panicked at /var/tmp/x/rustdoctest7wFlZe/doctest_bundle_2024.rs:6:1:"
+            )
+        );
+        assert_eq!(
+            "thread 'tests::breaks' panicked at src/lib.rs:6:27:",
+            untimed_output("thread 'tests::breaks' panicked at src/lib.rs:6:27:")
         );
     }
 

@@ -122,7 +122,8 @@ two runs of the same code write the same bytes and `cmp` answers whether behavio
 - `agent`, `json`, `ndjson`, `markdown`, `sarif` and `pdf` carry no step duration; the key or
   column is left out, never written as `0`. The tool output a step quotes loses its times
   (`finished in 0.03s`, cargo's `Finished … in 0.25s`, rustdoc's `all doctests ran in …`,
-  nextest's `[ 0.046s]`, `(k/n)` and run ID) and the panicking thread's id.
+  nextest's `[ 0.046s]`, `(k/n)` and run ID), the panicking thread's id, and the random
+  directory rustdoc compiles a doctest in (`/tmp/rustdoctestBMjsiM/`).
 - The event stream, Clover, OpenClover, Crap4J and Cobertura are stamped with
   `SOURCE_DATE_EPOCH` (`SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)`), or the epoch when it is
   unset. llvm-cov's HTML loses its `Created:` heading. The event stream keeps real durations.
