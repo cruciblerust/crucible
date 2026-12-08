@@ -22,6 +22,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--log-events-json <file>` | Write the live event stream as NDJSON. |
 | `--log-events-text <file>` | Write the live event stream as `seq event` lines. |
 | `--log-events-verbose <file>` | Write the live event stream with each payload field. |
+| `--reproducible` | Leave out what the run's timing decides in what is written for machines, and stamp times with `SOURCE_DATE_EPOCH`. |
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
 | `--test-threads <N>` | Number of test threads. Serial tests: `--test-threads 1`. |
@@ -111,6 +112,23 @@ created; the targets combine with any `--format`, `--report` and the live view.
 Cargo reports an ignored test as a `skip`; nextest at its default status level reports none.
 `test:start`, `test:output` and suite events are not written: neither runner prints them where
 Crucible reads. `--format ndjson` is different: the finished report, rendered once at the end.
+
+## Reproducible output
+
+`--reproducible` leaves out what the run's timing decides in what is written for machines, so
+two runs of the same code write the same bytes and `cmp` answers whether behaviour changed
+(D-041, PHP Crucible's D-138):
+
+- `agent`, `json`, `ndjson`, `markdown`, `sarif` and `pdf` carry no step duration; the key or
+  column is left out, never written as `0`. The tool output a step quotes loses its times
+  (`finished in 0.03s`, cargo's `Finished … in 0.25s`, rustdoc's `all doctests ran in …`,
+  nextest's `[ 0.046s]`, `(k/n)` and run ID) and the panicking thread's id.
+- The event stream, Clover, OpenClover, Crap4J and Cobertura are stamped with
+  `SOURCE_DATE_EPOCH` (`SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)`), or the epoch when it is
+  unset. llvm-cov's HTML loses its `Created:` heading. The event stream keeps real durations.
+- `human`, JUnit and the live view keep real times: `human` and the live view are the console,
+  and to JUnit's readers a duration is a result. A `--report human=PATH` file is not
+  reproducible; use one of the formats above.
 
 ## Live view
 

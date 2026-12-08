@@ -10,6 +10,7 @@ mod laravel;
 mod pdf;
 mod progress;
 mod report;
+mod reproducible;
 mod runner;
 mod selection;
 mod state;
@@ -111,6 +112,11 @@ struct Cli {
     /// Write the live event stream as `seq event key=value` lines to FILE.
     #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
     log_events_verbose: Option<PathBuf>,
+
+    /// Leave out what the run's timing decides in what is written for machines, and stamp
+    /// times with SOURCE_DATE_EPOCH (the epoch when unset), so two runs write the same bytes.
+    #[arg(long)]
+    reproducible: bool,
 
     /// Fail the coverage step below this line coverage, judged as printed
     /// (two places); asks for the coverage check (D-035).
@@ -390,6 +396,7 @@ fn run() -> Result<()> {
 
     if cli.doctor {
         let mut report = Report::new("cargo crucible --doctor");
+        report.reproducible = cli.reproducible;
         report.steps = diagnose(&root);
         let mut linked = Step::passed("laravel-rust", Some(0), 0);
         linked.detail = Some(framework::linked());
@@ -404,7 +411,7 @@ fn run() -> Result<()> {
     }
 
     if cli.list {
-        return run_list(&root, format);
+        return run_list(&root, format, cli.reproducible);
     }
 
     let explicit = matches!(
@@ -512,7 +519,11 @@ fn event_log(cli: &Cli) -> Result<Option<SharedLog>> {
         return Ok(None);
     }
 
-    let log = EventLog::new(targets, Box::new(std::time::SystemTime::now));
+    // Under --reproducible every event carries the source's date (D-041).
+    let stamp = cli.reproducible.then(|| {
+        std::time::UNIX_EPOCH + Duration::from_secs(reproducible::source_date_epoch().unwrap_or(0))
+    });
+    let log = EventLog::new(targets, Box::new(std::time::SystemTime::now)).with_stamp(stamp);
     Ok(Some(std::sync::Arc::new(std::sync::Mutex::new(log))))
 }
 
@@ -587,12 +598,13 @@ fn rules_listing(explain: Option<&str>, format: Format) -> Result<String> {
     Ok(output)
 }
 
-fn run_list(root: &Path, format: Format) -> Result<()> {
+fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
     let output = cargo_test_list(root)?;
 
     if !output.success() {
         let step = Step::failed("list", output.exit_code, failure_detail(&output), 0);
         let mut report = Report::new("cargo crucible --list");
+        report.reproducible = reproducible;
         report.steps.push(step);
         print!("{}", report.render(format));
         std::process::exit(report.exit_code());
@@ -633,6 +645,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
     progress.phase(Phase::Selecting);
 
     let mut report = Report::new("cargo crucible");
+    report.reproducible = cli.reproducible;
 
     if let Some(reference) = &cli.changed {
         let files = changed_files_since(root, reference)?;
@@ -761,6 +774,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                         let reports = CoverageReports {
                             llvm_cov: coverage_reports(cli),
                             clover: clover_reports(cli),
+                            reproducible: cli.reproducible,
                         };
                         let step = coverage_step(root, &mode, cli.min, &reports, started);
                         coverage_run = Some(mode);
@@ -1539,22 +1553,68 @@ fn coverage_reports(cli: &Cli) -> Vec<Vec<String>> {
     .collect()
 }
 
+/// llvm-cov's Cobertura stamps the run's time and its HTML pages say when they
+/// were created, and llvm-cov ignores SOURCE_DATE_EPOCH: the Cobertura gets the
+/// source's date and the HTML loses the heading, as PHP's HTML has none (D-041).
+fn undate_llvm_cov(root: &Path, report: &[String]) -> Result<()> {
+    let (Some(format), Some(path)) = (report.first(), report.last()) else {
+        return Ok(());
+    };
+    let path = root.join(path);
+
+    match format.as_str() {
+        "--cobertura" => {
+            let xml = std::fs::read_to_string(&path)?;
+            let stamp = reproducible::stamp(true, reproducible::source_date_epoch(), 0);
+            std::fs::write(&path, reproducible::restamp_cobertura(&xml, stamp))?;
+        }
+        "--html" => {
+            let mut directories = vec![path];
+            while let Some(directory) = directories.pop() {
+                for entry in std::fs::read_dir(&directory)? {
+                    let entry = entry?.path();
+                    if entry.is_dir() {
+                        directories.push(entry);
+                    } else if entry
+                        .extension()
+                        .is_some_and(|extension| extension == "html")
+                    {
+                        let html = std::fs::read_to_string(&entry)?;
+                        std::fs::write(&entry, reproducible::undate_html(&html))?;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    Ok(())
+}
+
 /// The report files a coverage run writes: llvm-cov's own, and Crucible's Clover.
 struct CoverageReports {
     llvm_cov: Vec<Vec<String>>,
     clover: Vec<(PathBuf, Document)>,
+    /// `--reproducible`: the documents carry the source's date (D-041).
+    reproducible: bool,
 }
 
 /// Write Crucible's own coverage documents from the last instrumented run
 /// (D-039, D-040).
-fn write_clover(root: &Path, lcov: &str, clover: &[(PathBuf, Document)]) -> Result<()> {
+fn write_clover(
+    root: &Path,
+    lcov: &str,
+    clover: &[(PathBuf, Document)],
+    reproducible: bool,
+) -> Result<()> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let packages = selection::package_directories(&canonical)?;
     let files = clover::from_lcov(lcov, &canonical, &packages);
-    let timestamp = std::time::SystemTime::now()
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or(0);
+    let timestamp = reproducible::stamp(reproducible, reproducible::source_date_epoch(), now);
 
     for (path, document) in clover {
         let path = root.join(path);
@@ -1650,7 +1710,13 @@ fn coverage_step(
         let args: Vec<&str> = report.iter().map(String::as_str).collect();
 
         match cargo_llvm_cov_report(root, mode, &args) {
-            Ok(output) if output.success() => {}
+            Ok(output) if output.success() => {
+                if reports.reproducible
+                    && let Err(error) = undate_llvm_cov(root, report)
+                {
+                    return Step::error("coverage", error.to_string(), elapsed());
+                }
+            }
             Ok(output) => {
                 return Step::failed(
                     "coverage",
@@ -1664,7 +1730,7 @@ fn coverage_step(
     }
 
     if !reports.clover.is_empty()
-        && let Err(error) = write_clover(root, &lcov, &reports.clover)
+        && let Err(error) = write_clover(root, &lcov, &reports.clover, reports.reproducible)
     {
         return Step::error("coverage", error.to_string(), elapsed());
     }
@@ -2136,6 +2202,20 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{option}: {error}"));
             assert!(wants_coverage(&cli), "{option}");
         }
+    }
+
+    #[test]
+    fn reproducible_is_an_option() {
+        assert!(Cli::try_parse_from(["cargo-crucible", "--reproducible"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "cargo-crucible",
+                "--reproducible",
+                "--coverage-crap4j",
+                "out/crap4j.xml"
+            ])
+            .is_ok()
+        );
     }
 
     #[test]

@@ -34,7 +34,6 @@ PHP has these; Rust has no decision either way:
 | Coverage depth | built-in line/branch/path coverage, thresholds, Clover/Cobertura/HTML/XML/text | `cargo llvm-cov` as a check: line and branch totals, `--min`, Cobertura/HTML/text/LCOV, Clover, OpenClover and Crap4J with methods, complexity and CRAP; no path coverage |
 | Mutation depth | `mutate`, mutation index, score over covered mutants, resume | `cargo mutants --workspace` after coverage: PHP's score and verdict, `--changed` via `--in-diff`; no resume |
 | Report depth | JSON, SARIF, Markdown, PDF, JUnit, OTR, testdox, TeamCity | human, agent, JSON, Markdown, JUnit, SARIF, NDJSON, PDF |
-| Reproducible output | `--reproducible`, `SOURCE_DATE_EPOCH`, durations omitted | deterministic PDF only; no global switch |
 | Slow-test profile | `--profile` with runtime shares | none |
 | DX | `--init`, `manual`, `completion`, migration tools | `--doctor` only |
 
@@ -57,6 +56,10 @@ PHP has these; Rust has no decision either way:
 - the exit policy: only failures fail by default, with `--fail-on-empty-test-suite`,
   `--fail-on-flaky`, `--fail-on-skipped`, `--fail-on-all-issues` and `--stop-on-failure`; risky,
   incomplete, deprecation, notice and warning have no libtest event (**D-033**);
+- `--reproducible`: durations left out of what is written for machines, `SOURCE_DATE_EPOCH` or
+  the epoch on the event stream and the coverage documents (**D-041**); Rust also strips the
+  times and thread ids from the tool output it quotes, and stamps Crap4J, which PHP's writer
+  leaves at the run's time;
 - a listing of what can be named: PHP's `extensions` lists plugins, Rust's `--rules` and
   `--explain` list the Laravel rules.
 

@@ -81,21 +81,37 @@ fn build_lines(report: &Report) -> Vec<String> {
 
     lines.push(String::new());
     lines.push("Steps".to_string());
-    lines.push(format!(
-        "{:<24} {:<9} {:<6} {}",
-        "STEP", "OUTCOME", "EXIT", "DURATION"
-    ));
+    if report.untimed {
+        lines.push(format!("{:<24} {:<9} {}", "STEP", "OUTCOME", "EXIT"));
+    } else {
+        lines.push(format!(
+            "{:<24} {:<9} {:<6} {}",
+            "STEP", "OUTCOME", "EXIT", "DURATION"
+        ));
+    }
 
     for step in &report.steps {
-        lines.push(format!(
-            "{:<24} {:<9} {:<6} {} ms",
-            step.name,
-            step.outcome.word(),
-            step.exit_code
-                .map(|code| code.to_string())
-                .unwrap_or_else(|| "n/a".to_string()),
-            step.duration_ms,
-        ));
+        let exit = step
+            .exit_code
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "n/a".to_string());
+
+        if report.untimed {
+            lines.push(format!(
+                "{:<24} {:<9} {}",
+                step.name,
+                step.outcome.word(),
+                exit
+            ));
+        } else {
+            lines.push(format!(
+                "{:<24} {:<9} {:<6} {} ms",
+                step.name,
+                step.outcome.word(),
+                exit,
+                step.duration_ms,
+            ));
+        }
 
         if let Some(detail) = &step.detail {
             for line in detail.lines() {

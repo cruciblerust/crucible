@@ -490,7 +490,7 @@ pub fn tests_failure_detail(nextest: bool, output: &CommandOutput) -> String {
 
 /// The test a nextest status line names, `binary test`, when the line is one:
 /// `        FAIL [   0.017s] (1/5) repro tests::breaks`.
-fn nextest_status_key(line: &str) -> Option<&str> {
+pub(crate) fn nextest_status_key(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
     let (status, rest) = trimmed.split_once(" [")?;
     if status.is_empty()

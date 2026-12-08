@@ -748,3 +748,60 @@ half (complexity 11 and 3 at 50% coverage) and printed 0.01 apart until both use
 - `project` is the root's path. The timestamp is `YYYY-MM-DD HH:MM:SS` in UTC; PHP writes the
   server's local time, which std Rust cannot read without a dependency, and UTC is the zone
   every other Crucible timestamp already uses.
+
+### D-041: `--reproducible` is PHP Crucible's, for what Rust's run writes
+
+PHP's D-138: under the flag, two runs of the same code write the same bytes, so `cmp` answers
+whether behaviour changed. No Rust format does today. ✓ Measured on a crate with one passing
+and four failing tests, two runs per `--format`: all eight formats differed, with cargo and
+with nextest, from the step's `duration_ms` and from the tool output a failure quotes as its
+detail.
+
+- **Durations are omitted, never zeroed** (PHP D-138 D1), in what is written for machines:
+  JSON, NDJSON, Markdown, SARIF, PDF and agent (the format "that costs little context" for an
+  agent; README). JUnit keeps them, as PHP's does (PHP HELP: "a duration is a result its
+  consumer reads").
+- **`human` and the live view keep real time.** They are the console, text for a person, and
+  PHP leaves its console untouched ("the flag changes what is written for machines, not what
+  is shown to you"). A `--report human=PATH` file is therefore not reproducible, and the help
+  says so: a reproducible file is one of the machine formats above.
+- **Timestamps** follow PHP's rule (HELP, "Reproducible output"): the event stream and the
+  coverage documents take `SOURCE_DATE_EPOCH`, or the epoch when it is unset. That is the
+  event stream's `ts`, Clover's and OpenClover's `generated` and `timestamp`, Crap4J's
+  `<timestamp>` and Cobertura's `timestamp`. The event stream's durations stay real (PHP: "durations
+  are monotonic, taken at the call site, so no clock can freeze them"): Rust's `run:finish`
+  reads its duration from the run's clock (`events.rs:96`), so the frozen time is a stamp
+  beside that clock, never the clock itself. Rust's report formats carry no generation time to
+  omit (no time in `report.rs`).
+- **PHP's Crap4J** writes `date('Y-m-d H:i:s')` and is given no clock (`Crap4jWriter.php:87`),
+  so its stamp is the run's time under the flag, against PHP's own HELP. ✓ Measured on PHP
+  Crucible 2.0.0-beta.2, two runs with `--reproducible` and `SOURCE_DATE_EPOCH=1700000000`:
+  Crap4J stamped `15:13:46` and `15:13:53`, Clover and Cobertura `1700000000`. Crucible follows the
+  HELP, as it does where PHP disagrees with itself (D-040).
+- **llvm-cov's Cobertura and HTML** carry the run's time and ignore `SOURCE_DATE_EPOCH`
+  (✓ measured, cargo-llvm-cov 0.9.4: `timestamp="1796742480"` and `Created: 2026-12-08 16:08`
+  with `SOURCE_DATE_EPOCH=1700000000`). Crucible rewrites Cobertura's `timestamp` after
+  llvm-cov writes it, and removes the HTML's `Created:` text: PHP's HTML report carries no
+  date (none in `HtmlReport.php`, none in its published report).
+- **Quoted tool output** loses its times and thread ids, and only those, in the formats that
+  omit durations. ✓ Measured as the cause: libtest's `finished in 0.03s`, cargo's
+  `Finished … in 0.04s`, rustdoc's `all doctests ran in 0.54s; merged doctests compilation
+  took 0.53s`, nextest's `[   0.046s]` and `(k/n)`, and the thread id in
+  `thread 'name' (21001) panicked`; with cargo, removing them made six runs of six identical.
+  This is the one rule PHP does not have: it builds its report from its own events and quotes
+  no tool's output.
+- **Not this flag's job: which failure a detail shows.** With nextest the 20-line tail ends
+  inside whichever test failed last, so the panic shown changes from run to run (✓ measured:
+  five different results in six runs once times and thread ids are removed). That breaks the
+  "one deterministic report" the README and MANUAL promise on every run, with or without the
+  flag, so it is a defect fixed in the runner, red then green, before this entry's code
+  (`0d0bd32`).
+  libtest is not affected: ✓ measured, failures finishing `z`, `m`, `a` are listed `a`, `m`,
+  `z`, in three runs of three.
+- ✓ Measured after the change: six runs per format on the crate above give one result for
+  agent, JSON, NDJSON, Markdown, SARIF and PDF, with cargo and with nextest; `human` and JUnit
+  give six. Two coverage runs 61 seconds apart write identical Cobertura, HTML, Clover,
+  OpenClover, Crap4J, LCOV and text files, stamped `0` without `SOURCE_DATE_EPOCH` and
+  `1700000000` with it; their event streams differ only in durations. Without the flag the
+  same run carries the real time and durations with `SOURCE_DATE_EPOCH` set, and the existing
+  tests of the formats and of the event stream pass unchanged.

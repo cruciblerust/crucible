@@ -24,6 +24,8 @@ pub type Clock = Box<dyn FnMut() -> SystemTime + Send>;
 pub struct EventLog {
     targets: Vec<(Rendering, Box<dyn Write + Send>)>,
     clock: Clock,
+    /// `--reproducible` (D-041): every event's `ts`, while durations stay the clock's.
+    stamp: Option<SystemTime>,
     seq: u64,
     started: Option<SystemTime>,
     passed: usize,
@@ -36,12 +38,19 @@ impl EventLog {
         Self {
             targets,
             clock,
+            stamp: None,
             seq: 0,
             started: None,
             passed: 0,
             failed: 0,
             skipped: 0,
         }
+    }
+
+    /// Stamp every event at `stamp` instead of the clock's time (D-041).
+    pub fn with_stamp(mut self, stamp: Option<SystemTime>) -> Self {
+        self.stamp = stamp;
+        self
     }
 
     /// `run:start`, the first event.
@@ -116,7 +125,7 @@ impl EventLog {
         self.started.get_or_insert(now);
         self.seq += 1;
         let payload = payload(now);
-        let ts = timestamp(now);
+        let ts = timestamp(self.stamp.unwrap_or(now));
 
         for (rendering, target) in &mut self.targets {
             let line = render(*rendering, self.seq, name, &ts, &payload);
@@ -255,6 +264,10 @@ mod tests {
 
     /// A run of three tests and one failed step, each event 1 ms after the last.
     fn run(rendering: Rendering) -> String {
+        run_stamped(rendering, None)
+    }
+
+    fn run_stamped(rendering: Rendering, stamp: Option<SystemTime>) -> String {
         let buffer = Buffer::default();
         let mut tick = 0;
         let clock: Clock = Box::new(move || {
@@ -262,7 +275,8 @@ mod tests {
             tick += 1;
             time
         });
-        let mut log = EventLog::new(vec![(rendering, Box::new(buffer.clone()))], clock);
+        let mut log =
+            EventLog::new(vec![(rendering, Box::new(buffer.clone()))], clock).with_stamp(stamp);
 
         log.start("9.9.9");
         log.observe(&Event::SuiteStarted { total: 3 });
@@ -286,6 +300,25 @@ mod tests {
         log.finish();
 
         buffer.text()
+    }
+
+    #[test]
+    fn a_stamped_stream_carries_one_time_and_real_durations() {
+        let stream = run_stamped(
+            Rendering::Json,
+            Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+        );
+        let lines = stream.lines().collect::<Vec<_>>();
+
+        assert_eq!(7, lines.len());
+        for line in &lines {
+            assert!(
+                line.contains(r#""ts":"2023-11-14T22:13:20.000000+00:00""#),
+                "{line}"
+            );
+        }
+        assert!(lines[4].contains(r#""duration":1.5"#), "{}", lines[4]);
+        assert!(lines[6].contains(r#""duration":0.006"#), "{}", lines[6]);
     }
 
     #[test]

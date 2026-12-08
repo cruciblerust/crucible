@@ -171,6 +171,13 @@ pub struct Report {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<String>,
     pub steps: Vec<Step>,
+    /// `--reproducible` (D-041): what is written for machines leaves out
+    /// what the run's timing decides.
+    #[serde(skip)]
+    pub reproducible: bool,
+    /// The copy a reproducible report renders: no durations.
+    #[serde(skip)]
+    pub(crate) untimed: bool,
 }
 
 impl Report {
@@ -183,6 +190,8 @@ impl Report {
             related: Vec::new(),
             packages: Vec::new(),
             steps: Vec::new(),
+            reproducible: false,
+            untimed: false,
         }
     }
 
@@ -205,6 +214,20 @@ impl Report {
     }
 
     pub fn render(&self, format: Format) -> String {
+        // What is written for machines leaves out what the run's timing
+        // decides; the console's `human` and JUnit keep it (D-041).
+        if self.reproducible && !matches!(format, Format::Human | Format::Junit) {
+            let mut untimed = self.clone();
+            untimed.reproducible = false;
+            untimed.untimed = true;
+            for step in &mut untimed.steps {
+                if let Some(detail) = &step.detail {
+                    step.detail = Some(crate::reproducible::untimed_output(detail));
+                }
+            }
+            return untimed.render(format);
+        }
+
         match format {
             Format::Human => self.human(),
             Format::Agent => self.agent(),
@@ -218,7 +241,19 @@ impl Report {
     }
 
     fn json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_string())
+        let Ok(mut value) = serde_json::to_value(self) else {
+            return "{}".to_string();
+        };
+        if self.untimed
+            && let Some(steps) = value["steps"].as_array_mut()
+        {
+            for step in steps {
+                if let Some(step) = step.as_object_mut() {
+                    step.remove("duration_ms");
+                }
+            }
+        }
+        serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string())
     }
 
     fn human(&self) -> String {
@@ -285,14 +320,17 @@ impl Report {
         for step in &self.steps {
             let _ = write!(
                 out,
-                "STEP name={} outcome={} exit={} duration_ms={}",
+                "STEP name={} outcome={} exit={}",
                 escape(&step.name),
                 step.outcome.glyph().to_lowercase(),
                 step.exit_code
                     .map(|code| code.to_string())
                     .unwrap_or_else(|| "n/a".to_string()),
-                step.duration_ms,
             );
+
+            if !self.untimed {
+                let _ = write!(out, " duration_ms={}", step.duration_ms);
+            }
 
             if let Some(detail) = &step.detail {
                 let _ = write!(out, " detail=\"{}\"", escape(detail));
@@ -370,20 +408,38 @@ impl Report {
         }
 
         let _ = writeln!(out, "\n## Steps\n");
-        let _ = writeln!(out, "| Step | Outcome | Exit | Duration |");
-        let _ = writeln!(out, "| --- | --- | --- | --- |");
+        if self.untimed {
+            let _ = writeln!(out, "| Step | Outcome | Exit |");
+            let _ = writeln!(out, "| --- | --- | --- |");
+        } else {
+            let _ = writeln!(out, "| Step | Outcome | Exit | Duration |");
+            let _ = writeln!(out, "| --- | --- | --- | --- |");
+        }
 
         for step in &self.steps {
-            let _ = writeln!(
-                out,
-                "| {} | {} | {} | {} ms |",
-                md_cell(&step.name),
-                step.outcome.word(),
-                step.exit_code
-                    .map(|code| code.to_string())
-                    .unwrap_or_else(|| "n/a".to_string()),
-                step.duration_ms,
-            );
+            let exit = step
+                .exit_code
+                .map(|code| code.to_string())
+                .unwrap_or_else(|| "n/a".to_string());
+
+            if self.untimed {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} |",
+                    md_cell(&step.name),
+                    step.outcome.word(),
+                    exit,
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} | {} ms |",
+                    md_cell(&step.name),
+                    step.outcome.word(),
+                    exit,
+                    step.duration_ms,
+                );
+            }
         }
 
         for step in &self.steps {
@@ -573,6 +629,19 @@ impl Report {
                 let _ = write!(text, ": {detail}");
             }
 
+            let mut properties = serde_json::json!({
+                "step": &step.name,
+                "outcome": step.outcome.word(),
+                "exitCode": step.exit_code,
+                "durationMs": step.duration_ms,
+                "detail": &step.detail
+            });
+            if self.untimed
+                && let Some(properties) = properties.as_object_mut()
+            {
+                properties.remove("durationMs");
+            }
+
             results.push(serde_json::json!({
                 "ruleId": rule,
                 "level": "error",
@@ -583,13 +652,7 @@ impl Report {
                         "kind": "test"
                     }]
                 }],
-                "properties": {
-                    "step": &step.name,
-                    "outcome": step.outcome.word(),
-                    "exitCode": step.exit_code,
-                    "durationMs": step.duration_ms,
-                    "detail": &step.detail
-                }
+                "properties": properties
             }));
         }
 
@@ -683,9 +746,12 @@ impl Report {
             let mut value = serde_json::json!({
                 "type": "step",
                 "name": &step.name,
-                "outcome": step.outcome,
-                "duration_ms": step.duration_ms
+                "outcome": step.outcome
             });
+
+            if !self.untimed {
+                value["duration_ms"] = serde_json::json!(step.duration_ms);
+            }
 
             if let Some(code) = step.exit_code {
                 value["exit_code"] = serde_json::json!(code);
@@ -817,6 +883,69 @@ mod tests {
         let mut report = Report::new("cargo crucible");
         report.steps = steps;
         report
+    }
+
+    /// One run's report: its step times and the times inside the output it quotes.
+    fn timed_run(ms: u128, finished: &str, thread: &str) -> Report {
+        let mut report = report(vec![
+            Step::failed(
+                "tests",
+                Some(101),
+                format!(
+                    "thread 'tests::breaks' ({thread}) panicked at src/lib.rs:6:27:\n\
+                     test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in {finished}"
+                ),
+                ms,
+            ),
+            Step::passed("doctests", Some(0), ms + 7),
+        ]);
+        report.reproducible = true;
+        report
+    }
+
+    #[test]
+    fn a_reproducible_report_for_machines_is_the_same_every_run() {
+        let first = timed_run(164, "0.03s", "21001");
+        let second = timed_run(159, "0.04s", "21043");
+
+        for format in [
+            Format::Agent,
+            Format::Json,
+            Format::Markdown,
+            Format::Sarif,
+            Format::Ndjson,
+            Format::Pdf,
+        ] {
+            let text = first.render(format);
+            assert_eq!(text, second.render(format), "{}", format.name());
+            assert!(!text.contains("164"), "{}: {text}", format.name());
+            assert!(!text.contains("finished in"), "{}: {text}", format.name());
+            assert!(!text.contains("21001"), "{}: {text}", format.name());
+        }
+    }
+
+    #[test]
+    fn a_reproducible_report_leaves_durations_out_rather_than_zero() {
+        let run = timed_run(164, "0.03s", "21001");
+
+        let json: serde_json::Value =
+            serde_json::from_str(&run.render(Format::Json)).expect("json");
+        assert!(json["steps"][0].get("duration_ms").is_none());
+        assert!(!run.render(Format::Agent).contains("duration_ms"));
+        assert!(!run.render(Format::Markdown).contains("Duration"));
+        assert!(!run.render(Format::Ndjson).contains("duration_ms"));
+        assert!(!run.render(Format::Sarif).contains("durationMs"));
+        assert!(!run.render(Format::Pdf).contains("DURATION"));
+    }
+
+    #[test]
+    fn human_and_junit_keep_the_runs_times() {
+        let run = timed_run(164, "0.03s", "21001");
+
+        let human = run.render(Format::Human);
+        assert!(human.contains("164 ms"), "{human}");
+        assert!(human.contains("finished in 0.03s"), "{human}");
+        assert!(run.render(Format::Junit).contains("time=\"0.164\""));
     }
 
     #[test]
