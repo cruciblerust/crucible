@@ -179,13 +179,27 @@ when the project depends on `laravel-rust` and has `src/app.rs`; the rest are op
 | `cpd` | `cargo cpd --format json`, plus the same `--changed=<ref>` when one was selected |
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
-| `coverage` | `cargo llvm-cov --workspace --summary-only` |
-| `mutants` | `cargo mutants --workspace` |
+| `coverage` | `cargo llvm-cov --workspace --no-report`, then its JSON line totals |
+| `mutants` | `cargo mutants --workspace`, with its mutation score |
 | `typecheck` | `cargo check --workspace --all-targets` |
 | `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
 
 `coverage` and `mutants` are integrations, not reimplementations, and are opt-in; both can be
-much slower than the tests themselves. cpd stays the detector. Crucible reads the `schema_version: 1` JSON summary for the step detail
+much slower than the tests themselves.
+
+The coverage step's detail is llvm-cov's line total, `lines 80.00% (16/20)`, read from its JSON
+summary (D-035). `--min <percent>` fails the step below that line coverage and asks for the check
+by itself. The number judged is the one printed, rounded to two places: llvm-cov prints `66.67%`
+for 2 of 3 lines, so `--min 66.67` passes, although llvm-cov's own `--fail-under-lines 66.67`
+fails on 66.666…. A scope with no executable line fails. Branch coverage needs a nightly
+toolchain in llvm-cov, so it is not offered.
+
+The mutants step keeps the tool's verdict and leads its detail with the score from
+`mutants.out/outcomes.json`: detected (caught plus timed out) over judged (those plus missed),
+as `score 56.25% (9 caught, 0 timed out, 7 missed)`. An unviable mutant does not compile and is
+not judged. cargo-mutants reads no coverage, so a mutant in code no test ran counts as missed.
+
+cpd stays the detector. Crucible reads the `schema_version: 1` JSON summary for the step detail
 and falls back to the raw tail when the schema is unknown; it does not import cpd's scanner or
 duplicate its rules. The same `--changed` ref is passed to cpd, so both tools filter the same
 change while cpd still matches against the whole project.

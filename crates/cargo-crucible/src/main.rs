@@ -1,5 +1,6 @@
 mod checks;
 mod command;
+mod coverage;
 mod cpd;
 mod doctor;
 mod events;
@@ -31,8 +32,8 @@ use progress::{Event, NextestStream, Phase, Progress, SharedLog, cargo_event};
 use report::{Finding, Format, Report, Step};
 use runner::{
     TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov,
-    cargo_mutants, cargo_nextest, cargo_test, cargo_test_args, cargo_test_list, failure_detail,
-    has_doctest_target, nextest_args, nextest_available,
+    cargo_llvm_cov_report, cargo_mutants, cargo_nextest, cargo_test, cargo_test_args,
+    cargo_test_list, failure_detail, has_doctest_target, nextest_args, nextest_available,
 };
 use selection::{changed_files_since, packages_for};
 use state::{clear_last_failed, last_failed_packages, record_last_failed};
@@ -107,6 +108,11 @@ struct Cli {
     /// Write the live event stream as `seq event key=value` lines to FILE.
     #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
     log_events_verbose: Option<PathBuf>,
+
+    /// Fail the coverage step below this line coverage, judged as printed
+    /// (two places); asks for the coverage check (D-035).
+    #[arg(long, value_name = "PERCENT", value_parser = parse_percent)]
+    min: Option<f64>,
 
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
@@ -639,11 +645,16 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         run_tests(cli, root, &mut report, progress, executor);
     }
 
-    let checks = if cli.checks.is_empty() && is_laravel_app(root).unwrap_or(false) {
+    let mut checks = if cli.checks.is_empty() && is_laravel_app(root).unwrap_or(false) {
         vec!["laravel".to_string()]
     } else {
         cli.checks.clone()
     };
+
+    // A floor asks for the measurement it is a floor on (D-035).
+    if cli.min.is_some() && !checks.iter().any(|check| check == "coverage") {
+        checks.push("coverage".to_string());
+    }
 
     progress.phase(Phase::Checking);
 
@@ -694,14 +705,20 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                     ),
                 }
             }
-            "cpd" | "fmt" | "clippy" | "coverage" | "mutants" | "typecheck" => {
+            "coverage" => {
+                let step = coverage_step(root, cli.min, started);
+                record(&mut report, progress, step);
+            }
+            "cpd" | "fmt" | "clippy" | "mutants" | "typecheck" => {
+                let since = std::time::SystemTime::now();
+
                 match run_check(root, check, cli.changed.as_deref(), &report.packages) {
                     Ok(output) => {
                         let duration = started.elapsed().as_millis();
-                        let summary = if check == "cpd" {
-                            cpd_summary(&output.stdout)
-                        } else {
-                            None
+                        let summary = match check.as_str() {
+                            "cpd" => cpd_summary(&output.stdout),
+                            "mutants" => mutants_score(root, since),
+                            _ => None,
                         };
 
                         if output.success() {
@@ -709,15 +726,18 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                             step.detail = summary;
                             record(&mut report, progress, step);
                         } else {
+                            // The score leads; the tool's own lines still name what it missed.
+                            let detail = match (check.as_str(), summary) {
+                                ("mutants", Some(score)) => {
+                                    format!("{score}\n{}", failure_detail(&output))
+                                }
+                                (_, Some(summary)) => summary,
+                                (_, None) => failure_detail(&output),
+                            };
                             record(
                                 &mut report,
                                 progress,
-                                Step::failed(
-                                    check.clone(),
-                                    output.exit_code,
-                                    summary.unwrap_or_else(|| failure_detail(&output)),
-                                    duration,
-                                ),
+                                Step::failed(check.clone(), output.exit_code, detail, duration),
                             );
                         }
                     }
@@ -1263,6 +1283,70 @@ fn update_last_failed(root: &Path, report: &Report) -> Result<()> {
     }
 }
 
+/// The coverage step: one instrumented run, then llvm-cov's own line totals,
+/// judged against `--min` as printed (D-035).
+fn coverage_step(root: &Path, min: Option<f64>, started: Instant) -> Step {
+    let elapsed = || started.elapsed().as_millis();
+
+    let run = match cargo_llvm_cov(root) {
+        Ok(output) => output,
+        Err(error) => return Step::error("coverage", error.to_string(), elapsed()),
+    };
+
+    if !run.success() {
+        return Step::failed("coverage", run.exit_code, failure_detail(&run), elapsed());
+    }
+
+    let summary = match cargo_llvm_cov_report(root, &["--json", "--summary-only"]) {
+        Ok(output) => output,
+        Err(error) => return Step::error("coverage", error.to_string(), elapsed()),
+    };
+
+    // A scope with no executable line has no coverage data: llvm-cov exits 1.
+    if !summary.success() {
+        return Step::failed(
+            "coverage",
+            summary.exit_code,
+            failure_detail(&summary),
+            elapsed(),
+        );
+    }
+
+    let Some(lines) = coverage::lines(&summary.stdout) else {
+        return Step::failed(
+            "coverage",
+            summary.exit_code,
+            "could not read cargo llvm-cov's JSON summary",
+            elapsed(),
+        );
+    };
+
+    let detail = coverage::detail(lines, min);
+
+    if min.is_some_and(|min| coverage::below(lines, min)) {
+        return Step::failed("coverage", summary.exit_code, detail, elapsed());
+    }
+
+    let mut step = Step::passed("coverage", summary.exit_code, elapsed());
+    step.detail = Some(detail);
+    step
+}
+
+/// The mutation score of this run's `mutants.out/outcomes.json`; a file left
+/// by an earlier run is not read (D-035).
+fn mutants_score(root: &Path, since: std::time::SystemTime) -> Option<String> {
+    let path = root.join("mutants.out/outcomes.json");
+    let written = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok()?;
+
+    if written < since {
+        return None;
+    }
+
+    coverage::mutation_score(&std::fs::read_to_string(path).ok()?)
+}
+
 fn run_check(
     root: &Path,
     check: &str,
@@ -1273,7 +1357,6 @@ fn run_check(
         "cpd" => cargo_cpd(root, changed),
         "fmt" => cargo_fmt(root),
         "clippy" => cargo_clippy(root),
-        "coverage" => cargo_llvm_cov(root),
         "mutants" => cargo_mutants(root),
         "typecheck" => cargo_check(root, packages),
         other => anyhow::bail!(
@@ -1320,6 +1403,13 @@ fn parse_shard(value: &str) -> Result<(u32, u32), String> {
     }
 
     Ok((index, total))
+}
+
+fn parse_percent(value: &str) -> std::result::Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(percent) if (0.0..=100.0).contains(&percent) => Ok(percent),
+        _ => Err("expected a percentage from 0 to 100".to_string()),
+    }
 }
 
 fn parse_positive(value: &str) -> std::result::Result<u32, String> {

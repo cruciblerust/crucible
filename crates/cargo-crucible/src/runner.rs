@@ -255,16 +255,28 @@ pub fn cargo_check(root: &Path, packages: &[String]) -> Result<CommandOutput> {
     run(root, "cargo", &args)
 }
 
+/// One instrumented test run; every report reads its profile (D-035).
+pub fn llvm_cov_run_args() -> Vec<String> {
+    ["llvm-cov", "--workspace", "--no-report"]
+        .map(String::from)
+        .to_vec()
+}
+
+/// A report from the last instrumented run.
+pub fn llvm_cov_report_args(report: &[&str]) -> Vec<String> {
+    ["llvm-cov", "report"]
+        .iter()
+        .chain(report)
+        .map(|arg| arg.to_string())
+        .collect()
+}
+
 pub fn cargo_llvm_cov(root: &Path) -> Result<CommandOutput> {
-    run(
-        root,
-        "cargo",
-        &[
-            "llvm-cov".to_string(),
-            "--workspace".to_string(),
-            "--summary-only".to_string(),
-        ],
-    )
+    run(root, "cargo", &llvm_cov_run_args())
+}
+
+pub fn cargo_llvm_cov_report(root: &Path, report: &[&str]) -> Result<CommandOutput> {
+    run(root, "cargo", &llvm_cov_report_args(report))
 }
 
 pub fn cargo_mutants(root: &Path) -> Result<CommandOutput> {
@@ -467,5 +479,17 @@ mod tests {
             nextest_args(&[], options)
         );
         assert_eq!(vec!["test", "--doc"], doctest_args(&[], options));
+    }
+
+    #[test]
+    fn coverage_runs_once_and_reports_from_that_run() {
+        assert_eq!(
+            vec!["llvm-cov", "--workspace", "--no-report"],
+            llvm_cov_run_args()
+        );
+        assert_eq!(
+            vec!["llvm-cov", "report", "--json", "--summary-only"],
+            llvm_cov_report_args(&["--json", "--summary-only"])
+        );
     }
 }

@@ -1,0 +1,12 @@
+{
+  "outcomes": [],
+  "total_mutants": 16,
+  "missed": 7,
+  "caught": 9,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-08T07:44:58.492873521Z",
+  "end_time": "2026-12-08T07:45:01.230250889Z",
+  "cargo_mutants_version": "27.1.0"
+}

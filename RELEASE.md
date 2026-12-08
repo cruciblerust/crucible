@@ -20,7 +20,12 @@
   `--log-events-verbose` render the same stream for a person. Events are `run:start`,
   `test:finish`, `step:finish` and `run:finish`, read from the runners the live view already
   reads; a golden test pins the bytes and an end-to-end test runs the binary on a fresh crate.
-- One hundred and thirty-one tests, fmt, clippy and the workspace suite are clean.
+- Coverage and mutation report PHP Crucible's numbers, read from the tools (D-035). The coverage
+  step runs the tests once instrumented and shows llvm-cov's line total; `--min <percent>` fails
+  it below that floor, judged as printed, so `66.67%` passes `--min 66.67` where llvm-cov's own
+  `--fail-under-lines` fails. The mutants step leads with the score from cargo-mutants'
+  `outcomes.json`, detected over judged.
+- One hundred and thirty-six tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07

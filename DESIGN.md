@@ -202,8 +202,9 @@ version.
 `cargo mutants --workspace`. They are steps in the same report, with the same exit-code rule, and
 are opt-in because they can be much slower than the tests.
 
-Crucible does not instrument coverage, generate mutants, or interpret a coverage format. The
-tools own those measurements; the step owns the command, the duration and the verdict. This is
+Crucible does not instrument coverage or generate mutants. The tools own those measurements;
+the step owns the command, the duration and the verdict. D-035 reads the tools' own JSON totals
+for the detail, the `--min` floor and the mutation score, the way D-011 reads cpd's. This is
 the same boundary as cpd: the integration is a command and a report, not a second engine.
 
 ### D-017: the Laravel check is the first in-process syntax pass
@@ -532,3 +533,33 @@ ends, and nextest prints no start line at its default status level), `test:outpu
 `run:interrupt`. `--with-telemetry` is not mapped: its peak memory is the engine's own, and here
 the tests run in the runner's processes, not in Crucible's. The targets describe a test run:
 they conflict with `--list`, `--doctor`, `--watch` and the rule modes.
+
+### D-035: coverage and mutation report PHP Crucible's numbers, read from the tools
+
+PHP Crucible prints a line-coverage summary, gates on `--min`, writes coverage reports and gives
+a mutation score. Crucible keeps D-016's boundary, that the tools measure, and reads their
+versioned JSON the way it reads cpd's (D-011). Measured on Rust 1.100.1, cargo-llvm-cov 0.9.4
+and cargo-mutants 27.1.0.
+
+- `--check coverage` runs the tests once instrumented, `cargo llvm-cov --workspace --no-report`,
+  then reads `cargo llvm-cov report --json --summary-only`: the step detail is the line total,
+  `lines 80.00% (16/20)`. One instrumented run feeds every report.
+- `--min <percent>` fails the coverage step below that line coverage, and asks for the coverage
+  check by itself, as in PHP. The number judged is the one printed, rounded to two places:
+  llvm-cov prints `66.67%` for 2 of 3 lines but its own `--fail-under-lines 66.67` fails on
+  66.666…, the decimal nobody can see that PHP's rule refuses to fail on. A scope with no
+  executable line fails, as in PHP: llvm-cov finds no coverage data and exits 1.
+- `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
+  llvm-cov's own reports from the same run (`cargo llvm-cov report --cobertura`, `--html`,
+  `--text`), and each asks for the coverage check. PHP's bare `--coverage-text` prints to the
+  terminal; here the console holds the report, so it takes a file.
+- `--check mutants` keeps the tool's verdict (exit 2 when a mutant is missed) and its detail is
+  PHP's score from `mutants.out/outcomes.json`: detected ÷ judged × 100, detected being `caught`
+  plus `timeout` and judged those plus `missed`, as `score 56.25% (9 caught, 0 timed out, 7
+  missed)`. An `unviable` mutant does not compile, so the suite never judged it and it is left
+  out, as PHP leaves out equivalent ones. cargo-mutants does not read coverage, so a mutant in
+  code no test ran counts as missed, where PHP leaves it out as not covered.
+
+Not mapped: branch coverage (`cargo llvm-cov --branch` needs a nightly toolchain), path coverage,
+Clover, OpenClover, Crap4J and PHP's XML and PHP-array formats, which llvm-cov does not write, and
+`Covers` targeting and coverage targets, which have no Rust attribute to read.

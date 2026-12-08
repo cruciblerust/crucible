@@ -31,8 +31,8 @@ PHP has these; Rust has no decision either way:
 | Selection ergonomics | suites, groups, test ids, file lists, `--todos` | package selectors, one Cargo/nextest filter and `--exclude-filter` |
 | Test listing | `--list-tests-json` with each test's id, file and line; `path:line` runs one test (PHP D-201) | `--list` prints names only |
 | Ordering, flakiness | `--order-by`, random seed, `--repeat`, flakes, duration/defect history | nextest retries and shards only |
-| Coverage depth | built-in line/branch/path coverage, thresholds, Clover/Cobertura/HTML/XML/text | `cargo llvm-cov --summary-only` as a check |
-| Mutation depth | `mutate`, mutation index, score | `cargo mutants --workspace` as a check |
+| Coverage depth | built-in line/branch/path coverage, thresholds, Clover/Cobertura/HTML/XML/text | `cargo llvm-cov` as a check: line total and `--min` |
+| Mutation depth | `mutate`, mutation index, score over covered mutants | `cargo mutants --workspace` as a check, with its score over every judged mutant |
 | Report depth | JSON, SARIF, Markdown, PDF, JUnit, OTR, testdox, TeamCity | human, agent, JSON, Markdown, JUnit, SARIF, NDJSON, PDF |
 | Reproducible output | `--reproducible`, `SOURCE_DATE_EPOCH`, durations omitted | deterministic PDF only; no global switch |
 | Slow-test profile | `--profile` with runtime shares | none |

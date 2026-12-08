@@ -37,6 +37,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--changed[=<ref>]` | Select the packages touched since `HEAD`, or since `<ref>`. Runs the whole workspace when the change is outside them. `--dirty` is the working-tree spelling. |
 | `--related <file,...>` | Select the packages containing these files. A file outside every package runs the whole workspace. |
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
+| `--min <percent>` | Fail the coverage step below this line coverage, as printed; runs the coverage check. |
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `--rules` | List the Laravel rules and what each reports. Reads no project. Supports `human`, `agent` and `json`. |
@@ -276,13 +277,25 @@ opt-in. Checks run after the tests and add a step to the same report.
 | `cpd` | `cargo cpd --format json` (plus the same `--changed=<ref>` when one was selected) |
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
-| `coverage` | `cargo llvm-cov --workspace --summary-only` |
-| `mutants` | `cargo mutants --workspace` |
+| `coverage` | `cargo llvm-cov --workspace --no-report`, then its JSON line totals |
+| `mutants` | `cargo mutants --workspace`, with its mutation score |
 | `typecheck` | `cargo check --workspace --all-targets` |
 | `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
 
 `coverage` and `mutants` are integrations, not reimplementations: they invoke `cargo llvm-cov`
 and `cargo mutants` as checks. They are opt-in and can be much slower than the tests themselves.
+
+The coverage step's detail is llvm-cov's line total, `lines 80.00% (16/20)`, read from its JSON
+summary (D-035). `--min <percent>` fails the step below that line coverage and asks for the check
+by itself. The number judged is the one printed, rounded to two places: llvm-cov prints `66.67%`
+for 2 of 3 lines, so `--min 66.67` passes, although llvm-cov's own `--fail-under-lines 66.67`
+fails on 66.666…. A scope with no executable line fails. Branch coverage needs a nightly
+toolchain in llvm-cov, so it is not offered.
+
+The mutants step keeps the tool's verdict and leads its detail with the score from
+`mutants.out/outcomes.json`: detected (caught plus timed out) over judged (those plus missed),
+as `score 56.25% (9 caught, 0 timed out, 7 missed)`. An unviable mutant does not compile and is
+not judged. cargo-mutants reads no coverage, so a mutant in code no test ran counts as missed.
 
 `laravel` is the first framework-aware check. It is syntax-level and experimental: it does not
 replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
