@@ -1,6 +1,8 @@
 # Crucible for Rust — Released
 
-## v0.1.6 — unreleased
+## v0.1.6 — 2026-12-08
+
+Published on crates.io as `cargo-crucible` 0.1.6.
 
 - Crucible reads tools' output without colour (D-038). With `CARGO_TERM_COLOR=always`, which CI
   sets, a nextest run produced no `test:finish` event, so the live map and the event stream saw
@@ -107,6 +109,15 @@
   replayable; `defects` and `duration` read a history of each test's last eight outcomes and
   duration, kept from Crucible's and nextest's runs. A test that passed only on a retry is
   listed in a `flaky` step with the runs it has been flaky in.
+- The history keeps `--executor cargo` runs (D-054). Libtest names a result only by its module
+  path, and two targets may share a name; Cargo's `Running …` and `Doc-tests …` lines name the
+  binaries in the order their `running N tests` sections appear, and a `cargo test --no-run`
+  artifact names each binary's package and target. A probe package with a library, an
+  integration test and a doctest records `probe-app/lib::tests::quick`, `…::later` (skipped),
+  `…::broken` (failed), `probe-app/test:api::outside` and
+  `probe-app/doc::src/lib.rs - add (line 5)`, and `--order-by defects` then runs the failed test
+  first. Libtest prints no time on stable, so an outcome keeps the last duration known. 0.1.5
+  kept nextest's and Crucible's executor's runs only.
 - `--profile` (D-048) lists the ten slowest tests with their share of the tests' time, from
   nextest's times or Crucible's executor's clock, every retry counted.
 - `--teamcity`, `--testdox`, `--testdox-text`, `--testdox-html`, `--testdox-summary` and
@@ -120,8 +131,7 @@
   source with its functions, CRAP indexes, lines and tokens.
 - `--init` (D-053) appends a starter `[package.metadata.crucible]` table to `Cargo.toml`;
   `cargo crucible manual` prints the manual, built into the binary.
-- Two hundred and sixty-nine tests, fmt, clippy and the workspace suite are clean.
-- Not published yet; `0.1.5` remains the crates.io release.
+- Two hundred and seventy-two tests, fmt, clippy and the workspace suite are clean.
 
 ## v0.1.5 — 2026-12-08
 
