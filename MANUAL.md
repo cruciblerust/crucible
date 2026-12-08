@@ -486,6 +486,26 @@ The decisions live in `DESIGN.md`:
 - **D-019** — a finding is structured data.
 - **D-020** — one published package, depending on `laravel-rust`.
 - **D-021** — nextest adds a doctest step; typecheck is an explicit check.
+- **D-022** — a configured check can have a deadline.
+- **D-023** — route groups are composed for duplicate detection.
+- **D-024** — an analysis-only run is a first-class mode.
+- **D-025** — a rule ignore is explicit and counted.
+- **D-026** — extra report files are written next to the console stream.
+- **D-027** — test parallelism and build jobs are pass-through options.
+- **D-028** — the live view is POSIX-first and dependency-free.
+- **D-029** — the map reads the live test stream, not the report.
+- **D-030** — fullscreen owns the alternate screen, raw mode owns the keys.
+- **D-031** — the Laravel rules list and explain themselves.
+- **D-032** — an exclusion filter is passed through as libtest's `--skip`.
+- **D-033** — the exit policy is PHP Crucible's, where Rust has the event.
+- **D-034** — the live event stream is PHP Crucible's, for the events Crucible observes.
+- **D-035** — coverage and mutation report PHP Crucible's numbers, read from the tools.
+- **D-036** — branch coverage is PHP Crucible's `--coverage-branch`, on the toolchain that has it.
+- **D-037** — a missing tool is `missing`, not a failure and not an error.
+- **D-038** — Crucible reads tools' output without colour.
+- **D-039** — Clover and OpenClover are PHP Crucible's documents, from llvm-cov's lines and `syn`.
+- **D-040** — Crap4J is PHP Crucible's document, from the Clover methods.
+- **D-041** — `--reproducible` is PHP Crucible's, for what Rust's run writes.
 
 ## 10. Current limits and next decisions
 
