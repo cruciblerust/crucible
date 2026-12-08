@@ -494,5 +494,9 @@ describe a test run and conflict with `--list`, `--doctor` and `--no-tests`.
 
 Not mapped, because a Rust test run has no such event: risky, incomplete, deprecation, notice and
 warning, and a separate error outcome (a test that panics or returns `Err` fails).
-`--fail-on-skipped` waits for a measurement: nextest's `skipped` count also holds the tests a
-filter left out, not only `#[ignore]`.
+`--fail-on-skipped` is not mapped either. PHP's skip is a decision a running test takes; Rust's
+nearest is `#[ignore]`, fixed at compile time, and the executors do not agree on the count.
+Measured on one selection: libtest reports `3 ignored; 6 filtered out`, counting only the ignored
+tests the filter matches; nextest's run prints the same `SKIP` line for an ignored and a
+filtered-out test, and its listing reports 8 ignored, because the ignore reason wins over the
+filter. One run would fail on different counts depending on the executor.
