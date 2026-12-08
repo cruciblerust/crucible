@@ -1204,3 +1204,31 @@ The owner, 2026-12-08: approved. PHP's `--init` and `manual`.
   `{"crucible": {}}`, a second `--init` exits 1, a virtual workspace gets its own table, the run
   still passes; `cargo crucible manual` and `--manual` print MANUAL.md byte for byte, and the
   packaged crate carries it, identical, and builds.
+
+### D-054: the history keeps Cargo's runs
+
+The owner, 2026-12-08: approved. PHP D-021 and D-038, the part D-047 left out.
+
+- **Why libtest alone cannot name a test.** Under Cargo, libtest prints each result as
+  `test tests::quick ... ok`, with no package and no target; two targets may hold the same
+  libtest name. Cargo prints `Running unittests src/lib.rs (target/debug/deps/history-…)` and
+  `Doc-tests history` to stderr, one line per binary it starts.
+- **How a result is named.** After a Cargo run, Crucible builds the run's packages with
+  `cargo test --no-run --message-format=json-render-diagnostics`; a whole-package run is up to
+  date and compiles nothing, a selection by id may build that package's other targets, and the
+  artifacts name each executable's package, target and path. The k-th
+  `Running` or `Doc-tests` line and the k-th `running N tests` section of stdout pair in order;
+  an artifact's path gives the section's id, `<package>/<target>::<name>` (D-045). When the two
+  counts differ, nothing is recorded, rather than a result under another test's id; a binary no
+  artifact names is skipped, and the others still record.
+- **Only results, not failure output.** A failing section prints the tests' own output after
+  `failures:`, which may contain a line that looks like `test … ok`; the reader stops at
+  `failures:`.
+- **No time.** libtest on stable prints no per-test time, so an outcome from a Cargo run keeps
+  the last duration known from nextest or Crucible's executor (D-047) instead of forgetting it.
+- ✓ Built: before it, a Cargo run wrote no history; after it, on a probe package with a library,
+  an integration test and a doctest, `target/crucible/history.json` holds
+  `probe-app/lib::tests::quick`, `…::later` (skipped), `…::broken` (failed),
+  `probe-app/test:api::outside` and `probe-app/doc::src/lib.rs - add (line 5)`, and
+  `--order-by defects` then runs `broken` first and `later` second. Before it, `--order-by
+  defects` after a Cargo run saw no outcome at all.

@@ -80,11 +80,14 @@ impl History {
     }
 
     /// Records a run of `id`: the outcome first, the oldest past the limit dropped.
-    pub fn record(&mut self, id: &str, outcome: Kept, duration: f64, flaky: bool) {
+    /// An unknown duration keeps the last one known (D-054).
+    pub fn record(&mut self, id: &str, outcome: Kept, duration: Option<f64>, flaky: bool) {
         let entry = self.tests.entry(id.to_string()).or_default();
         entry.outcomes.insert(0, outcome);
         entry.outcomes.truncate(HISTORY_LIMIT);
-        entry.duration = Some(duration);
+        if duration.is_some() {
+            entry.duration = duration;
+        }
         if flaky {
             entry.flaky += 1;
         }
@@ -281,7 +284,7 @@ mod tests {
         let mut history = History::default();
         for run in 0..10 {
             let outcome = if run == 9 { Kept::Failed } else { Kept::Passed };
-            history.record("app/lib::a", outcome, run as f64, run == 3);
+            history.record("app/lib::a", outcome, Some(run as f64), run == 3);
         }
 
         let entry = &history.tests["app/lib::a"];
@@ -295,13 +298,13 @@ mod tests {
     fn defects_first_by_recency_weighted_severity_ties_to_the_shorter() {
         let mut history = History::default();
         // a: failed two runs ago, then passed: 0 + 5/2 = 2.5.
-        history.record("app/lib::a", Kept::Failed, 1.0, false);
-        history.record("app/lib::a", Kept::Passed, 1.0, false);
+        history.record("app/lib::a", Kept::Failed, Some(1.0), false);
+        history.record("app/lib::a", Kept::Passed, Some(1.0), false);
         // b: skipped last run: 1.
-        history.record("app/lib::b", Kept::Skipped, 1.0, false);
+        history.record("app/lib::b", Kept::Skipped, Some(1.0), false);
         // c and d failed last run: 5 each; d is shorter.
-        history.record("app/lib::c", Kept::Failed, 3.0, false);
-        history.record("app/lib::d", Kept::Failed, 0.5, false);
+        history.record("app/lib::c", Kept::Failed, Some(3.0), false);
+        history.record("app/lib::d", Kept::Failed, Some(0.5), false);
 
         assert_eq!(2.5, history.defect_score("app/lib::a"));
         assert_eq!(
@@ -313,9 +316,9 @@ mod tests {
     #[test]
     fn duration_runs_the_fastest_first_an_unknown_one_as_zero() {
         let mut history = History::default();
-        history.record("app/lib::a", Kept::Passed, 3.0, false);
-        history.record("app/lib::c", Kept::Passed, 1.0, false);
-        history.record("app/lib::d", Kept::Passed, 2.0, false);
+        history.record("app/lib::a", Kept::Passed, Some(3.0), false);
+        history.record("app/lib::c", Kept::Passed, Some(1.0), false);
+        history.record("app/lib::d", Kept::Passed, Some(2.0), false);
 
         assert_eq!(
             vec!["b", "c", "d", "a"],
@@ -338,7 +341,13 @@ mod tests {
     fn the_history_survives_a_save_and_an_unreadable_one_is_empty() {
         let directory = tempfile::tempdir().expect("tempdir");
         let mut history = History::default();
-        history.record("app/lib::a", Kept::Failed, 0.25, false);
+        history.record("app/lib::a", Kept::Failed, Some(0.25), false);
+        history.record("app/lib::a", Kept::Passed, None, false);
+        assert_eq!(
+            Some(0.25),
+            history.tests["app/lib::a"].duration,
+            "an unknown time keeps the last"
+        );
         history.save(directory.path()).expect("save");
 
         assert_eq!(history.tests, History::load(directory.path()).tests);

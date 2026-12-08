@@ -1246,6 +1246,25 @@ fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
     Ok(())
 }
 
+/// The test binaries `cargo test --no-run` builds for the packages, all when none.
+fn test_artifacts(root: &Path, packages: &[String]) -> Result<Vec<catalog::Artifact>> {
+    let mut build = [
+        "test",
+        "--no-run",
+        "--message-format=json-render-diagnostics",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    for package in packages {
+        build.extend(["-p".to_string(), package.clone()]);
+    }
+    let built = command::run(root, "cargo", &build)?;
+    if !built.success() {
+        anyhow::bail!("{}", failure_detail(&built));
+    }
+    Ok(catalog::artifacts(&built.stdout))
+}
+
 /// Every test of the workspace, or of `packages`, with its id, file and line (D-045).
 fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -1263,22 +1282,9 @@ fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>>
         Ok(catalog::terse(&output.stdout))
     };
 
-    let mut build = words(&[
-        "test",
-        "--no-run",
-        "--message-format=json-render-diagnostics",
-    ]);
-    for package in packages {
-        build.extend(["-p".to_string(), package.clone()]);
-    }
-    let built = command::run(root, "cargo", &build)?;
-    if !built.success() {
-        anyhow::bail!("{}", failure_detail(&built));
-    }
-
     let mut tests = Vec::new();
     let mut libraries = Vec::new();
-    for artifact in catalog::artifacts(&built.stdout) {
+    for artifact in test_artifacts(root, packages)? {
         let Some(directory) = members.get(&artifact.package) else {
             continue;
         };
@@ -2074,7 +2080,7 @@ fn run_ordered(
             if passed_on_retry {
                 flaky.push(test.id());
             }
-            history.record(&test.id(), outcome, seconds, passed_on_retry);
+            history.record(&test.id(), outcome, Some(seconds), passed_on_retry);
             progress.send(Event::TestFinished {
                 name: test.name.clone(),
                 outcome: match outcome {
@@ -2312,7 +2318,7 @@ fn run_tests(
             if executor == Executor::Nextest {
                 let mut history = order::History::load(root);
                 for ran in ordered::nextest_results(&output.stderr) {
-                    history.record(&ran.id, ran.outcome, ran.seconds, ran.flaky);
+                    history.record(&ran.id, ran.outcome, Some(ran.seconds), ran.flaky);
                     if ran.outcome != order::Kept::Skipped {
                         spent.push((ran.id.clone(), ran.spent));
                     }
@@ -2321,6 +2327,27 @@ fn run_tests(
                     }
                 }
                 let _ = history.save(root);
+            }
+            // Cargo's results are named by the binary running them (D-054);
+            // libtest gives no time on stable, so each keeps its last.
+            if executor == Executor::Cargo {
+                let packages: Vec<String> = if selected.is_some() {
+                    groups
+                        .iter()
+                        .map(|(package, _, _)| package.clone())
+                        .collect()
+                } else {
+                    report.packages.clone()
+                };
+                if let Ok(artifacts) = test_artifacts(root, &packages) {
+                    let mut history = order::History::load(root);
+                    for (id, outcome) in
+                        ordered::cargo_results(&output.stdout, &output.stderr, &artifacts)
+                    {
+                        history.record(&id, outcome, None, false);
+                    }
+                    let _ = history.save(root);
+                }
             }
             let step = if output.success() {
                 Step::passed("tests", output.exit_code, duration)

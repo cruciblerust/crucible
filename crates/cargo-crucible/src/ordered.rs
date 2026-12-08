@@ -90,6 +90,101 @@ pub fn nextest_id(binary_id: &str, name: &str) -> Option<String> {
     Some(format!("{package}/{suite}::{name}"))
 }
 
+/// The results of a `cargo test` run, each with its id (D-054): the k-th
+/// `Running` or `Doc-tests` line cargo writes to stderr names the k-th
+/// `running N tests` section the binaries write to stdout, and the binary's
+/// artifact names its package and target. When the two counts differ, none
+/// is returned, rather than a result under another test's id.
+pub fn cargo_results(
+    stdout: &str,
+    stderr: &str,
+    artifacts: &[crate::catalog::Artifact],
+) -> Vec<(String, crate::order::Kept)> {
+    use crate::catalog::Target;
+    use crate::order::Kept;
+
+    // Each binary cargo ran, in order: its package and target, if known.
+    let binaries: Vec<Option<(String, Target)>> = stderr
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if let Some(crate_name) = line.strip_prefix("Doc-tests ") {
+                // The library's crate name: the package's, `-` read as `_`.
+                return Some(
+                    artifacts
+                        .iter()
+                        .find(|artifact| {
+                            artifact.target == Target::Lib
+                                && artifact.package.replace('-', "_") == crate_name
+                        })
+                        .map(|artifact| (artifact.package.clone(), Target::Doc)),
+                );
+            }
+            let path = line
+                .strip_prefix("Running ")?
+                .rsplit_once(" (")?
+                .1
+                .strip_suffix(')')?;
+            Some(
+                artifacts
+                    .iter()
+                    .find(|artifact| artifact.executable.ends_with(path))
+                    .map(|artifact| (artifact.package.clone(), artifact.target.clone())),
+            )
+        })
+        .collect();
+
+    // Each binary's section of stdout: from its `running N tests` line on.
+    // A section opens only after the previous one's `test result:`, so a
+    // failing test's output cannot open one that is not there.
+    let mut sections: Vec<Vec<&str>> = Vec::new();
+    let mut closed = true;
+    for line in stdout.lines() {
+        let opening =
+            line.starts_with("running ") && (line.ends_with(" test") || line.ends_with(" tests"));
+        if closed && opening {
+            sections.push(Vec::new());
+            closed = false;
+        } else if let Some(section) = sections.last_mut() {
+            if line.starts_with("test result:") {
+                closed = true;
+            }
+            section.push(line);
+        }
+    }
+    if sections.len() != binaries.len() {
+        return Vec::new();
+    }
+
+    let mut results = Vec::new();
+    for (binary, lines) in binaries.into_iter().zip(sections) {
+        let Some((package, target)) = binary else {
+            continue;
+        };
+        // Libtest prints every result before `failures:`; what follows is
+        // the failing tests' own output, which may look like a result.
+        for line in lines.into_iter().take_while(|line| *line != "failures:") {
+            let Some((name, outcome)) = line
+                .strip_prefix("test ")
+                .and_then(|rest| rest.split_once(" ... "))
+            else {
+                continue;
+            };
+            let kept = if outcome == "ok" {
+                Kept::Passed
+            } else if outcome.starts_with("ignored") {
+                Kept::Skipped
+            } else if outcome == "FAILED" {
+                Kept::Failed
+            } else {
+                continue;
+            };
+            results.push((format!("{package}/{}::{name}", target.suite()), kept));
+        }
+    }
+    results
+}
+
 /// A test's last result in a nextest run, for the history (D-047).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ran {
@@ -324,6 +419,100 @@ mod tests {
         assert_eq!(
             Some("app/bench:speed::fast".to_string()),
             nextest_id("app::bench/speed", "fast")
+        );
+    }
+
+    fn artifact(
+        package: &str,
+        target: crate::catalog::Target,
+        executable: &str,
+    ) -> crate::catalog::Artifact {
+        crate::catalog::Artifact {
+            package: package.to_string(),
+            target,
+            source: std::path::PathBuf::from("src/lib.rs"),
+            executable: std::path::PathBuf::from(executable),
+        }
+    }
+
+    const STDERR: &str = "\
+   Compiling my-app v0.1.0 (/w/my-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.40s
+     Running unittests src/lib.rs (target/debug/deps/my_app-1a2b)
+     Running tests/api.rs (target/debug/deps/api-3c4d)
+   Doc-tests my_app
+";
+
+    const STDOUT: &str = "
+running 3 tests
+test tests::quick ... ok
+test tests::later ... ignored, todo: wire the cart
+test tests::broken ... FAILED
+
+failures:
+
+---- tests::broken stdout ----
+running 1 test
+test tests::nested ... ok
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+
+running 1 test
+test outside ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test src/lib.rs - three (line 12) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+";
+
+    fn artifacts() -> Vec<crate::catalog::Artifact> {
+        vec![
+            artifact(
+                "my-app",
+                crate::catalog::Target::Lib,
+                "/w/target/debug/deps/my_app-1a2b",
+            ),
+            artifact(
+                "my-app",
+                crate::catalog::Target::Test("api".to_string()),
+                "/w/target/debug/deps/api-3c4d",
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_cargo_result_is_named_by_the_binary_running_it() {
+        use crate::order::Kept;
+        assert_eq!(
+            vec![
+                ("my-app/lib::tests::quick".to_string(), Kept::Passed),
+                ("my-app/lib::tests::later".to_string(), Kept::Skipped),
+                ("my-app/lib::tests::broken".to_string(), Kept::Failed),
+                ("my-app/test:api::outside".to_string(), Kept::Passed),
+                (
+                    "my-app/doc::src/lib.rs - three (line 12)".to_string(),
+                    Kept::Passed
+                ),
+            ],
+            cargo_results(STDOUT, STDERR, &artifacts())
+        );
+    }
+
+    #[test]
+    fn sections_that_do_not_pair_with_their_binaries_name_nothing() {
+        let one_binary_short = STDERR.replace("   Doc-tests my_app\n", "");
+        assert!(cargo_results(STDOUT, &one_binary_short, &artifacts()).is_empty());
+
+        let unknown = cargo_results(STDOUT, STDERR, &artifacts()[..1]);
+        assert!(
+            unknown.iter().all(|(id, _)| !id.contains("outside")),
+            "{unknown:?}"
         );
     }
 }

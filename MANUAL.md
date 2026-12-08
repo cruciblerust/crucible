@@ -1,7 +1,7 @@
 # Crucible for Rust — Manual
 
-**Status:** `0.1.5` is published; `main` is the `0.1.6` candidate. This manual describes what
-the binary does today, and marks the next decisions separately. It is the document the website renders.
+**Status:** `0.1.6`, published on crates.io. This manual describes what the binary does today,
+and marks the next decisions separately. It is the document the website renders.
 
 ## 1. What Crucible is
 
@@ -179,9 +179,11 @@ recently (failed 5, skipped 1, each run further back counting half, ties to the 
 `duration` the fastest first; `size` reads `crucible(size = "small"|"medium"|"large")`.
 `--retries` works there too. Doctests and Markdown tests run after, in their own steps.
 
-Runs through Crucible's executor and through nextest keep each test's last eight outcomes and
-last duration in `target/crucible/history.json`. A test that passed only on a retry is listed
-in a `flaky` step with the runs it has been flaky in; `--fail-on-flaky` makes that step fail.
+Runs through Crucible's executor, nextest and `--executor cargo` keep each test's last eight
+outcomes and last duration in `target/crucible/history.json`. Libtest prints no test's time on
+stable, so a Cargo run records the outcome and keeps the last duration known. A test that passed
+only on a retry is listed in a `flaky` step with the runs it has been flaky in; `--fail-on-flaky`
+makes that step fail.
 
 `--profile` lists the ten slowest tests in a `profile` step, each with its time and its share of
 all the tests' time; a retried test counts every attempt, an ignored one is left out, and a run
