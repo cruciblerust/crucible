@@ -368,8 +368,27 @@ pub fn llvm_cov_report_args(mode: &CoverageMode, report: &[&str]) -> Vec<String>
     args
 }
 
+/// The commands of one coverage run, in order; the last one's output is the run's.
+/// `--no-report` implies `--no-clean`, so the run first removes the profiles an
+/// earlier run left, which the report would otherwise merge (D-035).
+pub fn llvm_cov_runs(mode: &CoverageMode) -> Vec<Vec<String>> {
+    vec![
+        with_toolchain(mode, &["llvm-cov", "clean", "--workspace"]),
+        llvm_cov_run_args(mode),
+    ]
+}
+
 pub fn cargo_llvm_cov(root: &Path, mode: &CoverageMode) -> Result<CommandOutput> {
-    run(root, "cargo", &llvm_cov_run_args(mode))
+    let mut output = None;
+    for args in llvm_cov_runs(mode) {
+        let step = run(root, "cargo", &args)?;
+        let failed = !step.success();
+        output = Some(step);
+        if failed {
+            break;
+        }
+    }
+    Ok(output.expect("a coverage run has a command"))
 }
 
 pub fn cargo_llvm_cov_report(
@@ -589,6 +608,32 @@ mod tests {
             nextest_args(&[], options)
         );
         assert_eq!(vec!["test", "--doc"], doctest_args(&[], options));
+    }
+
+    #[test]
+    fn each_coverage_run_starts_from_a_clean_profile() {
+        let nightly = CoverageMode {
+            toolchain: Some("+nightly".to_string()),
+            branch: true,
+        };
+
+        assert_eq!(
+            vec![
+                vec!["+nightly", "llvm-cov", "clean", "--workspace"],
+                vec![
+                    "+nightly",
+                    "llvm-cov",
+                    "--workspace",
+                    "--no-report",
+                    "--branch"
+                ],
+            ],
+            llvm_cov_runs(&nightly)
+        );
+        assert_eq!(
+            vec!["llvm-cov", "clean", "--workspace"],
+            llvm_cov_runs(&CoverageMode::default())[0]
+        );
     }
 
     #[test]

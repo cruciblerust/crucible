@@ -546,6 +546,13 @@ and cargo-mutants 27.1.0.
 - `--check coverage` runs the tests once instrumented, `cargo llvm-cov --workspace --no-report`,
   then reads `cargo llvm-cov report --json --summary-only`: the step detail is the line total,
   `lines 80.00% (16/20)`. One instrumented run feeds every report.
+- Each run starts clean: `cargo llvm-cov clean --workspace` (with the same toolchain) runs before
+  the instrumented run. cargo-llvm-cov's `--no-report` implies `--no-clean`, so its profiles
+  outlive the run and the next report merges them. Measured on cargo-llvm-cov 0.9.4: with a
+  test removed between two runs, the stale profile made llvm-cov drop the function it no longer
+  reached ("1 functions have mismatched data"), so the second run read 22/29 where its own
+  one-shot run reads 22/32; after a `--coverage-branch` run, a later plain run counted the
+  nightly run's hits as covered and carried its branch records.
 - A line counts once, as in PHP. llvm-cov's summary (JSON, text and LCOV's `LF`/`LH`) counts a
   line once per function with code on it, so a line where a function and its closure both
   start counts twice: measured 26/33 there against 25/32 in the same run's LCOV line records

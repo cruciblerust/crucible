@@ -30,7 +30,12 @@
   `78.12%`. It also rounded the percent, which 0.1.5's notes called PHP's rule; PHP floors, so
   2 of 3 lines now read `66.66%` and fail `--min 66.67`, and an uncovered line can no longer
   print `100.00%` and pass `--min 100`.
-- One hundred and sixty-four tests, fmt, clippy and the workspace suite are clean.
+- Each coverage run starts from a clean profile (D-035). cargo-llvm-cov's `--no-report` keeps
+  earlier runs' profiles, and the report merged them: with a test removed between two runs, the
+  second dropped the function it no longer reached and read 22/29 (75.86%) where the truth is
+  22/32 (68.75%); after a `--coverage-branch` run, a plain run counted the nightly hits as
+  covered. Crucible now runs `cargo llvm-cov clean --workspace` first.
+- One hundred and sixty-five tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
 ## v0.1.5 — 2026-12-08

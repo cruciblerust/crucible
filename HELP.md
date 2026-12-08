@@ -295,7 +295,7 @@ opt-in. Checks run after the tests and add a step to the same report.
 | `cpd` | `cargo cpd --format json` (plus the same `--changed=<ref>` when one was selected) |
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
-| `coverage` | `cargo llvm-cov --workspace --no-report`, then its JSON line totals |
+| `coverage` | `cargo llvm-cov clean --workspace`, `cargo llvm-cov --workspace --no-report`, then its LCOV line totals |
 | `mutants` | `cargo mutants --workspace`, after coverage, with PHP's score and verdict (plus `--in-diff` of the change when `--changed` was selected) |
 | `typecheck` | `cargo check --workspace --all-targets` |
 | `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
