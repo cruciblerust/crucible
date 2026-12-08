@@ -459,6 +459,25 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 are for a completed report. The PDF is plain Courier text on A4 pages, with no timestamps and no
 external font or PDF dependency, so the same report produces the same bytes.
 
+### TeamCity, testdox and the OTR log
+
+Readers of the same events as the event stream (D-049), in PHP Crucible's shapes:
+
+| Option | Meaning |
+|---|---|
+| `--teamcity` | Replace the progress output with TeamCity service messages: a `flowId` on each, a suite per file, `locationHint` to each test's file and line. |
+| `--testdox` | Replace the progress output with the testdox documentation: each file's tests as sentences, `[x]` for a pass. |
+| `--testdox-text <file>` | Write the testdox documentation as text. |
+| `--testdox-html <file>` | Write the testdox documentation as an HTML page, with an OK, FLAKY or FAILED badge. |
+| `--testdox-summary <file>` | Write the testdox tally alone. |
+| `--log-otr <file>` | Write an Open Test Reporting event log in the core schema. |
+
+A test is grouped under its file where Crucible knows it (D-045), else under its module, and
+named as a sentence in testdox (`adds_two_lines` reads `Adds two lines`). `--teamcity` and
+`--testdox` take the place of the progress output and the printed report; `--report` files are
+still written. Crucible observes a test when it finishes, so a TeamCity test starts and finishes
+together and carries no duration, and an OTR test's `started` and `finished` share a time.
+
 ### Event stream
 
 `--log-events-json <file>` writes the run's events while it happens, one NDJSON line each, in PHP
@@ -666,6 +685,7 @@ The decisions live in `DESIGN.md`:
 - **D-046** — suites, groups, test ids, file lists and `--todos` select.
 - **D-047** — Crucible owns the order, the repeat and the history.
 - **D-048** — `--profile` lists the slowest tests with their share of the run.
+- **D-049** — TeamCity, testdox and the OTR log are readers of the same events.
 
 ## 10. Current limits and next decisions
 

@@ -9,5 +9,4 @@ a decision entry in DESIGN.md.
 | Ordering and flaky tests | the history from `--executor cargo` runs: libtest's output under Cargo names no package or target for a test |
 | Coverage | path coverage; the XML report |
 | Mutation | resume an interrupted run |
-| Reports | OTR, testdox, TeamCity |
 | DX | `--init`; a `manual` command |

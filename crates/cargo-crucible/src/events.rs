@@ -31,6 +31,9 @@ pub struct EventLog {
     passed: usize,
     failed: usize,
     skipped: usize,
+    /// The readers of the same events (D-049), and the last event's time.
+    readers: Vec<Box<dyn crate::readers::Reader>>,
+    last: SystemTime,
 }
 
 impl EventLog {
@@ -44,7 +47,15 @@ impl EventLog {
             passed: 0,
             failed: 0,
             skipped: 0,
+            readers: Vec::new(),
+            last: UNIX_EPOCH,
         }
+    }
+
+    /// Readers fed the same events as the targets (D-049).
+    pub fn with_readers(mut self, readers: Vec<Box<dyn crate::readers::Reader>>) -> Self {
+        self.readers = readers;
+        self
     }
 
     /// Stamp every event at `stamp` instead of the clock's time (D-041).
@@ -56,6 +67,9 @@ impl EventLog {
     /// `run:start`, the first event.
     pub fn start(&mut self, crucible: &str) {
         self.emit("run:start", vec![("crucible", Value::from(crucible))]);
+        for reader in &mut self.readers {
+            reader.start(self.last, crucible);
+        }
     }
 
     /// The events Crucible observes: tests and steps.
@@ -74,6 +88,9 @@ impl EventLog {
                         ("outcome", Value::from(word(*outcome))),
                     ],
                 );
+                for reader in &mut self.readers {
+                    reader.test(self.last, name, *outcome);
+                }
             }
             Event::Step(step) => {
                 let mut payload = vec![
@@ -85,6 +102,9 @@ impl EventLog {
                     payload.push(("reason", Value::from(detail.as_str())));
                 }
                 self.emit("step:finish", payload);
+                for reader in &mut self.readers {
+                    reader.step(step);
+                }
             }
             Event::Phase(_)
             | Event::Selection(_)
@@ -108,6 +128,13 @@ impl EventLog {
                 .as_secs_f64();
             vec![("duration", Value::from(duration)), ("counts", counts)]
         });
+        let seconds = started
+            .and_then(|started| self.last.duration_since(started).ok())
+            .unwrap_or_default()
+            .as_secs_f64();
+        for reader in &mut self.readers {
+            reader.finish(self.last, seconds);
+        }
     }
 
     fn emit(&mut self, name: &str, payload: Vec<(&str, Value)>) {
@@ -126,6 +153,7 @@ impl EventLog {
         self.seq += 1;
         let payload = payload(now);
         let ts = timestamp(self.stamp.unwrap_or(now));
+        self.last = self.stamp.unwrap_or(now);
 
         for (rendering, target) in &mut self.targets {
             let line = render(*rendering, self.seq, name, &ts, &payload);

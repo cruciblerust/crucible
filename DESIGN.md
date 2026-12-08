@@ -1098,6 +1098,17 @@ of the report and event stream (D-007).
   `--testdox-summary` write files. A test's sentence is its name with underscores made spaces,
   under its module, as PHP prettifies a method.
 - `--log-otr <file>` writes an Open Test Reporting event log in the core schema.
+- **Readers of the event log.** The event log feeds each reader as it writes its targets, so
+  the three see the same events as `--log-events-json`. A test is grouped under its file where
+  the catalog knows it (D-045), as PHP groups by file, else its module. Crucible observes a
+  test when it finishes, so a TeamCity test starts and finishes together, with no duration and
+  no failure text, and an OTR test's `started` and `finished` share a time. `--teamcity` and
+  `--testdox` replace the printed report too; `--report` files are still written.
+- ✓ Built: before it, the six options were unknown arguments; after it, on the probe package,
+  `--teamcity` gives a suite per file with each test's `locationHint` (`file://src/lib.rs:5`)
+  under cargo, `--testdox` lists `src/lib.rs` and `tests/api.rs` with `[x]` and `[ ]`, the OTR
+  log parses as XML with as many `started` as `finished`, and the HTML page's badge reads FLAKY
+  for a run whose `flaky` step names a test.
 
 ### D-050: report formats, subscribers and progress views are process plugins
 

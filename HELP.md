@@ -19,6 +19,12 @@ cargo crucible [OPTIONS] [FILTER]
 | `--view <auto\|plain\|console\|map\|console-fullscreen\|map-fullscreen>` | Live progress view. `auto` uses the inline console view on a terminal; `map` shows one cell per test; the `-fullscreen` variants own the alternate screen; `plain` keeps the finished report only. |
 | `--report <format=path>` | Write an extra report to a file; `--format` still goes to the console. Repeatable. |
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
+| `--teamcity` | Replace the progress output with TeamCity service messages: a `flowId` on each, a suite per file, `locationHint` to each test's file and line. |
+| `--testdox` | Replace the progress output with the testdox documentation: each file's tests as sentences, `[x]` for a pass. |
+| `--testdox-text <file>` | Write the testdox documentation as text. |
+| `--testdox-html <file>` | Write the testdox documentation as an HTML page, with an OK, FLAKY or FAILED badge. |
+| `--testdox-summary <file>` | Write the testdox tally alone. |
+| `--log-otr <file>` | Write an Open Test Reporting event log in the core schema. |
 | `--log-events-json <file>` | Write the live event stream as NDJSON. |
 | `--log-events-text <file>` | Write the live event stream as `seq event` lines. |
 | `--log-events-verbose <file>` | Write the live event stream with each payload field. |

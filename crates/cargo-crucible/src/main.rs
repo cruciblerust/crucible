@@ -16,6 +16,7 @@ mod order;
 mod ordered;
 mod pdf;
 mod progress;
+mod readers;
 mod report;
 mod reproducible;
 mod runner;
@@ -120,6 +121,30 @@ struct Cli {
     /// Write the live event stream as `seq event key=value` lines to FILE.
     #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
     log_events_verbose: Option<PathBuf>,
+
+    /// Replace the progress output with TeamCity service messages (D-049).
+    #[arg(long, conflicts_with_all = ["testdox", "watch", "list", "doctor"])]
+    teamcity: bool,
+
+    /// Replace the progress output with the testdox documentation (D-049).
+    #[arg(long, conflicts_with_all = ["watch", "list", "doctor"])]
+    testdox: bool,
+
+    /// Write the testdox documentation as text to FILE.
+    #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
+    testdox_text: Option<PathBuf>,
+
+    /// Write the testdox documentation as an HTML page to FILE.
+    #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
+    testdox_html: Option<PathBuf>,
+
+    /// Write the testdox tally alone to FILE.
+    #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
+    testdox_summary: Option<PathBuf>,
+
+    /// Write an Open Test Reporting event log to FILE.
+    #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
+    log_otr: Option<PathBuf>,
 
     /// Print the tab-completion script for a shell and exit.
     #[arg(long, value_enum, value_name = "SHELL")]
@@ -526,7 +551,17 @@ fn run() -> Result<()> {
         eprintln!("crucible: the live view needs an interactive terminal; using the plain report");
     }
 
-    let live = cli.view != ViewChoice::Plain && format == Format::Human && capabilities.animation;
+    // TeamCity and testdox replace the progress output (D-049).
+    let replaced = cli.teamcity || cli.testdox;
+    if replaced && (explicit || format != Format::Human) {
+        anyhow::bail!(
+            "`--teamcity` and `--testdox` replace the progress output; leave out --view and --format"
+        );
+    }
+    let live = !replaced
+        && cli.view != ViewChoice::Plain
+        && format == Format::Human
+        && capabilities.animation;
     let kind = match cli.view {
         ViewChoice::Map | ViewChoice::MapFullscreen => tui::ViewKind::Map,
         _ => tui::ViewKind::Console,
@@ -552,7 +587,7 @@ fn run() -> Result<()> {
         return watch_loop(&cli, &root, format);
     }
 
-    let log = event_log(&cli)?;
+    let log = event_log(&cli, &root)?;
 
     if let Some(log) = &log
         && let Ok(mut log) = log.lock()
@@ -580,12 +615,98 @@ fn run() -> Result<()> {
         log.finish();
     }
 
-    emit(&report, format, &cli.reports)?;
+    if replaced {
+        write_reports(&report, &cli.reports)?;
+    } else {
+        emit(&report, format, &cli.reports)?;
+    }
     std::process::exit(report.exit_code());
 }
 
+/// A file a reader writes, its folder made (D-049).
+fn create(path: &Path) -> Result<std::fs::File> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("could not create {}", parent.display()))?;
+    }
+    std::fs::File::create(path).with_context(|| format!("could not write {}", path.display()))
+}
+
+/// The readers the command line asks for (D-049).
+fn readers(cli: &Cli, root: &Path) -> Result<Vec<Box<dyn readers::Reader>>> {
+    let mut found: Vec<Box<dyn readers::Reader>> = Vec::new();
+
+    // Each test's file and line: TeamCity's locationHint, and the section
+    // TeamCity and testdox group a test under, as PHP groups by file (D-045).
+    let testdox = cli.testdox
+        || cli.testdox_text.is_some()
+        || cli.testdox_html.is_some()
+        || cli.testdox_summary.is_some();
+    let locations: std::collections::HashMap<String, (String, usize)> = if cli.teamcity || testdox {
+        catalog_tests(root, &[])
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|test| Some((test.name, (test.file?, test.line?))))
+            .collect()
+    } else {
+        std::collections::HashMap::new()
+    };
+
+    if cli.teamcity {
+        found.push(Box::new(readers::TeamCity::new(
+            Box::new(std::io::stdout()),
+            std::process::id().to_string(),
+            locations.clone(),
+            None,
+        )));
+    }
+
+    let mut targets = readers::TestDoxTargets::default();
+    if cli.testdox {
+        targets.text = Some(Box::new(std::io::stdout()));
+    }
+    if let Some(path) = &cli.testdox_text {
+        targets.text = Some(Box::new(create(path)?));
+    }
+    if let Some(path) = &cli.testdox_html {
+        targets.html = Some(Box::new(create(path)?));
+    }
+    if let Some(path) = &cli.testdox_summary {
+        targets.summary = Some(Box::new(create(path)?));
+    }
+    if targets.text.is_some() || targets.html.is_some() || targets.summary.is_some() {
+        found.push(Box::new(
+            readers::TestDox::new(targets).with_locations(locations),
+        ));
+    }
+
+    if let Some(path) = &cli.log_otr {
+        let host = command::run(root, "hostname", &[])
+            .ok()
+            .filter(CommandOutput::success)
+            .map(|output| output.stdout.trim().to_string())
+            .filter(|host| !host.is_empty())
+            .unwrap_or_else(|| "unknown".to_string());
+        let system = match std::env::consts::OS {
+            "linux" => "Linux",
+            "macos" => "Darwin",
+            "windows" => "Windows",
+            other => other,
+        };
+        found.push(Box::new(readers::Otr::new(
+            Box::new(create(path)?),
+            host,
+            system.to_string(),
+        )));
+    }
+
+    Ok(found)
+}
+
 /// The event-stream targets as one log, or `None` when none was asked for (D-034).
-fn event_log(cli: &Cli) -> Result<Option<SharedLog>> {
+fn event_log(cli: &Cli, root: &Path) -> Result<Option<SharedLog>> {
     let mut targets: Vec<(Rendering, Box<dyn std::io::Write + Send>)> = Vec::new();
 
     for (rendering, path) in [
@@ -609,7 +730,8 @@ fn event_log(cli: &Cli) -> Result<Option<SharedLog>> {
         targets.push((rendering, Box::new(file)));
     }
 
-    if targets.is_empty() {
+    let readers = readers(cli, root)?;
+    if targets.is_empty() && readers.is_empty() {
         return Ok(None);
     }
 
@@ -617,7 +739,9 @@ fn event_log(cli: &Cli) -> Result<Option<SharedLog>> {
     let stamp = cli.reproducible.then(|| {
         std::time::UNIX_EPOCH + Duration::from_secs(reproducible::source_date_epoch().unwrap_or(0))
     });
-    let log = EventLog::new(targets, Box::new(std::time::SystemTime::now)).with_stamp(stamp);
+    let log = EventLog::new(targets, Box::new(std::time::SystemTime::now))
+        .with_stamp(stamp)
+        .with_readers(readers);
     Ok(Some(std::sync::Arc::new(std::sync::Mutex::new(log))))
 }
 
