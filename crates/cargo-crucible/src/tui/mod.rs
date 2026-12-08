@@ -16,7 +16,7 @@ use anyhow::{Result, anyhow};
 pub use capabilities::Capabilities;
 
 use crate::Cli;
-use crate::progress::{Event, Phase, Progress};
+use crate::progress::{Event, Phase, Progress, SharedLog};
 use crate::report::Report;
 use crate::watch::snapshot;
 
@@ -121,13 +121,14 @@ pub fn run<F>(
     capabilities: Capabilities,
     kind: ViewKind,
     fullscreen: bool,
+    log: Option<SharedLog>,
     work: F,
 ) -> Result<Report>
 where
     F: FnOnce(Progress) -> Result<Report> + Send + 'static,
 {
     let (sender, receiver) = mpsc::channel();
-    let progress = Progress::new(sender);
+    let progress = Progress::new(sender).with_log(log);
     let worker = thread::spawn(move || work(progress));
 
     if fullscreen {

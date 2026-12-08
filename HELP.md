@@ -19,6 +19,9 @@ cargo crucible [OPTIONS] [FILTER]
 | `--view <auto\|plain\|console\|map\|console-fullscreen\|map-fullscreen>` | Live progress view. `auto` uses the inline console view on a terminal; `map` shows one cell per test; the `-fullscreen` variants own the alternate screen; `plain` keeps the finished report only. |
 | `--report <format=path>` | Write an extra report to a file; `--format` still goes to the console. Repeatable. |
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
+| `--log-events-json <file>` | Write the live event stream as NDJSON. |
+| `--log-events-text <file>` | Write the live event stream as `seq event` lines. |
+| `--log-events-verbose <file>` | Write the live event stream with each payload field. |
 | `--retries <N>` | Retry failing tests N times. Needs `cargo nextest`. |
 | `--shard <M/N>` | Run the Mth of N hash-stable shards. Needs `cargo nextest`. |
 | `--test-threads <N>` | Number of test threads. Serial tests: `--test-threads 1`. |
@@ -79,6 +82,25 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 `--report` conflicts with `--list`; a listing is not a report.
 
 `--list` supports only `human`, `agent` and `json`; a listing is not a run.
+
+## Event stream
+
+`--log-events-json <file>` writes the run's events while it happens, one NDJSON line each, in PHP
+Crucible's envelope: `{"ver":1,"event":…,"ts":…,"seq":n,…}`, `seq` gapless from 1 (D-034).
+`--log-events-text <file>` writes the same stream as `seq event` lines, and
+`--log-events-verbose <file>` adds each payload field as `key=value`. The parent directory is
+created; the targets combine with any `--format`, `--report` and the live view.
+
+| Event | Payload |
+|---|---|
+| `run:start` | `crucible`, the version; always first |
+| `test:finish` | `id`, `outcome` (`pass`, `fail`, `skip`) for each test the runner reports |
+| `step:finish` | `name`, `outcome`, `duration` in seconds, `reason` when the step has a detail |
+| `run:finish` | `duration` in seconds and `counts` of `pass`, `fail`, `skip`; always last |
+
+Cargo reports an ignored test as a `skip`; nextest at its default status level reports none.
+`test:start`, `test:output` and suite events are not written: neither runner prints them where
+Crucible reads. `--format ndjson` is different: the finished report, rendered once at the end.
 
 ## Live view
 

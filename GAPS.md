@@ -28,13 +28,12 @@ PHP has these; Rust has no decision either way:
 | Area | PHP Crucible | Rust Crucible |
 |---|---|---|
 | Plugin kinds | checks, report formats, subscribers, progress views, `extensions` listing | check plugins only; built-in views but no report/subscriber/progress-view registry |
-| Live event stream | NDJSON, text and verbose events, telemetry | NDJSON as a finished report, not a live stream |
 | Selection ergonomics | suites, groups, test ids, file lists, `--todos` | package selectors, one Cargo/nextest filter and `--exclude-filter` |
 | Test listing | `--list-tests-json` with each test's id, file and line; `path:line` runs one test (PHP D-201) | `--list` prints names only |
 | Ordering, flakiness | `--order-by`, random seed, `--repeat`, flakes, duration/defect history | nextest retries and shards only |
 | Coverage depth | built-in line/branch/path coverage, thresholds, Clover/Cobertura/HTML/XML/text | `cargo llvm-cov --summary-only` as a check |
 | Mutation depth | `mutate`, mutation index, score | `cargo mutants --workspace` as a check |
-| Report depth | JSON, SARIF, Markdown, PDF, JUnit, OTR, testdox, TeamCity, live events | human, agent, JSON, Markdown, JUnit, SARIF, NDJSON, PDF |
+| Report depth | JSON, SARIF, Markdown, PDF, JUnit, OTR, testdox, TeamCity | human, agent, JSON, Markdown, JUnit, SARIF, NDJSON, PDF |
 | Reproducible output | `--reproducible`, `SOURCE_DATE_EPOCH`, durations omitted | deterministic PDF only; no global switch |
 | Slow-test profile | `--profile` with runtime shares | none |
 | DX | `--init`, `manual`, `completion`, migration tools | `--doctor` only |
@@ -52,6 +51,9 @@ PHP has these; Rust has no decision either way:
   D-214); Rust passes none to `cargo cpd`;
 - SARIF, JSON and Markdown reports;
 - a deadline and a working directory on a configured check or command gate;
+- the live event stream: `--log-events-json`, `-text` and `-verbose` in PHP's envelope, for the
+  events both runners print; `test:start`, `test:output`, suite events and `--with-telemetry`
+  have no counterpart (**D-034**);
 - the exit policy: only failures fail by default, with `--fail-on-empty-test-suite`,
   `--fail-on-flaky`, `--fail-on-all-issues` and `--stop-on-failure`; risky, incomplete,
   deprecation, notice and warning have no libtest event, and `--fail-on-skipped` has no count both

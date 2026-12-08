@@ -500,3 +500,35 @@ Measured on one selection: libtest reports `3 ignored; 6 filtered out`, counting
 tests the filter matches; nextest's run prints the same `SKIP` line for an ignored and a
 filtered-out test, and its listing reports 8 ignored, because the ignore reason wins over the
 filter. One run would fail on different counts depending on the executor.
+
+### D-034: the live event stream is PHP Crucible's, for the events Crucible observes
+
+PHP Crucible writes its event stream while the run happens (`--log-events-json`, `-text`,
+`-verbose`, its D-009); Crucible writes the same stream from the events it already reads from
+the runners for the live view (D-029). The finished-report `--format ndjson` (D-007) stays as it
+is; this is the stream, written one event at a time.
+
+- The envelope is PHP's: `{"ver":1,"event":"<name>","ts":"<RFC 3339, microseconds, +00:00>",
+  "seq":n, ...payload}`, `seq` gapless from 1, stamped by the one writer. Optional fields are
+  omitted, never null, and each event is written as it happens, with no buffer.
+- `run:start` `{crucible}` is first and `run:finish` `{duration, counts}` is last; `counts` holds
+  `pass`, `fail` and `skip` from the `test:finish` events, and `duration` is seconds.
+- `test:finish` `{id, outcome}` for each test the runner reports, `outcome` one of `pass`, `fail`
+  or `skip`, `id` the name the runner prints. PHP's `duration` is left out: libtest prints none.
+  Cargo prints an ignored test, so it is a `skip`; nextest at its default status level prints no
+  line for one, so under nextest there is no `skip` event and `counts.skip` is 0. Asking nextest
+  for `SKIP` lines would not make the two agree: it prints the same line for a test a filter left
+  out (measured on cargo-nextest 0.9.152).
+- `step:finish` `{name, outcome, duration, reason}` for each step of the report, outcome `pass`,
+  `fail`, `error` or `skip` and `reason` its detail when there is one. PHP's `check:finish` has
+  the same payload; a Rust step is also the tests, the doctests and the exit policy (D-003, D-033),
+  so the event is named for the step.
+- `--log-events-text <file>` writes `seq event` per line and `--log-events-verbose <file>` adds
+  `key=value` for each payload field (a list or map as `[n]`), as PHP's text writer does.
+
+Not mapped, because Crucible does not observe them: `test:start` (libtest prints a test when it
+ends, and nextest prints no start line at its default status level), `test:output` per test,
+`suite:start` and `suite:finish` (neither runner names a suite where the line is read), and
+`run:interrupt`. `--with-telemetry` is not mapped: its peak memory is the engine's own, and here
+the tests run in the runner's processes, not in Crucible's. The targets describe a test run:
+they conflict with `--list`, `--doctor`, `--watch` and the rule modes.

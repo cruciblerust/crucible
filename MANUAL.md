@@ -338,6 +338,25 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 are for a completed report. The PDF is plain Courier text on A4 pages, with no timestamps and no
 external font or PDF dependency, so the same report produces the same bytes.
 
+### Event stream
+
+`--log-events-json <file>` writes the run's events while it happens, one NDJSON line each, in PHP
+Crucible's envelope: `{"ver":1,"event":…,"ts":…,"seq":n,…}`, `seq` gapless from 1 (D-034).
+`--log-events-text <file>` writes the same stream as `seq event` lines, and
+`--log-events-verbose <file>` adds each payload field as `key=value`. The parent directory is
+created; the targets combine with any `--format`, `--report` and the live view.
+
+| Event | Payload |
+|---|---|
+| `run:start` | `crucible`, the version; always first |
+| `test:finish` | `id`, `outcome` (`pass`, `fail`, `skip`) for each test the runner reports |
+| `step:finish` | `name`, `outcome`, `duration` in seconds, `reason` when the step has a detail |
+| `run:finish` | `duration` in seconds and `counts` of `pass`, `fail`, `skip`; always last |
+
+Cargo reports an ignored test as a `skip`; nextest at its default status level reports none.
+`test:start`, `test:output` and suite events are not written: neither runner prints them where
+Crucible reads. `--format ndjson` is different: the finished report, rendered once at the end.
+
 ## 7. Laravel for Rust
 
 Laravel for Rust already has a test shape:

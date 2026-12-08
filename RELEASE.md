@@ -15,7 +15,12 @@
   nextest run exits 0; the count is its `Summary` line (`2 passed (1 flaky)`).
 - `--fail-on-all-issues` turns on every fail-on option. PHP's negations are not added: they only
   matter against a configuration twin, which Crucible for Rust does not have.
-- One hundred and twenty-seven tests, fmt, clippy and the workspace suite are clean.
+- The live event stream, PHP Crucible's (D-034): `--log-events-json <file>` writes each event as
+  it happens in PHP's envelope (`ver`, `event`, `ts`, gapless `seq`), and `--log-events-text` and
+  `--log-events-verbose` render the same stream for a person. Events are `run:start`,
+  `test:finish`, `step:finish` and `run:finish`, read from the runners the live view already
+  reads; a golden test pins the bytes and an end-to-end test runs the binary on a fresh crate.
+- One hundred and thirty-one tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07

@@ -1,4 +1,7 @@
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+
+use crate::events::EventLog;
 
 use crate::report::{Outcome, Step};
 
@@ -34,25 +37,48 @@ pub enum Event {
     Step(Step),
 }
 
-/// A send-only handle. `Disabled` makes plain runs pay nothing for the TUI.
-#[derive(Clone)]
-pub struct Progress(Option<Sender<Event>>);
+/// The event log, shared by the run thread that feeds it and the caller
+/// that starts and finishes it (D-034).
+pub type SharedLog = Arc<Mutex<EventLog>>;
+
+/// A send-only handle to the listeners: the live view and the event log.
+/// With neither, a plain run pays nothing.
+#[derive(Clone, Default)]
+pub struct Progress {
+    view: Option<Sender<Event>>,
+    log: Option<SharedLog>,
+}
 
 impl Progress {
     pub fn disabled() -> Self {
-        Self(None)
+        Self::default()
     }
 
     pub fn new(sender: Sender<Event>) -> Self {
-        Self(Some(sender))
+        Self {
+            view: Some(sender),
+            log: None,
+        }
     }
 
+    pub fn with_log(mut self, log: Option<SharedLog>) -> Self {
+        self.log = log;
+        self
+    }
+
+    /// Whether anything listens, so the runner's stream is worth reading.
     pub fn is_live(&self) -> bool {
-        self.0.is_some()
+        self.view.is_some() || self.log.is_some()
     }
 
     pub fn send(&self, event: Event) {
-        if let Some(sender) = &self.0 {
+        if let Some(log) = &self.log
+            && let Ok(mut log) = log.lock()
+        {
+            log.observe(&event);
+        }
+
+        if let Some(sender) = &self.view {
             let _ = sender.send(event);
         }
     }

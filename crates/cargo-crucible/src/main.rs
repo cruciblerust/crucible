@@ -2,6 +2,7 @@ mod checks;
 mod command;
 mod cpd;
 mod doctor;
+mod events;
 mod framework;
 mod laravel;
 mod pdf;
@@ -24,8 +25,9 @@ use checks::{CheckFormat, load as load_checks, summarize_crucible_json};
 use command::{CommandOutput, Stream, run_streaming, run_with_env_timeout};
 use cpd::summarize as cpd_summary;
 use doctor::diagnose;
+use events::{EventLog, Rendering};
 use laravel::{analyze as analyze_laravel, is_laravel_app};
-use progress::{Event, NextestStream, Phase, Progress, cargo_event};
+use progress::{Event, NextestStream, Phase, Progress, SharedLog, cargo_event};
 use report::{Finding, Format, Report, Step};
 use runner::{
     TestOptions, cargo_check, cargo_clippy, cargo_cpd, cargo_doctest, cargo_fmt, cargo_llvm_cov,
@@ -93,6 +95,18 @@ struct Cli {
         conflicts_with = "list"
     )]
     reports: Vec<ReportTarget>,
+
+    /// Write the live event stream as NDJSON to FILE (D-034).
+    #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
+    log_events_json: Option<PathBuf>,
+
+    /// Write the live event stream as `seq event` lines to FILE.
+    #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
+    log_events_text: Option<PathBuf>,
+
+    /// Write the live event stream as `seq event key=value` lines to FILE.
+    #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
+    log_events_verbose: Option<PathBuf>,
 
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
@@ -192,6 +206,9 @@ struct Cli {
     #[arg(value_name = "FILTER")]
     filter: Option<String>,
 }
+
+/// The event stream describes one test run (D-034).
+const EVENT_LOG_CONFLICTS: [&str; 5] = ["list", "doctor", "watch", "rules", "explain"];
 
 /// `--rules` and `--explain` read no project and run nothing (D-031).
 const RULE_MODE_CONFLICTS: [&str; 21] = [
@@ -388,18 +405,69 @@ fn run() -> Result<()> {
         return watch_loop(&cli, &root, format);
     }
 
+    let log = event_log(&cli)?;
+
+    if let Some(log) = &log
+        && let Ok(mut log) = log.lock()
+    {
+        log.start(env!("CARGO_PKG_VERSION"));
+    }
+
     let report = if live {
         let worker_cli = cli.clone();
         let worker_root = root.clone();
-        tui::run(capabilities, kind, fullscreen, move |progress| {
-            run_report(&worker_cli, &worker_root, &progress)
-        })?
+        tui::run(
+            capabilities,
+            kind,
+            fullscreen,
+            log.clone(),
+            move |progress| run_report(&worker_cli, &worker_root, &progress),
+        )?
     } else {
-        run_report(&cli, &root, &Progress::disabled())?
+        run_report(&cli, &root, &Progress::disabled().with_log(log.clone()))?
     };
+
+    if let Some(log) = &log
+        && let Ok(mut log) = log.lock()
+    {
+        log.finish();
+    }
 
     emit(&report, format, &cli.reports)?;
     std::process::exit(report.exit_code());
+}
+
+/// The event-stream targets as one log, or `None` when none was asked for (D-034).
+fn event_log(cli: &Cli) -> Result<Option<SharedLog>> {
+    let mut targets: Vec<(Rendering, Box<dyn std::io::Write + Send>)> = Vec::new();
+
+    for (rendering, path) in [
+        (Rendering::Json, &cli.log_events_json),
+        (Rendering::Text, &cli.log_events_text),
+        (Rendering::Verbose, &cli.log_events_verbose),
+    ] {
+        let Some(path) = path else {
+            continue;
+        };
+
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("could not create {}", parent.display()))?;
+        }
+
+        let file = std::fs::File::create(path)
+            .with_context(|| format!("could not write the event stream to {}", path.display()))?;
+        targets.push((rendering, Box::new(file)));
+    }
+
+    if targets.is_empty() {
+        return Ok(None);
+    }
+
+    let log = EventLog::new(targets, Box::new(std::time::SystemTime::now));
+    Ok(Some(std::sync::Arc::new(std::sync::Mutex::new(log))))
 }
 
 fn emit(report: &Report, format: Format, reports: &[ReportTarget]) -> Result<()> {
