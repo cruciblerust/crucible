@@ -617,7 +617,9 @@ available", and its module comment promised that `--check cpd` itself would say 
   every tool installed pays nothing for it: cargo's `error: no such command: `<tool>`` with exit
   101 when the plugin is not on the path, and rustup's `error: 'cargo-<tool>' is not installed
   for the … toolchain` with exit 1 when a component is not (both measured; `cargo fmt --check`
-  with a diff also exits 1, without that text). An up-front `cargo <tool> --version` probe cost
+  with a diff also exits 1, without that text). Both are matched with ANSI colour removed: CI
+  colours cargo's `error` and rustup's `error:`, and the first CI run failed on exactly that.
+  An up-front `cargo <tool> --version` probe cost
   about 12 ms per check on every run. Should either wording change, the step falls back to
   `failed` with the raw text, never to a pass. A recognised step is `missing`, its detail names
   the tool and the command that installs it:

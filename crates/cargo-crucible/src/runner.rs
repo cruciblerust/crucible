@@ -275,15 +275,36 @@ pub fn missing_tool(subcommand: &str, install: &str) -> String {
 /// Whether a failed `cargo <subcommand>` failed because the tool is not
 /// installed: cargo's or rustup's own words, both measured (D-037).
 pub fn tool_missing(output: &CommandOutput, subcommand: &str) -> bool {
+    // CI colours both: cargo wraps `error`, rustup wraps `error:` (both measured).
+    let stderr = without_ansi(&output.stderr);
     let cargo = output.exit_code == Some(101)
-        && output
-            .stderr
-            .contains(&format!("error: no such command: `{subcommand}`"));
-    let rustup = output.stderr.contains(&format!(
+        && stderr.contains(&format!("error: no such command: `{subcommand}`"));
+    let rustup = stderr.contains(&format!(
         "error: 'cargo-{subcommand}' is not installed for the "
     ));
 
     cargo || rustup
+}
+
+/// The text without ANSI CSI sequences (`ESC [ … final byte`).
+fn without_ansi(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        } else {
+            plain.push(c);
+        }
+    }
+
+    plain
 }
 
 /// How llvm-cov runs: on which toolchain, and whether it instruments branches (D-036).
@@ -670,6 +691,21 @@ mod tests {
         let rustup_component = include_str!("../tests/fixtures/missing/rustup-component.stderr");
 
         assert!(tool_missing(&missing(101, no_such_command), "llvm-cov"));
+        // Coloured as CI's cargo and rustup write it: the colour wraps `error`, or `error:`.
+        assert!(tool_missing(
+            &missing(
+                101,
+                include_str!("../tests/fixtures/missing/no-such-command-colour.stderr")
+            ),
+            "llvm-cov"
+        ));
+        assert!(tool_missing(
+            &missing(
+                1,
+                include_str!("../tests/fixtures/missing/rustup-component-colour.stderr")
+            ),
+            "fmt"
+        ));
         assert!(tool_missing(&missing(1, rustup_component), "fmt"));
         // Another tool's message, or a check that ran and found something, is not missing.
         assert!(!tool_missing(&missing(101, no_such_command), "mutants"));
