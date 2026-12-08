@@ -126,6 +126,10 @@ struct Cli {
     #[arg(long, value_name = "FILE")]
     coverage_text: Option<PathBuf>,
 
+    /// Write llvm-cov's LCOV to FILE; runs the coverage check.
+    #[arg(long, value_name = "FILE")]
+    coverage_lcov: Option<PathBuf>,
+
     /// Retry failing tests N times; needs cargo nextest.
     #[arg(long, value_name = "N", conflicts_with = "list")]
     retries: Option<u32>,
@@ -1336,6 +1340,7 @@ fn coverage_reports(cli: &Cli) -> Vec<Vec<String>> {
         (&cli.coverage_cobertura, "--cobertura", "--output-path"),
         (&cli.coverage_html, "--html", "--output-dir"),
         (&cli.coverage_text, "--text", "--output-path"),
+        (&cli.coverage_lcov, "--lcov", "--output-path"),
     ]
     .into_iter()
     .filter_map(|(path, format, target)| {
@@ -1789,6 +1794,8 @@ mod tests {
             "out/html",
             "--coverage-text",
             "out/coverage.txt",
+            "--coverage-lcov",
+            "out/lcov.info",
         ])
         .expect("cli");
 
@@ -1797,6 +1804,7 @@ mod tests {
                 vec!["--cobertura", "--output-path", "out/cobertura.xml"],
                 vec!["--html", "--output-dir", "out/html"],
                 vec!["--text", "--output-path", "out/coverage.txt"],
+                vec!["--lcov", "--output-path", "out/lcov.info"],
             ],
             coverage_reports(&cli)
         );

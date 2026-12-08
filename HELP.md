@@ -41,6 +41,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--coverage-cobertura <file>` | Write llvm-cov's Cobertura XML to `<file>`; runs the coverage check. |
 | `--coverage-html <dir>` | Write llvm-cov's HTML report into `<dir>`; runs the coverage check. |
 | `--coverage-text <file>` | Write llvm-cov's line-by-line text report to `<file>`; runs the coverage check. |
+| `--coverage-lcov <file>` | Write llvm-cov's LCOV to `<file>`, the format most CI coverage services read; runs the coverage check. |
 | `--check <checks>` | Checks to run after the tests, comma-separated. With no value, `laravel` runs when the project depends on `laravel-rust` and has `src/app.rs`; otherwise no check runs. Supported: `laravel`, `cpd`, `fmt`, `clippy`, `coverage`, `mutants`, `typecheck`. |
 | `--list` | List tests through `cargo test -- --list` instead of running them. Supports `human`, `agent` and `json`. |
 | `--rules` | List the Laravel rules and what each reports. Reads no project. Supports `human`, `agent` and `json`. |
@@ -298,7 +299,8 @@ toolchain in llvm-cov, so it is not offered.
 `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
 llvm-cov's own reports from the same instrumented run, creating missing parent directories, and
 each asks for the coverage check. PHP's bare `--coverage-text` prints to the terminal; here the
-console holds Crucible's report, so it takes a file.
+console holds Crucible's report, so it takes a file. `--coverage-lcov <file>` writes LCOV, which
+PHP does not offer but most CI coverage services read.
 
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those

@@ -25,7 +25,7 @@
   it below that floor, judged as printed, so `66.67%` passes `--min 66.67` where llvm-cov's own
   `--fail-under-lines` fails. The mutants step leads with the score from cargo-mutants'
   `outcomes.json`, detected over judged. `--coverage-cobertura`, `--coverage-html` and
-  `--coverage-text` write llvm-cov's reports from the same run.
+  `--coverage-text` write llvm-cov's reports from the same run, and `--coverage-lcov` adds LCOV.
 - The mutants step runs after coverage and takes PHP's score and verdict: a missed mutant on a
   line no test ran is not covered and left out, so a crate with an untested function scores
   `81.82%` rather than `56.25%`, and the step fails only when a covered mutant escaped.

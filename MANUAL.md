@@ -197,7 +197,8 @@ toolchain in llvm-cov, so it is not offered.
 `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
 llvm-cov's own reports from the same instrumented run, creating missing parent directories, and
 each asks for the coverage check. PHP's bare `--coverage-text` prints to the terminal; here the
-console holds Crucible's report, so it takes a file.
+console holds Crucible's report, so it takes a file. `--coverage-lcov <file>` writes LCOV, which
+PHP does not offer but most CI coverage services read.
 
 The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
 coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those

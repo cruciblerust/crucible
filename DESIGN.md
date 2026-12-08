@@ -552,7 +552,8 @@ and cargo-mutants 27.1.0.
 - `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
   llvm-cov's own reports from the same run (`cargo llvm-cov report --cobertura`, `--html`,
   `--text`), and each asks for the coverage check. PHP's bare `--coverage-text` prints to the
-  terminal; here the console holds the report, so it takes a file.
+  terminal; here the console holds the report, so it takes a file. `--coverage-lcov <file>`
+  adds llvm-cov's LCOV, which PHP does not write but most CI coverage services read.
 - `--check mutants` takes PHP's verdict, failing when a mutant escaped, and its detail is PHP's
   score: detected ÷ covered × 100, detected being `caught` plus `timeout`. cargo-mutants
   reads no coverage, so the mutants check asks for the coverage check and runs after it, as PHP's
