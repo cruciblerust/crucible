@@ -180,7 +180,7 @@ when the project depends on `laravel-rust` and has `src/app.rs`; the rest are op
 | `fmt` | `cargo fmt --all -- --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `coverage` | `cargo llvm-cov --workspace --no-report`, then its JSON line totals |
-| `mutants` | `cargo mutants --workspace`, with its mutation score |
+| `mutants` | `cargo mutants --workspace`, after coverage, with PHP's score and verdict |
 | `typecheck` | `cargo check --workspace --all-targets` |
 | `laravel` | In-process syntax analysis; requires a `laravel-rust` dependency |
 
@@ -199,10 +199,12 @@ llvm-cov's own reports from the same instrumented run, creating missing parent d
 each asks for the coverage check. PHP's bare `--coverage-text` prints to the terminal; here the
 console holds Crucible's report, so it takes a file.
 
-The mutants step keeps the tool's verdict and leads its detail with the score from
-`mutants.out/outcomes.json`: detected (caught plus timed out) over judged (those plus missed),
-as `score 56.25% (9 caught, 0 timed out, 7 missed)`. An unviable mutant does not compile and is
-not judged. cargo-mutants reads no coverage, so a mutant in code no test ran counts as missed.
+The mutants step asks for the coverage check and runs after it, as PHP's `mutate` needs
+coverage first. Its detail is PHP's score: detected (caught plus timed out) over covered (those
+plus missed), as `score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)`. A missed
+mutant on a line llvm-cov counted 0 times is not covered and left out; an unviable mutant does
+not compile and is not judged. The step fails, as PHP's does, only when a covered mutant was
+missed: a timeout or an uncovered mutant alone passes, although cargo-mutants exits 2 or 3.
 
 cpd stays the detector. Crucible reads the `schema_version: 1` JSON summary for the step detail
 and falls back to the raw tail when the schema is unknown; it does not import cpd's scanner or

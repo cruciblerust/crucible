@@ -1,6 +1,9 @@
 //! Coverage and mutation numbers read from the tools' own JSON (D-035).
 //! The tools measure; Crucible reads their totals and judges `--min`.
 
+use std::collections::HashMap;
+use std::path::Path;
+
 use serde_json::Value;
 
 /// llvm-cov's line totals.
@@ -52,10 +55,89 @@ pub fn detail(lines: Lines, min: Option<f64>) -> String {
     }
 }
 
-/// The mutation score of `mutants.out/outcomes.json`:
-/// `score 56.25% (9 caught, 0 timed out, 7 missed)`. Detected is caught plus
-/// timed out, judged is those plus missed; an unviable mutant is not judged.
-pub fn mutation_score(json: &str) -> Option<String> {
+/// Hit counts by workspace-relative file and line, from `cargo llvm-cov report --lcov`.
+pub type LineHits = HashMap<(String, u64), u64>;
+
+/// The hit count of every line LCOV lists, its absolute `SF` made relative to the root.
+pub fn line_hits(lcov: &str, root: &Path) -> LineHits {
+    let mut hits = LineHits::new();
+    let mut file = None;
+
+    for line in lcov.lines() {
+        if let Some(path) = line.strip_prefix("SF:") {
+            let path = Path::new(path);
+            file = Some(
+                path.strip_prefix(root)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        } else if let Some(record) = line.strip_prefix("DA:")
+            && let Some(file) = &file
+            && let Some((number, count)) = record.split_once(',')
+            && let (Ok(number), Ok(count)) = (number.parse(), count.parse::<u64>())
+        {
+            *hits.entry((file.clone(), number)).or_default() += count;
+        } else if line == "end_of_record" {
+            file = None;
+        }
+    }
+
+    hits
+}
+
+/// The counts PHP's mutation score is made of (D-035).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MutationScore {
+    pub caught: u64,
+    pub timeout: u64,
+    /// Missed on a line a test ran: escaped, in PHP's words.
+    pub missed: u64,
+    pub not_covered: u64,
+    pub unviable: u64,
+    /// Whether line hits were known; without them every missed mutant counts.
+    pub coverage: bool,
+}
+
+impl MutationScore {
+    /// `score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)`: detected
+    /// (caught plus timed out) over covered (those plus missed).
+    pub fn detail(&self) -> String {
+        let mut notes = Vec::new();
+        if self.not_covered > 0 {
+            notes.push(format!("{} not covered", self.not_covered));
+        }
+        if self.unviable > 0 {
+            notes.push(format!("{} unviable", self.unviable));
+        }
+        if !self.coverage {
+            notes.push("no coverage data".to_string());
+        }
+
+        let detected = self.caught + self.timeout;
+        let judged = detected + self.missed;
+
+        if judged == 0 {
+            return format!("no mutant was judged ({})", notes.join(", "));
+        }
+
+        let notes = if notes.is_empty() {
+            String::new()
+        } else {
+            format!("; {}", notes.join(", "))
+        };
+        let score = detected as f64 / judged as f64 * 100.0;
+
+        format!(
+            "score {score:.2}% ({} caught, {} timed out, {} missed{notes})",
+            self.caught, self.timeout, self.missed
+        )
+    }
+}
+
+/// The score of `mutants.out/outcomes.json`. A missed mutant on a line LCOV
+/// counted 0 times is not covered; an unviable mutant was never judged.
+pub fn mutation_score(json: &str, hits: Option<&LineHits>) -> Option<MutationScore> {
     let outcomes: Value = serde_json::from_str(json).ok()?;
     let count = |key: &str| outcomes.get(key).and_then(Value::as_u64);
     let (caught, timeout, missed, unviable) = (
@@ -65,22 +147,45 @@ pub fn mutation_score(json: &str) -> Option<String> {
         count("unviable")?,
     );
 
-    let unviable_note = if unviable > 0 {
-        format!("; {unviable} unviable")
-    } else {
-        String::new()
+    let not_covered = match hits {
+        Some(hits) => outcomes
+            .get("outcomes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|outcome| outcome["summary"].as_str() == Some("MissedMutant"))
+            .filter(|outcome| {
+                let mutant = &outcome["scenario"]["Mutant"];
+                match (
+                    mutant["file"].as_str(),
+                    mutant["span"]["start"]["line"].as_u64(),
+                ) {
+                    (Some(file), Some(line)) => hits.get(&(file.to_string(), line)) == Some(&0),
+                    _ => false,
+                }
+            })
+            .count() as u64,
+        None => 0,
     };
-    let judged = caught + timeout + missed;
 
-    if judged == 0 {
-        return Some(format!("no mutant was judged ({unviable} unviable)"));
+    Some(MutationScore {
+        caught,
+        timeout,
+        missed: missed.saturating_sub(not_covered),
+        not_covered,
+        unviable,
+        coverage: hits.is_some(),
+    })
+}
+
+/// Whether the mutants step passes: PHP's verdict, no escaped mutant, on
+/// cargo-mutants' missed (2) and timed-out (3) exits; any other exit is the tool's.
+pub fn mutants_passed(exit_code: Option<i32>, score: Option<&MutationScore>) -> bool {
+    match (exit_code, score) {
+        (Some(0), _) => true,
+        (Some(2 | 3), Some(score)) => score.missed == 0,
+        _ => false,
     }
-
-    let score = (caught + timeout) as f64 / judged as f64 * 100.0;
-
-    Some(format!(
-        "score {score:.2}% ({caught} caught, {timeout} timed out, {missed} missed{unviable_note})"
-    ))
 }
 
 #[cfg(test)]
@@ -130,21 +235,75 @@ mod tests {
         );
     }
 
+    const OUTCOMES: &str = include_str!("../tests/fixtures/mutants/outcomes.json");
+
+    fn hits() -> LineHits {
+        line_hits(
+            include_str!("../tests/fixtures/llvm-cov/cov.lcov"),
+            Path::new("/work/cov"),
+        )
+    }
+
+    #[test]
+    fn lcov_line_hits_are_keyed_by_the_workspace_relative_file() {
+        let hits = hits();
+        assert_eq!(Some(&4), hits.get(&("src/lib.rs".to_string(), 2)));
+        assert_eq!(Some(&0), hits.get(&("src/lib.rs".to_string(), 16)));
+        assert_eq!(None, hits.get(&("src/lib.rs".to_string(), 999)));
+    }
+
+    #[test]
+    fn a_missed_mutant_on_a_line_no_test_ran_is_not_covered() {
+        // 9 caught; 7 missed, 5 of them in `untested` (line 16, run 0 times): 9 / 11
+        assert_eq!(
+            Some("score 81.82% (9 caught, 0 timed out, 2 missed; 5 not covered)".to_string()),
+            mutation_score(OUTCOMES, Some(&hits())).map(|score| score.detail())
+        );
+    }
+
     #[test]
     fn the_mutation_score_is_detected_over_judged() {
-        // caught 9, missed 7, timeout 0, unviable 0: 9 / 16
+        // No coverage data: every judged mutant counts, 9 / 16
         assert_eq!(
-            Some("score 56.25% (9 caught, 0 timed out, 7 missed)".to_string()),
-            mutation_score(include_str!("../tests/fixtures/mutants/outcomes.json"))
+            Some("score 56.25% (9 caught, 0 timed out, 7 missed; no coverage data)".to_string()),
+            mutation_score(OUTCOMES, None).map(|score| score.detail())
         );
         assert_eq!(
             Some("score 75.00% (2 caught, 1 timed out, 1 missed; 4 unviable)".to_string()),
-            mutation_score(r#"{"caught":2,"timeout":1,"missed":1,"unviable":4}"#)
+            mutation_score(
+                r#"{"caught":2,"timeout":1,"missed":1,"unviable":4,"outcomes":[]}"#,
+                Some(&LineHits::new())
+            )
+            .map(|score| score.detail())
         );
         assert_eq!(
             Some("no mutant was judged (3 unviable)".to_string()),
-            mutation_score(r#"{"caught":0,"timeout":0,"missed":0,"unviable":3}"#)
+            mutation_score(
+                r#"{"caught":0,"timeout":0,"missed":0,"unviable":3,"outcomes":[]}"#,
+                Some(&LineHits::new())
+            )
+            .map(|score| score.detail())
         );
-        assert_eq!(None, mutation_score("not json"));
+        assert_eq!(None, mutation_score("not json", None));
+    }
+
+    #[test]
+    fn a_mutants_run_fails_only_when_a_covered_mutant_escaped() {
+        let score = |missed, not_covered, timeout| MutationScore {
+            caught: 2,
+            timeout,
+            missed,
+            not_covered,
+            unviable: 0,
+            coverage: true,
+        };
+
+        // cargo-mutants exits 2 for any missed mutant, 3 for a timeout alone.
+        assert!(mutants_passed(Some(2), Some(&score(0, 1, 0))));
+        assert!(!mutants_passed(Some(2), Some(&score(2, 5, 0))));
+        assert!(mutants_passed(Some(3), Some(&score(0, 0, 1))));
+        assert!(!mutants_passed(Some(2), None));
+        assert!(!mutants_passed(Some(4), Some(&score(0, 0, 0))));
+        assert!(mutants_passed(Some(0), Some(&score(0, 0, 0))));
     }
 }

@@ -666,11 +666,10 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
     // A floor or a coverage report asks for the measurement it is about (D-035).
     let wants_coverage = cli.min.is_some() || !coverage_reports(cli).is_empty();
 
-    if wants_coverage && !checks.iter().any(|check| check == "coverage") {
-        checks.push("coverage".to_string());
-    }
+    checks = with_coverage(checks, wants_coverage);
 
     progress.phase(Phase::Checking);
+    let mut line_hits = None;
 
     for check in &checks {
         let started = Instant::now();
@@ -721,6 +720,12 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             }
             "coverage" => {
                 let step = coverage_step(root, cli.min, &coverage_reports(cli), started);
+
+                // The mutants step reads which lines ran from this same run.
+                if checks.iter().any(|check| check == "mutants") {
+                    line_hits = coverage_line_hits(root);
+                }
+
                 record(&mut report, progress, step);
             }
             "cpd" | "fmt" | "clippy" | "mutants" | "typecheck" => {
@@ -729,13 +734,21 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                 match run_check(root, check, cli.changed.as_deref(), &report.packages) {
                     Ok(output) => {
                         let duration = started.elapsed().as_millis();
+                        let score = (check == "mutants")
+                            .then(|| mutants_score(root, since, line_hits.as_ref()))
+                            .flatten();
                         let summary = match check.as_str() {
                             "cpd" => cpd_summary(&output.stdout),
-                            "mutants" => mutants_score(root, since),
+                            "mutants" => score.map(|score| score.detail()),
                             _ => None,
                         };
+                        let passed = if check == "mutants" {
+                            coverage::mutants_passed(output.exit_code, score.as_ref())
+                        } else {
+                            output.success()
+                        };
 
-                        if output.success() {
+                        if passed {
                             let mut step = Step::passed(check.clone(), output.exit_code, duration);
                             step.detail = summary;
                             record(&mut report, progress, step);
@@ -1297,6 +1310,26 @@ fn update_last_failed(root: &Path, report: &Report) -> Result<()> {
     }
 }
 
+/// The checks with coverage added when asked for (D-035).
+/// Mutants ask for it too and run after it: their score leaves out the lines
+/// no test ran, which only coverage knows.
+fn with_coverage(mut checks: Vec<String>, asked: bool) -> Vec<String> {
+    let mutants = checks.iter().position(|check| check == "mutants");
+    let coverage = checks.iter().position(|check| check == "coverage");
+
+    match (mutants, coverage) {
+        (Some(mutants), Some(coverage)) if coverage > mutants => {
+            let coverage = checks.remove(coverage);
+            checks.insert(mutants, coverage);
+        }
+        (Some(mutants), None) => checks.insert(mutants, "coverage".to_string()),
+        (None, None) if asked => checks.push("coverage".to_string()),
+        _ => {}
+    }
+
+    checks
+}
+
 /// The `cargo llvm-cov report` arguments for each requested report file (D-035).
 fn coverage_reports(cli: &Cli) -> Vec<Vec<String>> {
     [
@@ -1391,9 +1424,25 @@ fn coverage_step(root: &Path, min: Option<f64>, reports: &[Vec<String>], started
     step
 }
 
+/// Line hits of the last instrumented run; `None` when llvm-cov has none.
+fn coverage_line_hits(root: &Path) -> Option<coverage::LineHits> {
+    let output = cargo_llvm_cov_report(root, &["--lcov"]).ok()?;
+
+    if !output.success() {
+        return None;
+    }
+
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    Some(coverage::line_hits(&output.stdout, &root))
+}
+
 /// The mutation score of this run's `mutants.out/outcomes.json`; a file left
 /// by an earlier run is not read (D-035).
-fn mutants_score(root: &Path, since: std::time::SystemTime) -> Option<String> {
+fn mutants_score(
+    root: &Path,
+    since: std::time::SystemTime,
+    hits: Option<&coverage::LineHits>,
+) -> Option<coverage::MutationScore> {
     let path = root.join("mutants.out/outcomes.json");
     let written = std::fs::metadata(&path)
         .and_then(|meta| meta.modified())
@@ -1403,7 +1452,7 @@ fn mutants_score(root: &Path, since: std::time::SystemTime) -> Option<String> {
         return None;
     }
 
-    coverage::mutation_score(&std::fs::read_to_string(path).ok()?)
+    coverage::mutation_score(&std::fs::read_to_string(path).ok()?, hits)
 }
 
 fn run_check(
@@ -1709,6 +1758,25 @@ mod tests {
         assert!(!runs_doctests(true, true));
         assert!(runs_doctests(true, false));
         assert!(runs_doctests(false, true));
+    }
+
+    #[test]
+    fn mutants_ask_for_coverage_and_run_after_it() {
+        let checks = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+
+        assert_eq!(
+            checks(&["coverage", "mutants"]),
+            with_coverage(checks(&["mutants"]), false)
+        );
+        assert_eq!(
+            checks(&["fmt", "coverage", "mutants"]),
+            with_coverage(checks(&["fmt", "mutants", "coverage"]), false)
+        );
+        assert_eq!(
+            checks(&["fmt", "coverage"]),
+            with_coverage(checks(&["fmt"]), true)
+        );
+        assert_eq!(checks(&["fmt"]), with_coverage(checks(&["fmt"]), false));
     }
 
     #[test]

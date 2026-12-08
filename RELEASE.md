@@ -26,7 +26,10 @@
   `--fail-under-lines` fails. The mutants step leads with the score from cargo-mutants'
   `outcomes.json`, detected over judged. `--coverage-cobertura`, `--coverage-html` and
   `--coverage-text` write llvm-cov's reports from the same run.
-- One hundred and thirty-seven tests, fmt, clippy and the workspace suite are clean.
+- The mutants step runs after coverage and takes PHP's score and verdict: a missed mutant on a
+  line no test ran is not covered and left out, so a crate with an untested function scores
+  `81.82%` rather than `56.25%`, and the step fails only when a covered mutant escaped.
+- One hundred and forty tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.4` remains the crates.io release.
 
 ## v0.1.4 — 2026-12-07

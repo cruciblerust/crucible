@@ -553,12 +553,21 @@ and cargo-mutants 27.1.0.
   llvm-cov's own reports from the same run (`cargo llvm-cov report --cobertura`, `--html`,
   `--text`), and each asks for the coverage check. PHP's bare `--coverage-text` prints to the
   terminal; here the console holds the report, so it takes a file.
-- `--check mutants` keeps the tool's verdict (exit 2 when a mutant is missed) and its detail is
-  PHP's score from `mutants.out/outcomes.json`: detected ÷ judged × 100, detected being `caught`
-  plus `timeout` and judged those plus `missed`, as `score 56.25% (9 caught, 0 timed out, 7
-  missed)`. An `unviable` mutant does not compile, so the suite never judged it and it is left
-  out, as PHP leaves out equivalent ones. cargo-mutants does not read coverage, so a mutant in
-  code no test ran counts as missed, where PHP leaves it out as not covered.
+- `--check mutants` takes PHP's verdict, failing when a mutant escaped, and its detail is PHP's
+  score: detected ÷ covered × 100, detected being `caught` plus `timeout`. cargo-mutants
+  reads no coverage, so the mutants check asks for the coverage check and runs after it, as PHP's
+  `mutate` needs `--coverage` first. A missed mutant whose line llvm-cov counted 0 times (`DA:n,0`
+  in `cargo llvm-cov report --lcov`) is not covered and left out of the score; the join is the
+  mutant's workspace-relative `file` and `span.start.line` in `mutants.out/outcomes.json` against
+  LCOV's absolute `SF` with the root stripped. A line LCOV does not list stays covered, and a
+  caught mutant stays caught, since a doctest llvm-cov did not instrument may have caught it. An
+  `unviable` mutant does not compile, so the suite never judged it and it is left out, as PHP
+  leaves out equivalent ones. Measured on a crate with an untested function: 9 caught, 7 missed,
+  5 of them on lines run 0 times, so the score is 9 ÷ 11, `81.82%`, not 9 ÷ 16. Without coverage
+  data the step says so and scores every judged mutant. cargo-mutants exits 2 when a mutant is
+  missed and 3 when one only timed out; on those two the step fails only if a covered mutant was
+  missed, so a timeout (detected, in PHP) or a mutant on a line no test ran passes. Any other
+  exit, such as a failing baseline, keeps the tool's verdict.
 
 Not mapped: branch coverage (`cargo llvm-cov --branch` needs a nightly toolchain), path coverage,
 Clover, OpenClover, Crap4J and PHP's XML and PHP-array formats, which llvm-cov does not write, and
