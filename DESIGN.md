@@ -440,9 +440,12 @@ PHP Crucible's `--exclude-filter`. It is forwarded, not interpreted: every runne
 takes the same libtest argument after `--`, measured on Rust 1.100.1 and cargo-nextest
 0.9.152. Cargo gets `-- --skip <name>`, and its doctests are excluded with the rest; nextest gets
 `-- --skip <name>` and leaves the excluded tests out of its `Starting N` total, so the map stays
-right; the nextest doctest step gets `cargo test --doc -- --skip <name>`, so both executors run
-the same tests. It combines with the positional filter: the filter selects, then the exclusion
-removes.
+right; the nextest doctest step gets `cargo test --doc -- --skip <name>`, so an excluded test
+runs on neither executor. It combines with the positional filter: the filter selects, then the
+exclusion removes. The exclusion does not make the executors run the same doctests under a
+filter, and they did not before it: measured on Rust 1.100.1, `cargo test <filter>` runs no
+doctests at all, even one whose name contains the filter, while the nextest doctest step does not
+receive the filter and runs every doctest.
 
 Like `--test-threads`, it describes a test run, so it conflicts with `--list`, `--doctor` and
 `--no-tests`. An exclusion that matches nothing excludes nothing; Crucible does not check the

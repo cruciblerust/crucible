@@ -90,8 +90,9 @@ nextest gets `--test-threads N`. `--jobs N` bounds the build: cargo gets `--jobs
 
 `--exclude-filter NAME` leaves out the tests whose name contains `NAME`; repeat it for more. Every
 runner gets it as libtest's `-- --skip NAME`: cargo (doctests included), nextest and the doctest
-step, so both executors run the same tests. It combines with `FILTER`, which selects first. It
-conflicts with `--list`, `--doctor` and `--no-tests`.
+step, so an excluded test runs on neither executor. It combines with `FILTER`, which selects
+first. It conflicts with `--list`, `--doctor` and `--no-tests`. With a `FILTER`, `cargo test` runs
+no doctests, while the nextest doctest step runs every doctest; the filter does not reach it.
 
 nextest does not run doctests. With the nextest executor, Crucible adds a `doctests` step through
 `cargo test --doc`; a binary-only package gets a `SKIP` because Rustdoc has no library target to
