@@ -921,24 +921,29 @@ whose binary is any Vitest-compatible runner (PHP D-212). Rust makes the tag the
 another language is run by the runner configured for its tag, so no language is built in.
 
 - **A runner is configured like a check plugin** (D-018), in `[package.metadata.crucible.runners.<tag>]`
-  or the workspace's table: an `argv`, the `extension` the compiled file takes, how the run's
-  options reach the runner, and the shape of its results. An untagged or `rust` block stays
-  rustdoc's (D-043); a tag with no runner stays prose, as D-043 reads it.
-- **The run's options are passed as the runner takes them.** Each is an argument template the
-  runner's table declares, `{}` the value: `filter = ["-t", "{}"]`, `skip`, `list` (the
-  arguments that make it list its tests rather than run them). An option a runner declares no
-  template for is not passed, and the runner runs more, never less.
-- **The results are one of the shapes Crucible accepts**, named by `format`: `vitest-json`
-  (PHP D-212's contract), `junit` (JUnit XML, which most runners write), or `crucible-tests-json`,
-  Crucible's own per-test document (each test's name, file, line, outcome and output), for a
-  runner that writes neither; D-018's `crucible-json` stays a check's findings.
-- **Compiled as PHP compiles** (PHP D-208): a document's blocks of one tag become one file, every
-  other line blank, so line N is the Markdown's line N; the file goes to a folder of the run's
-  own and its path is appended to the `argv`, run in the package's directory.
-- **Read back by the `format`.** Each test's name, file, line and outcome; a test in a compiled
-  file is named by its `.md` and line. The tests fold into a `markdown` step's counts, the live
-  map, the event stream, the report and the exit policy, as D-043's rustdoc tests do; the
-  runner's failure output is the step's detail.
-- To measure before the code: Vitest's JSON and pytest's JUnit for a compiled file, whether
-  each carries the line a failure needs, and Vitest's and pytest's filter, skip and list
-  arguments through the templates.
+  or the workspace's table. It says two things: what to test, passed in, and the result, read
+  back. An untagged or `rust` block stays rustdoc's (D-043); a tag with no runner stays prose.
+- **What to test, passed in.** A document's blocks of one tag are compiled as PHP compiles
+  them (PHP D-208): one file, every other line blank, so line N is the Markdown's line N. The
+  file is named by the table's `file` template, `{name}` the document's path with every
+  character that is not a letter, digit or underscore made `_` (`test_{name}.py`: pytest
+  imports a file by a valid module name), in a folder of the run's own; its path is appended
+  to the `argv`, run in the package's directory. The run's options are argument templates,
+  `{}` the value: `filter`, `skip`; an option with no template is not passed, so the runner
+  runs more, never less. `list` is a whole `argv` of its own, as Vitest lists through a
+  subcommand; a runner with none is left out of `--list`.
+- **The result, read back**, in one of the shapes Crucible accepts, named by `format`:
+  `vitest-json` (PHP D-212's contract), `junit`, or `crucible-tests-json`, Crucible's own
+  per-test document (each test's name, file, line, outcome and output) for a runner that
+  writes neither; D-018's `crucible-json` stays a check's findings. It is read from standard
+  output, or from the file `{results}` names when the `argv` holds it. A test's line is the
+  shape's own (Vitest's `location`, given `--includeTaskLocation`), else the first
+  `<compiled file>:N` in its failure, so a test is named by its `.md` and line. The tests fold
+  into a `markdown` step's counts, the live map, the event stream, the report and the exit
+  policy, as D-043's rustdoc tests do; a failure's output is the step's detail.
+- ✓ Measured on a compiled `.crucible.md` with Vitest 3, Node 24's test runner and pytest 9.2:
+  each gives every test's name and outcome; Vitest's `location` is the Markdown's line, while
+  Node's and pytest's JUnit carry the line only in a failure (`:14`, `:12`, the Markdown's);
+  `-t {}`, `--test-name-pattern={}` and `-k {}` select, `--test-skip-pattern={}` skips; Vitest's
+  JSON and Node's JUnit read clean from standard output, pytest's from `--junitxml={results}`;
+  pytest refuses `py.crucible.md.py` and collects `test_py_crucible_md.py`.
