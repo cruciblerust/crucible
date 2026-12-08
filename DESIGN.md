@@ -829,8 +829,8 @@ filter. An unknown shell is a usage error, exit 2 (D-004).
   - fish: fish's cargo completion does not hand over (✓ measured: `cargo crucible --exe`
     completes nothing, `cargo-crucible --exe` completes); the script registers on `cargo`
     under `__fish_seen_subcommand_from crucible`, as fish's `cargo.fish` does for `cargo-asm`.
-  - zsh: cargo's `_cargo` calls `_cargo-crucible` (✓ read in rustup's `_cargo`, line 372); zsh
-    is not installed here, so this one is read, not run.
+  - zsh: cargo's `_cargo` calls `_cargo-crucible` (✓ read in rustup's `_cargo`, line 372, and
+    measured below).
 - Crucible writes the three scripts, as PHP does. `clap_complete`'s fish script registers on
   the binary it is generated for (✓ measured with 4.6.12: `complete -c cargo-crucible -l
   executor -r`), and fish needs it on `cargo`. Aliases are offered too, as in PHP (`--dirty`).
@@ -839,4 +839,8 @@ filter. An unknown shell is a usage error, exit 2 (D-004).
   rustup's cargo completion loaded, `cargo crucible --exe` completes to `--executor`,
   `cargo crucible --dir` to `--dirty` and `cargo-crucible --rep` to `--report --reproducible`.
   In fish 4.0, sourced and from `conf.d`, `cargo crucible --exe` completes to `--executor`, and
-  `cargo build --` offers none of Crucible's options. The zsh script is not run here.
+  `cargo build --` offers none of Crucible's options. In an interactive zsh 5.9 with Debian's
+  `_cargo`, evaluated after `compinit` and as `_cargo-crucible` on `$fpath`,
+  `cargo crucible --exe` completes to `--executor`, `--dir` to `--dirty`, `--coverage-cr` to
+  `--coverage-crap4j`, `cargo-crucible --rep` lists `--report --reproducible`, and
+  `cargo build --coverage` completes nothing.

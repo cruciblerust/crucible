@@ -64,7 +64,8 @@
   `completion <shell>` (D-042), generated from the options themselves. It completes
   `cargo crucible --…` as well as `cargo-crucible --…`: measured in bash 5.2 through rustup's
   cargo completion and in fish 4.0, where it registers on `cargo` because fish's cargo
-  completion does not hand over. The zsh script is not run here.
+  completion does not hand over, and in zsh 5.9 through cargo's `_cargo`, evaluated or on
+  `$fpath`.
 - One hundred and eighty-nine tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 
