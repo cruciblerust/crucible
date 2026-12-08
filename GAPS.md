@@ -14,4 +14,4 @@ a decision entry in DESIGN.md.
 | Reports | OTR, testdox, TeamCity |
 | Slow tests | `--profile` with each test's share of the run time |
 | DX | `--init`; a `manual` command |
-| JavaScript | suites run by a Vitest-compatible binary (PHP D-212) |
+| Markdown | a block in another language run by the runner its tag names: `js` through a Vitest-compatible binary, any tag through its configured runner (PHP D-212; D-044) |

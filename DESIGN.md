@@ -913,3 +913,32 @@ PHP; there is no `crucible.md` scope.
   `src/lib.rs:1-7 = tests/copy.crucible.md:4-10`, the block's lines in the Markdown; with
   `--changed` it passes while nothing changed and fails once the Markdown changes; the
   workspace with Markdown tests and no copy passes; no folder is left behind.
+
+### D-044: a `.crucible.md` block's tag names its runner
+
+The owner, 2026-12-08: approved. PHP runs a document's `js` blocks through a JavaScript suite
+whose binary is any Vitest-compatible runner (PHP D-212). Rust makes the tag the key: a block in
+another language is run by the runner configured for its tag, so no language is built in.
+
+- **A runner is configured like a check plugin** (D-018), in `[package.metadata.crucible.runners.<tag>]`
+  or the workspace's table: an `argv`, the `extension` the compiled file takes, how the run's
+  options reach the runner, and the shape of its results. An untagged or `rust` block stays
+  rustdoc's (D-043); a tag with no runner stays prose, as D-043 reads it.
+- **The run's options are passed as the runner takes them.** Each is an argument template the
+  runner's table declares, `{}` the value: `filter = ["-t", "{}"]`, `skip`, `list` (the
+  arguments that make it list its tests rather than run them). An option a runner declares no
+  template for is not passed, and the runner runs more, never less.
+- **The results are one of the shapes Crucible accepts**, named by `format`: `vitest-json`
+  (PHP D-212's contract), `junit` (JUnit XML, which most runners write), or `crucible-tests-json`,
+  Crucible's own per-test document (each test's name, file, line, outcome and output), for a
+  runner that writes neither; D-018's `crucible-json` stays a check's findings.
+- **Compiled as PHP compiles** (PHP D-208): a document's blocks of one tag become one file, every
+  other line blank, so line N is the Markdown's line N; the file goes to a folder of the run's
+  own and its path is appended to the `argv`, run in the package's directory.
+- **Read back by the `format`.** Each test's name, file, line and outcome; a test in a compiled
+  file is named by its `.md` and line. The tests fold into a `markdown` step's counts, the live
+  map, the event stream, the report and the exit policy, as D-043's rustdoc tests do; the
+  runner's failure output is the step's detail.
+- To measure before the code: Vitest's JSON and pytest's JUnit for a compiled file, whether
+  each carries the line a failure needs, and Vitest's and pytest's filter, skip and list
+  arguments through the templates.
