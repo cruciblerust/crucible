@@ -136,10 +136,13 @@ mod tests {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
 
-        fs::create_dir_all(root.join("src")).expect("src");
-        fs::create_dir_all(root.join("target")).expect("target");
-        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("source");
-        fs::write(root.join("target/build"), "one").expect("build");
+        crate::fixtures::files(
+            root,
+            &[
+                ("src/lib.rs", "pub fn one() -> i32 { 1 }\n"),
+                ("target/build", "one"),
+            ],
+        );
 
         let first = snapshot(root).expect("first");
         fs::write(root.join("target/build"), "two").expect("change");

@@ -879,11 +879,7 @@ fn escape(value: &str) -> String {
 mod tests {
     use super::*;
 
-    fn report(steps: Vec<Step>) -> Report {
-        let mut report = Report::new("cargo crucible");
-        report.steps = steps;
-        report
-    }
+    use crate::fixtures::report;
 
     /// One run's report: its step times and the times inside the output it quotes.
     fn timed_run(ms: u128, finished: &str, thread: &str) -> Report {
@@ -990,10 +986,7 @@ mod tests {
 
     #[test]
     fn human_format_names_every_step() {
-        let report = report(vec![
-            Step::passed("tests", Some(0), 2),
-            Step::failed("cpd", Some(1), "a clone", 3),
-        ]);
+        let report = crate::fixtures::a_pass_and_a_failure();
         let human = report.render(Format::Human);
 
         assert!(human.contains("PASS tests"));
@@ -1003,10 +996,7 @@ mod tests {
 
     #[test]
     fn markdown_format_has_a_table_and_the_detail() {
-        let report = report(vec![
-            Step::passed("tests", Some(0), 2),
-            Step::failed("cpd", Some(1), "a clone", 3),
-        ]);
+        let report = crate::fixtures::a_pass_and_a_failure();
         let markdown = report.render(Format::Markdown);
 
         assert!(markdown.contains("# cargo crucible"));
@@ -1033,10 +1023,7 @@ mod tests {
 
     #[test]
     fn sarif_format_has_one_result_per_failure() {
-        let report = report(vec![
-            Step::passed("tests", Some(0), 2),
-            Step::failed("cpd", Some(1), "a clone", 3),
-        ]);
+        let report = crate::fixtures::a_pass_and_a_failure();
         let sarif = report.render(Format::Sarif);
         let parsed: serde_json::Value = serde_json::from_str(&sarif).expect("valid sarif");
 
@@ -1097,10 +1084,7 @@ mod tests {
 
     #[test]
     fn ndjson_format_is_one_object_per_line() {
-        let report = report(vec![
-            Step::passed("tests", Some(0), 2),
-            Step::failed("cpd", Some(1), "a clone", 3),
-        ]);
+        let report = crate::fixtures::a_pass_and_a_failure();
         let ndjson = report.render(Format::Ndjson);
         let lines = ndjson.lines().collect::<Vec<_>>();
 

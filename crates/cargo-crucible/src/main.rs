@@ -6,6 +6,8 @@ mod coverage;
 mod cpd;
 mod doctor;
 mod events;
+#[cfg(test)]
+mod fixtures;
 mod framework;
 mod laravel;
 mod markdown;

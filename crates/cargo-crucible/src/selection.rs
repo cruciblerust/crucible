@@ -157,44 +157,17 @@ pub fn packages_for(root: &Path, files: &[String]) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::process::Command;
 
     use tempfile::tempdir;
 
     use super::*;
 
-    /// A package named `fixture` at `root`, with a `src` folder.
+    use crate::fixtures::{commit_all, git};
+
+    /// A package named `fixture` at `root`, with an empty `src` folder.
     fn package(root: &Path) {
+        crate::fixtures::files(root, &[("Cargo.toml", crate::fixtures::MANIFEST)]);
         fs::create_dir_all(root.join("src")).expect("src");
-        fs::write(
-            root.join("Cargo.toml"),
-            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        )
-        .expect("manifest");
-    }
-
-    /// A repository at `root` with everything in it committed.
-    fn commit_all(root: &Path) {
-        git(root, &["init", "-q"]);
-        git(root, &["add", "-A"]);
-        git(root, &["commit", "-qm", "fixture"]);
-    }
-
-    fn git(root: &Path, args: &[&str]) {
-        let status = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args([
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.com",
-            ])
-            .args(args)
-            .status()
-            .expect("git runs");
-
-        assert!(status.success(), "git {args:?}");
     }
 
     #[test]
@@ -254,22 +227,17 @@ mod tests {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
 
-        fs::create_dir_all(root.join("src")).expect("src");
-        fs::create_dir_all(root.join("tests")).expect("tests");
-        fs::write(
-            root.join("Cargo.toml"),
-            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        )
-        .expect("manifest");
-        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("lib");
+        crate::fixtures::package(root, "", "pub fn one() -> i32 { 1 }\n");
 
         commit_all(root);
 
-        fs::write(
-            root.join("tests/two.rs"),
-            "#[test]\nfn two() { assert_eq!(2, 1 + 1); }\n",
-        )
-        .expect("two");
+        crate::fixtures::files(
+            root,
+            &[(
+                "tests/two.rs",
+                "#[test]\nfn two() { assert_eq!(2, 1 + 1); }\n",
+            )],
+        );
         git(root, &["add", "-A"]);
         git(root, &["commit", "-qm", "two"]);
 
@@ -294,22 +262,7 @@ mod tests {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
 
-        fs::create_dir_all(root.join("crates/foo/src")).expect("member");
-        fs::write(
-            root.join("Cargo.toml"),
-            "[workspace]\nmembers = [\"crates/foo\"]\nresolver = \"3\"\n",
-        )
-        .expect("workspace");
-        fs::write(
-            root.join("crates/foo/Cargo.toml"),
-            "[package]\nname = \"foo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        )
-        .expect("manifest");
-        fs::write(
-            root.join("crates/foo/src/lib.rs"),
-            "pub fn one() -> i32 { 1 }\n",
-        )
-        .expect("source");
+        crate::fixtures::workspace(root, "crates/foo", "", "pub fn one() -> i32 { 1 }\n");
 
         commit_all(root);
 

@@ -82,9 +82,10 @@
   untracked one from the workspace (`src/new.rs`), so the changed package was not selected,
   `cargo mutants --in-diff` got paths it does not hold, and the `cpd` check passed a Markdown
   copy it fails at the repository root. A change outside the workspace is no longer listed.
-- Crucible's own duplication is down from 13 clones to 10: the test, doctest and nextest
-  argument builders, libtest's counters, Clover's method visit and the selection tests'
-  fixtures share their code.
+- Crucible passes its own `--check cpd,fmt,clippy`: its duplication is down from 13 clones to
+  none. The test, doctest and nextest argument builders, libtest's counters, Clover's method
+  visit, the two template checks and the doctor's tool probes share their code, and the tests
+  build their projects and reports from one `fixtures` module.
 - One hundred and ninety-seven tests, fmt, clippy and the workspace suite are clean.
 - Not published yet; `0.1.5` remains the crates.io release.
 

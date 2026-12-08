@@ -44,31 +44,15 @@ pub fn diagnose(root: &Path) -> Vec<Step> {
 }
 
 fn required(root: &Path, name: &str, args: &[&str]) -> Step {
-    let started = Instant::now();
-    let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-
-    match run(root, "cargo", &args) {
-        Ok(output) if output.success() => {
-            let mut step = Step::passed(
-                name.to_string(),
-                output.exit_code,
-                started.elapsed().as_millis(),
-            );
-            step.detail = version_detail(&output);
-            step
-        }
+    probe(root, name, "cargo", args, |result| match result {
         Ok(output) => Step::failed(
             name.to_string(),
             output.exit_code,
             failure_detail(&output),
-            started.elapsed().as_millis(),
+            0,
         ),
-        Err(error) => Step::error(
-            name.to_string(),
-            error.to_string(),
-            started.elapsed().as_millis(),
-        ),
-    }
+        Err(error) => Step::error(name.to_string(), error.to_string(), 0),
+    })
 }
 
 fn optional(root: &Path, name: &str, args: &[&str], reason: &str) -> Step {
@@ -76,25 +60,33 @@ fn optional(root: &Path, name: &str, args: &[&str], reason: &str) -> Step {
 }
 
 fn optional_program(root: &Path, name: &str, program: &str, args: &[&str], reason: &str) -> Step {
+    probe(root, name, program, args, |_| {
+        Step::skipped(name.to_string(), format!("not available; {reason}"), 0)
+    })
+}
+
+/// `program args`: passed with the version it prints, or what `otherwise`
+/// makes of a failure, timed either way.
+fn probe(
+    root: &Path,
+    name: &str,
+    program: &str,
+    args: &[&str],
+    otherwise: impl FnOnce(anyhow::Result<CommandOutput>) -> Step,
+) -> Step {
     let started = Instant::now();
     let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
 
-    match run(root, program, &args) {
+    let mut step = match run(root, program, &args) {
         Ok(output) if output.success() => {
-            let mut step = Step::passed(
-                name.to_string(),
-                output.exit_code,
-                started.elapsed().as_millis(),
-            );
+            let mut step = Step::passed(name.to_string(), output.exit_code, 0);
             step.detail = version_detail(&output);
             step
         }
-        Ok(_) | Err(_) => Step::skipped(
-            name.to_string(),
-            format!("not available; {reason}"),
-            started.elapsed().as_millis(),
-        ),
-    }
+        result => otherwise(result),
+    };
+    step.duration_ms = started.elapsed().as_millis();
+    step
 }
 
 fn metadata(root: &Path) -> Step {
@@ -143,7 +135,6 @@ fn version_detail(output: &CommandOutput) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
 
     use tempfile::tempdir;
 
@@ -153,13 +144,7 @@ mod tests {
     fn a_valid_project_reports_cargo_and_metadata() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
-        fs::create_dir_all(root.join("src")).expect("src");
-        fs::write(
-            root.join("Cargo.toml"),
-            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        )
-        .expect("manifest");
-        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("source");
+        crate::fixtures::package(root, "", "pub fn one() -> i32 { 1 }\n");
 
         let steps = diagnose(root);
         let cargo = steps

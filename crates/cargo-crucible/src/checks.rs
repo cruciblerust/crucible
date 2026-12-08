@@ -198,7 +198,6 @@ pub fn summarize_crucible_json(stdout: &str) -> Option<Vec<Finding>> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
 
     use tempfile::tempdir;
 
@@ -208,22 +207,16 @@ mod tests {
     fn cargo_metadata_configures_a_check() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
-        fs::create_dir_all(root.join("src")).expect("src");
-        fs::write(
-            root.join("Cargo.toml"),
-            r#"[package]
-name = "fixture"
-version = "0.1.0"
-edition = "2024"
-
+        crate::fixtures::package(
+            root,
+            r#"
 [package.metadata.crucible.checks.sample]
 argv = ["cargo", "--version"]
 format = "exit"
 changed = true
 "#,
-        )
-        .expect("manifest");
-        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").expect("source");
+            "pub fn one() -> i32 { 1 }\n",
+        );
 
         let checks = load(root).expect("configured checks");
         assert_eq!(
@@ -243,21 +236,15 @@ changed = true
     fn a_configured_check_can_have_a_timeout() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
-        fs::create_dir_all(root.join("src")).expect("src");
-        fs::write(
-            root.join("Cargo.toml"),
-            r#"[package]
-name = "fixture"
-version = "0.1.0"
-edition = "2024"
-
+        crate::fixtures::package(
+            root,
+            r#"
 [package.metadata.crucible.checks.sample]
 argv = ["cargo", "--version"]
 timeout = 30
 "#,
-        )
-        .expect("manifest");
-        fs::write(root.join("src/lib.rs"), "pub fn one() {}\n").expect("source");
+            "pub fn one() {}\n",
+        );
 
         let checks = load(root).expect("configured checks");
         assert_eq!(Some(30), checks[0].timeout);
@@ -267,21 +254,15 @@ timeout = 30
     fn a_zero_timeout_is_rejected() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
-        fs::create_dir_all(root.join("src")).expect("src");
-        fs::write(
-            root.join("Cargo.toml"),
-            r#"[package]
-name = "fixture"
-version = "0.1.0"
-edition = "2024"
-
+        crate::fixtures::package(
+            root,
+            r#"
 [package.metadata.crucible.checks.sample]
 argv = ["cargo", "--version"]
 timeout = 0
 "#,
-        )
-        .expect("manifest");
-        fs::write(root.join("src/lib.rs"), "pub fn one() {}\n").expect("source");
+            "pub fn one() {}\n",
+        );
 
         assert!(load(root).is_err());
     }
@@ -290,25 +271,16 @@ timeout = 0
     fn workspace_metadata_configures_a_check() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
-        fs::create_dir_all(root.join("app/src")).expect("app");
-        fs::write(
-            root.join("Cargo.toml"),
-            r#"[workspace]
-members = ["app"]
-resolver = "3"
-
+        crate::fixtures::workspace(
+            root,
+            "app",
+            r#"
 [workspace.metadata.crucible.checks.sample]
 argv = ["cargo", "--version"]
 format = "exit"
 "#,
-        )
-        .expect("workspace manifest");
-        fs::write(
-            root.join("app/Cargo.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        )
-        .expect("package manifest");
-        fs::write(root.join("app/src/lib.rs"), "pub fn one() {}\n").expect("source");
+            "pub fn one() {}\n",
+        );
 
         let checks = load(root).expect("configured checks");
         assert_eq!("sample", checks[0].name);

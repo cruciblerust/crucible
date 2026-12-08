@@ -837,19 +837,28 @@ fn missing_views(root: &Path, views: &[ViewRef]) -> Result<Vec<Finding>> {
         .collect())
 }
 
-fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Finding>> {
+/// Each template under `resources/views`, read, with its path from the root.
+fn each_template(
+    root: &Path,
+    mut check: impl FnMut(&Path, &str, &mut Vec<Finding>),
+) -> Result<Vec<Finding>> {
     let views = root.join("resources/views");
-    if !views.is_dir() {
-        return Ok(Vec::new());
-    }
-
     let mut findings = Vec::new();
 
-    for file in template_files(&views)? {
-        let text = fs::read_to_string(&file)
-            .with_context(|| format!("could not read {}", file.display()))?;
-        let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
+    if views.is_dir() {
+        for file in template_files(&views)? {
+            let text = fs::read_to_string(&file)
+                .with_context(|| format!("could not read {}", file.display()))?;
+            let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
+            check(&relative, &text, &mut findings);
+        }
+    }
 
+    Ok(findings)
+}
+
+fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Finding>> {
+    each_template(root, |relative, text, findings| {
         for (index, line) in text.lines().enumerate() {
             for name in route_names(line) {
                 if !functions
@@ -858,7 +867,7 @@ fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Fi
                 {
                     findings.push(Finding {
                         rule: "template-route",
-                        file: relative.clone(),
+                        file: relative.to_path_buf(),
                         line: index + 1,
                         message: format!(
                             "template route `{name}` is not a function in this project"
@@ -867,14 +876,11 @@ fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Fi
                 }
             }
         }
-    }
-
-    Ok(findings)
+    })
 }
 
 fn template_target_findings(root: &Path) -> Result<Vec<Finding>> {
-    let views = root.join("resources/views");
-    if !views.is_dir() {
+    if !root.join("resources/views").is_dir() {
         return Ok(Vec::new());
     }
 
@@ -882,28 +888,20 @@ fn template_target_findings(root: &Path) -> Result<Vec<Finding>> {
         return Ok(Vec::new());
     };
 
-    let mut findings = Vec::new();
-
-    for file in template_files(&views)? {
-        let text = fs::read_to_string(&file)
-            .with_context(|| format!("could not read {}", file.display()))?;
-        let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
-
-        for (target, line) in template_targets(&text) {
+    each_template(root, |relative, text, findings| {
+        for (target, line) in template_targets(text) {
             if target.contains("::") || available.contains(&target) {
                 continue;
             }
 
             findings.push(Finding {
                 rule: "template-target",
-                file: relative.clone(),
+                file: relative.to_path_buf(),
                 line,
                 message: format!("template `{target}` is not a file under resources/views"),
             });
         }
-    }
-
-    Ok(findings)
+    })
 }
 
 /// The literal `extends`, `include`, `import` and `from` targets in a
@@ -1322,6 +1320,11 @@ mod tests {
         index.check()
     }
 
+    /// Whether the fixture's findings hold one of `rule`.
+    fn has_rule(source: &str, rule: &str) -> bool {
+        findings(source).iter().any(|finding| finding.rule == rule)
+    }
+
     #[test]
     fn a_route_with_a_missing_handler_is_a_finding() {
         let findings = findings(
@@ -1349,7 +1352,7 @@ mod tests {
 
     #[test]
     fn two_routes_with_the_same_method_and_uri_are_a_finding() {
-        let findings = findings(
+        assert!(has_rule(
             r#"
             async fn show() {}
             fn routes(route: &mut Router) {
@@ -1357,18 +1360,13 @@ mod tests {
                 route.get("/users", show);
             }
             "#,
-        );
-
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
     fn grouped_routes_with_different_prefixes_do_not_collide() {
-        let findings = findings(
+        assert!(!has_rule(
             r#"
             async fn show() {}
             fn routes(route: &mut Router) {
@@ -1380,18 +1378,13 @@ mod tests {
                 });
             }
             "#,
-        );
-
-        assert!(
-            !findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
     fn grouped_routes_with_the_same_prefix_collide() {
-        let findings = findings(
+        assert!(has_rule(
             r#"
             async fn show() {}
             fn routes(route: &mut Router) {
@@ -1403,18 +1396,13 @@ mod tests {
                 });
             }
             "#,
-        );
-
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
     fn nested_group_prefixes_compose() {
-        let findings = findings(
+        assert!(has_rule(
             r#"
             async fn show() {}
             fn routes(route: &mut Router) {
@@ -1426,18 +1414,13 @@ mod tests {
                 route.get("/admin/v1/users", show);
             }
             "#,
-        );
-
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
     fn a_dynamic_prefix_skips_duplicate_detection() {
-        let findings = findings(
+        assert!(!has_rule(
             r#"
             async fn show() {}
             fn routes(route: &mut Router, prefix: &str) {
@@ -1449,18 +1432,13 @@ mod tests {
                 });
             }
             "#,
-        );
-
-        assert!(
-            !findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
     fn a_view_route_inside_a_group_is_scoped() {
-        let findings = findings(
+        assert!(has_rule(
             r#"
             async fn show() {}
             fn routes(route: &mut Router) {
@@ -1470,18 +1448,13 @@ mod tests {
                 route.get("/pages/about", show);
             }
             "#,
-        );
-
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
     fn parameter_names_do_not_make_a_route_unique() {
-        let findings = findings(
+        assert!(has_rule(
             r#"
             async fn show() {}
             fn routes(route: &mut Router) {
@@ -1489,18 +1462,13 @@ mod tests {
                 route.get("/users/{id}", show);
             }
             "#,
-        );
-
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
     fn a_parameter_route_is_not_the_bare_path() {
-        let findings = findings(
+        assert!(!has_rule(
             r#"
             async fn index() {}
             async fn show() {}
@@ -1509,18 +1477,13 @@ mod tests {
                 route.get("/users/{user}", show);
             }
             "#,
-        );
-
-        assert!(
-            !findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
     fn any_conflicts_with_a_specific_method() {
-        let findings = findings(
+        assert!(has_rule(
             r#"
             async fn handle() {}
             fn routes(route: &mut Router) {
@@ -1528,13 +1491,8 @@ mod tests {
                 route.get("/status", handle);
             }
             "#,
-        );
-
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-route")
-        );
+            "duplicate-route"
+        ));
     }
 
     #[test]
@@ -1563,7 +1521,7 @@ mod tests {
 
     #[test]
     fn a_crate_qualified_handler_resolves() {
-        let findings = findings(
+        assert!(!has_rule(
             r#"
             mod http {
                 pub mod handlers {
@@ -1577,18 +1535,13 @@ mod tests {
                 route.get("/users", crate::http::handlers::users::show);
             }
             "#,
-        );
-
-        assert!(
-            !findings
-                .iter()
-                .any(|finding| finding.rule == "route-handler")
-        );
+            "route-handler"
+        ));
     }
 
     #[test]
     fn two_commands_with_the_same_name_are_a_finding() {
-        let findings = findings(
+        assert!(has_rule(
             r#"
             #[command("posts:publish")]
             async fn publish_one() {}
@@ -1596,18 +1549,13 @@ mod tests {
             #[command("posts:publish")]
             async fn publish_two() {}
             "#,
-        );
-
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-command")
-        );
+            "duplicate-command"
+        ));
     }
 
     #[test]
     fn distinct_commands_are_not_a_finding() {
-        let findings = findings(
+        assert!(!has_rule(
             r#"
             #[command("posts:publish")]
             async fn publish() {}
@@ -1615,13 +1563,8 @@ mod tests {
             #[command("posts:prune")]
             async fn prune() {}
             "#,
-        );
-
-        assert!(
-            !findings
-                .iter()
-                .any(|finding| finding.rule == "duplicate-command")
-        );
+            "duplicate-command"
+        ));
     }
 
     #[test]
@@ -1735,7 +1678,7 @@ laravel-rust = "0.2"
 
     #[test]
     fn a_resource_registers_the_standard_actions() {
-        let findings = findings(
+        assert!(!has_rule(
             r#"
             mod http {
                 pub mod handlers {
@@ -1749,13 +1692,8 @@ laravel-rust = "0.2"
                 resource!(posts);
             }
             "#,
-        );
-
-        assert!(
-            !findings
-                .iter()
-                .any(|finding| finding.rule == "unregistered-handler")
-        );
+            "unregistered-handler"
+        ));
     }
 
     fn laravel_fixture(ignore: Option<&[&str]>) -> tempfile::TempDir {
@@ -2032,19 +1970,21 @@ laravel-rust = "0.2"
     fn a_template_target_must_have_a_file_under_resources_views() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
-        fs::create_dir_all(root.join("resources/views/layouts")).expect("layouts");
-        fs::create_dir_all(root.join("resources/views/partials")).expect("partials");
-        fs::write(root.join("resources/views/layouts/app.html"), "").expect("layout");
-        fs::write(root.join("resources/views/partials/nav.html"), "").expect("nav");
-        fs::write(
-            root.join("resources/views/page.html"),
-            "{% extends \"layouts.app\" %}\n\
-             {% include \"partials.nav\" %}\n\
-             {% include \"partials.missing\" %}\n\
-             {% include \"partials.promo\" ignore missing %}\n\
-             {% include \"layouts/app.html\" %}",
-        )
-        .expect("page");
+        crate::fixtures::files(
+            root,
+            &[
+                ("resources/views/layouts/app.html", ""),
+                ("resources/views/partials/nav.html", ""),
+                (
+                    "resources/views/page.html",
+                    "{% extends \"layouts.app\" %}\n\
+                     {% include \"partials.nav\" %}\n\
+                     {% include \"partials.missing\" %}\n\
+                     {% include \"partials.promo\" ignore missing %}\n\
+                     {% include \"layouts/app.html\" %}",
+                ),
+            ],
+        );
 
         let findings = template_target_findings(root).expect("targets");
         assert_eq!(1, findings.len());

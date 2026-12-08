@@ -234,21 +234,13 @@ fn pdf_safe(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::report::{Format, Step};
 
-    fn report(steps: Vec<Step>) -> Report {
-        let mut report = Report::new("cargo crucible");
-        report.steps = steps;
-        report
-    }
+    use crate::fixtures::report;
 
     #[test]
     fn a_pdf_has_a_header_font_and_the_result() {
-        let report = report(vec![
-            Step::passed("tests", Some(0), 2),
-            Step::failed("cpd", Some(1), "a clone", 3),
-        ]);
+        let report = crate::fixtures::a_pass_and_a_failure();
         let pdf = report.render(Format::Pdf);
 
         assert!(pdf.starts_with("%PDF-1.4\n"));
