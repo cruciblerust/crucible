@@ -1154,6 +1154,10 @@ The owner, 2026-12-08: approved. PHP's `--coverage-xml` and `--path-coverage`.
   coverage-options - block | branch | condition was expected`. The nearest left is `condition`:
   on `if a && b`, it reports each operand as a branch (`b`'s False never taken), which is
   condition coverage, not paths. `--path-coverage` is not built and is back with the owner.
+- **Rechecked, 2026-12-09: still absent.** rustc 1.102.0-nightly (2026-12-08), the newest
+  nightly here, still rejects `-Z coverage-options=mcdc` with `block | branch | condition was
+  expected`; rustc's 2026 MC/DC goal has not landed. No path instrumentation exists to read, so
+  path coverage remains the one gap with PHP's `--path-coverage`.
 - **The XML report has no classes.** Every `fn` is a `<function>`, as PHPUnit's schema has for
   a free function, so `methods` and `classes` are 0, as Clover's `classes` is. A function's
   signature is its visibility unless public, then its name. llvm-cov counts no test per line,
@@ -1181,7 +1185,21 @@ The owner, 2026-12-08: approved. PHP's resumed `mutate`.
   `previously_caught.txt` gathers every run's, so a third run excluded 15. Then `double`'s body
   was edited from `a * 2` to `2 * a`, and next its test: `--iterate` still excluded 15 and tested
   none. cargo-mutants knows a caught mutant by its name and place, not by the source it covers,
-  so an edited file's mutants are not judged again. Not built; back with the owner.
+  so an edited file's mutants are not judged again.
+- **Built, 2026-12-09: resuming is conservative.** Crucible passes `--iterate` only when the
+  inputs cargo-mutants reads are unchanged: a content digest of every `.rs` and `.toml` file and
+  `Cargo.lock` in the workspace, plus the `--changed` diff. The digest is written before the
+  run, so an interrupted run leaves it. The run's `outcomes.json` is copied aside before the
+  next run replaces it, and the mutants `--iterate` skipped are added back to this run's score;
+  a failed baseline is not a resumed run and is not merged. If any source or test changed, or
+  the diff changed, every mutant runs again: cargo-mutants cannot rerun only an edited file's
+  mutants, and a conservative full run still gives PHP's verdict.
+- **Measured, 2026-12-09.** On a package of 5 mutants (4 caught, 1 missed), the first run tested
+  5; an unchanged rerun logged "Iteration excludes 4 previously caught or unviable mutants",
+  tested 1 and wrote only that mutant's outcomes, and Crucible still printed `MSI 80.0% over 5
+  covered mutants (4 caught, 0 timed out, 1 missed)`. Editing a test changed the digest and the
+  next run tested 5 again; editing `double`'s body did the same. An interrupted run left
+  `outcomes.json` with the mutants it had finished, and the rerun merged them the same way.
 
 ### D-053: `--init` and `manual`
 

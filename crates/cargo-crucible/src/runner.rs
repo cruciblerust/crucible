@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::command::{CommandOutput, run};
+use crate::command::{CommandOutput, run, run_with_env};
 
 pub fn cargo_test_list(root: &Path) -> Result<CommandOutput> {
     run(
@@ -354,16 +354,19 @@ pub fn tool_missing(output: &CommandOutput, subcommand: &str) -> bool {
     cargo || rustup
 }
 
-/// How llvm-cov runs: on which toolchain, and whether it instruments branches (D-036).
+/// How llvm-cov runs: on which toolchain, and whether it instruments branches
+/// or conditions (D-036, D-055).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CoverageMode {
-    /// `+nightly` when branches need a toolchain other than the default.
+    /// `+nightly` when branches or conditions need another toolchain.
     pub toolchain: Option<String>,
     pub branch: bool,
+    pub condition: bool,
 }
 
-/// The toolchain for branch coverage: the default one when it is a nightly,
-/// `+nightly` when rustup has one, otherwise the command that installs it.
+/// The toolchain for branch and condition coverage: the default one when it
+/// is a nightly, `+nightly` when rustup has one, otherwise the command that
+/// installs it.
 pub fn branch_toolchain(
     rustc_version: &str,
     nightly_available: bool,
@@ -377,15 +380,19 @@ pub fn branch_toolchain(
     }
 
     Err(
-        "the nightly toolchain branch coverage needs is not installed; \
+        "the nightly toolchain branch and condition coverage need is not installed; \
          install it with `rustup toolchain install nightly --component llvm-tools-preview`"
             .to_string(),
     )
 }
 
 /// Probe the toolchains `branch_toolchain` chooses between.
-pub fn coverage_mode(root: &Path, branch: bool) -> std::result::Result<CoverageMode, String> {
-    if !branch {
+pub fn coverage_mode(
+    root: &Path,
+    branch: bool,
+    condition: bool,
+) -> std::result::Result<CoverageMode, String> {
+    if !branch && !condition {
         return Ok(CoverageMode::default());
     }
 
@@ -402,7 +409,8 @@ pub fn coverage_mode(root: &Path, branch: bool) -> std::result::Result<CoverageM
 
     Ok(CoverageMode {
         toolchain: branch_toolchain(&rustc, nightly)?,
-        branch: true,
+        branch,
+        condition,
     })
 }
 
@@ -419,7 +427,9 @@ fn with_toolchain(mode: &CoverageMode, args: &[&str]) -> Vec<String> {
 pub fn llvm_cov_run_args(mode: &CoverageMode) -> Vec<String> {
     let mut args = with_toolchain(mode, &["llvm-cov", "--workspace", "--no-report"]);
 
-    if mode.branch {
+    // `--branch` would set `-Z coverage-options=branch` and hide the
+    // condition outcomes the run collects (D-055).
+    if mode.branch && !mode.condition {
         args.push("--branch".to_string());
     }
 
@@ -430,7 +440,7 @@ pub fn llvm_cov_run_args(mode: &CoverageMode) -> Vec<String> {
 pub fn llvm_cov_report_args(mode: &CoverageMode, report: &[&str]) -> Vec<String> {
     let mut args = with_toolchain(mode, &["llvm-cov", "report"]);
 
-    if mode.branch {
+    if mode.branch || mode.condition {
         args.push("--branch".to_string());
     }
 
@@ -449,9 +459,10 @@ pub fn llvm_cov_runs(mode: &CoverageMode) -> Vec<Vec<String>> {
 }
 
 pub fn cargo_llvm_cov(root: &Path, mode: &CoverageMode) -> Result<CommandOutput> {
+    let env = condition_env(mode);
     let mut output = None;
     for args in llvm_cov_runs(mode) {
-        let step = run(root, "cargo", &args)?;
+        let step = run_with_env(root, "cargo", &args, &env)?;
         let failed = !step.success();
         output = Some(step);
         if failed {
@@ -459,6 +470,21 @@ pub fn cargo_llvm_cov(root: &Path, mode: &CoverageMode) -> Result<CommandOutput>
         }
     }
     Ok(output.expect("a coverage run has a command"))
+}
+
+/// The environment that makes the instrumented run collect condition
+/// outcomes; `--branch` on the report renders them (D-055).
+fn condition_env(mode: &CoverageMode) -> Vec<(String, String)> {
+    if !mode.condition {
+        return Vec::new();
+    }
+
+    let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+    if !flags.is_empty() {
+        flags.push(' ');
+    }
+    flags.push_str("-Z coverage-options=condition");
+    vec![("RUSTFLAGS".to_string(), flags)]
 }
 
 pub fn cargo_llvm_cov_report(
@@ -470,8 +496,12 @@ pub fn cargo_llvm_cov_report(
 }
 
 /// `cargo mutants --workspace`, narrowed to a diff's lines with `--in-diff` (D-035).
-pub fn mutants_args(in_diff: Option<&Path>) -> Vec<String> {
+pub fn mutants_args(in_diff: Option<&Path>, iterate: bool) -> Vec<String> {
     let mut args = vec!["mutants".to_string(), "--workspace".to_string()];
+
+    if iterate {
+        args.push("--iterate".to_string());
+    }
 
     if let Some(diff) = in_diff {
         args.push("--in-diff".to_string());
@@ -481,8 +511,8 @@ pub fn mutants_args(in_diff: Option<&Path>) -> Vec<String> {
     args
 }
 
-pub fn cargo_mutants(root: &Path, in_diff: Option<&Path>) -> Result<CommandOutput> {
-    run(root, "cargo", &mutants_args(in_diff))
+pub fn cargo_mutants(root: &Path, in_diff: Option<&Path>, iterate: bool) -> Result<CommandOutput> {
+    run(root, "cargo", &mutants_args(in_diff, iterate))
 }
 
 pub fn cargo_clippy(root: &Path) -> Result<CommandOutput> {
@@ -943,6 +973,7 @@ mod tests {
         let nightly = CoverageMode {
             toolchain: Some("+nightly".to_string()),
             branch: true,
+            condition: false,
         };
 
         assert_eq!(
@@ -982,6 +1013,7 @@ mod tests {
         let nightly = CoverageMode {
             toolchain: Some("+nightly".to_string()),
             branch: true,
+            condition: false,
         };
         assert_eq!(
             vec![
@@ -996,6 +1028,32 @@ mod tests {
         assert_eq!(
             vec!["+nightly", "llvm-cov", "report", "--branch", "--lcov"],
             llvm_cov_report_args(&nightly, &["--lcov"])
+        );
+    }
+
+    #[test]
+    fn condition_coverage_instruments_conditions_but_reports_branches() {
+        let nightly = CoverageMode {
+            toolchain: Some("+nightly".to_string()),
+            branch: false,
+            condition: true,
+        };
+
+        // No `--branch` on the run, so cargo-llvm-cov cannot replace the
+        // condition option; the report still asks for branch rows.
+        assert_eq!(
+            vec!["+nightly", "llvm-cov", "--workspace", "--no-report"],
+            llvm_cov_run_args(&nightly)
+        );
+        assert_eq!(
+            vec!["+nightly", "llvm-cov", "report", "--branch", "--lcov"],
+            llvm_cov_report_args(&nightly, &["--lcov"])
+        );
+        let env = condition_env(&nightly);
+        assert_eq!("RUSTFLAGS", env[0].0);
+        assert!(
+            env[0].1.ends_with("-Z coverage-options=condition"),
+            "{env:?}"
         );
     }
 
@@ -1018,8 +1076,12 @@ mod tests {
     }
 
     #[test]
-    fn a_change_narrows_the_mutants_to_its_diff() {
-        assert_eq!(vec!["mutants", "--workspace"], mutants_args(None));
+    fn a_change_narrows_the_mutants_to_its_diff_and_a_resume_iterates() {
+        assert_eq!(vec!["mutants", "--workspace"], mutants_args(None, false));
+        assert_eq!(
+            vec!["mutants", "--workspace", "--iterate"],
+            mutants_args(None, true)
+        );
         assert_eq!(
             vec![
                 "mutants",
@@ -1027,7 +1089,7 @@ mod tests {
                 "--in-diff",
                 "target/crucible/changed.diff"
             ],
-            mutants_args(Some(Path::new("target/crucible/changed.diff")))
+            mutants_args(Some(Path::new("target/crucible/changed.diff")), false)
         );
     }
 

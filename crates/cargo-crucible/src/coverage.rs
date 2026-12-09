@@ -1,7 +1,7 @@
 //! Coverage and mutation numbers read from the tools' own JSON (D-035).
 //! The tools measure; Crucible reads their totals and judges `--min`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use serde_json::Value;
@@ -87,6 +87,16 @@ pub fn below(lines: Lines, min: f64) -> bool {
 
 /// The coverage step's detail: `lines 80.00% (16/20)`, and the floor when one failed.
 pub fn detail(lines: Lines, branches: Option<Lines>, min: Option<f64>) -> String {
+    named_detail("branches", lines, branches, min)
+}
+
+/// The condition coverage step's detail: the same totals, with llvm-cov's
+/// condition outcomes named as conditions (D-055).
+pub fn condition_detail(lines: Lines, conditions: Option<Lines>, min: Option<f64>) -> String {
+    named_detail("conditions", lines, conditions, min)
+}
+
+fn named_detail(label: &str, lines: Lines, parts: Option<Lines>, min: Option<f64>) -> String {
     let mut total = format!(
         "lines {:.2}% ({}/{})",
         printed(lines.percent),
@@ -94,12 +104,12 @@ pub fn detail(lines: Lines, branches: Option<Lines>, min: Option<f64>) -> String
         lines.count
     );
 
-    if let Some(branches) = branches {
+    if let Some(parts) = parts {
         total.push_str(&format!(
-            ", branches {:.2}% ({}/{})",
-            printed(branches.percent),
-            branches.covered,
-            branches.count
+            ", {label} {:.2}% ({}/{})",
+            printed(parts.percent),
+            parts.covered,
+            parts.count
         ));
     }
 
@@ -192,22 +202,64 @@ impl MutationScore {
 
 /// The score of `mutants.out/outcomes.json`. A missed mutant on a line LCOV
 /// counted 0 times is not covered; an unviable mutant was never judged.
-pub fn mutation_score(json: &str, hits: Option<&LineHits>) -> Option<MutationScore> {
+/// `previous` restores the mutants `--iterate` skipped (D-052).
+pub fn mutation_score(
+    json: &str,
+    previous: Option<&str>,
+    hits: Option<&LineHits>,
+) -> Option<MutationScore> {
     let outcomes: Value = serde_json::from_str(json).ok()?;
     let count = |key: &str| outcomes.get(key).and_then(Value::as_u64);
-    let (caught, timeout, missed, unviable) = (
+    let (mut caught, mut timeout, mut missed, mut unviable) = (
         count("caught")?,
         count("timeout")?,
         count("missed")?,
         count("unviable")?,
     );
+    let mut entries = outcomes
+        .get("outcomes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
 
-    let not_covered = match hits {
-        Some(hits) => outcomes
+    // `--iterate` reports only what it tested, and skips what it caught or
+    // found unviable before; restore those outcomes to this run's score. A
+    // failed baseline is not a resumed run, so it keeps its own numbers.
+    let previous: Option<Value> = previous.and_then(|text| serde_json::from_str(text).ok());
+    if let Some(previous) = &previous
+        && baseline_passed(&outcomes)
+    {
+        let seen = entries
+            .iter()
+            .filter_map(|outcome| mutant_name(outcome))
+            .collect::<BTreeSet<_>>();
+        for outcome in previous
             .get("outcomes")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
+        {
+            let Some(name) = mutant_name(outcome) else {
+                continue;
+            };
+            if seen.contains(name) {
+                continue;
+            }
+            match outcome["summary"].as_str() {
+                Some("CaughtMutant") => caught += 1,
+                Some("Timeout") => timeout += 1,
+                Some("MissedMutant") => missed += 1,
+                Some("Unviable") => unviable += 1,
+                _ => {}
+            }
+            entries.push(outcome);
+        }
+    }
+
+    let not_covered = match hits {
+        Some(hits) => entries
+            .into_iter()
             .filter(|outcome| outcome["summary"].as_str() == Some("MissedMutant"))
             .filter(|outcome| {
                 let mutant = &outcome["scenario"]["Mutant"];
@@ -231,6 +283,20 @@ pub fn mutation_score(json: &str, hits: Option<&LineHits>) -> Option<MutationSco
         unviable,
         coverage: hits.is_some(),
     })
+}
+
+/// A mutant's unique name, or `None` for the baseline entry.
+fn mutant_name(outcome: &Value) -> Option<&str> {
+    outcome["scenario"]["Mutant"]["name"].as_str()
+}
+
+fn baseline_passed(outcomes: &Value) -> bool {
+    outcomes
+        .get("outcomes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|outcome| outcome["scenario"] == "Baseline" && outcome["summary"] == "Success")
 }
 
 /// Whether the mutants step passes: PHP's verdict, no escaped mutant, on
@@ -344,7 +410,7 @@ mod tests {
         // 9 caught; 7 missed, 5 of them in `untested` (line 16, run 0 times): 9 / 11
         assert_eq!(
             Some("MSI 81.8% over 11 covered mutants (9 caught, 0 timed out, 2 missed; 5 not covered)".to_string()),
-            mutation_score(OUTCOMES, Some(&hits())).map(|score| score.detail())
+            mutation_score(OUTCOMES, None, Some(&hits())).map(|score| score.detail())
         );
     }
 
@@ -371,11 +437,33 @@ mod tests {
     }
 
     #[test]
+    fn condition_totals_are_named_conditions() {
+        let lines = Lines {
+            count: 5,
+            covered: 4,
+            percent: 80.0,
+        };
+        let conditions = Lines {
+            count: 4,
+            covered: 3,
+            percent: 75.0,
+        };
+        assert_eq!(
+            "lines 80.00% (4/5), conditions 75.00% (3/4)",
+            condition_detail(lines, Some(conditions), None)
+        );
+        assert_eq!(
+            "lines 80.00% (4/5), conditions 75.00% (3/4), below --min 90",
+            condition_detail(lines, Some(conditions), Some(90.0))
+        );
+    }
+
+    #[test]
     fn the_mutation_score_is_detected_over_judged() {
         // No coverage data: every judged mutant counts, 9 / 16
         assert_eq!(
             Some("MSI 56.2% over 16 covered mutants (9 caught, 0 timed out, 7 missed; no coverage data)".to_string()),
-            mutation_score(OUTCOMES, None).map(|score| score.detail())
+            mutation_score(OUTCOMES, None, None).map(|score| score.detail())
         );
         assert_eq!(
             Some(
@@ -384,6 +472,7 @@ mod tests {
             ),
             mutation_score(
                 r#"{"caught":2,"timeout":1,"missed":1,"unviable":4,"outcomes":[]}"#,
+                None,
                 Some(&LineHits::new())
             )
             .map(|score| score.detail())
@@ -395,11 +484,51 @@ mod tests {
             ),
             mutation_score(
                 r#"{"caught":0,"timeout":0,"missed":0,"unviable":3,"outcomes":[]}"#,
+                None,
                 Some(&LineHits::new())
             )
             .map(|score| score.detail())
         );
-        assert_eq!(None, mutation_score("not json", None));
+        assert_eq!(None, mutation_score("not json", None, None));
+    }
+
+    #[test]
+    fn an_iterated_run_restores_the_outcomes_it_skipped() {
+        let previous = r#"{
+            "caught": 2, "timeout": 0, "missed": 0, "unviable": 1,
+            "outcomes": [
+                {"scenario": "Baseline", "summary": "Success"},
+                {"scenario": {"Mutant": {"name": "a", "file": "src/lib.rs", "span": {"start": {"line": 1}}}}, "summary": "CaughtMutant"},
+                {"scenario": {"Mutant": {"name": "b", "file": "src/lib.rs", "span": {"start": {"line": 2}}}}, "summary": "CaughtMutant"},
+                {"scenario": {"Mutant": {"name": "u", "file": "src/lib.rs", "span": {"start": {"line": 3}}}}, "summary": "Unviable"}
+            ]
+        }"#;
+        let current = r#"{
+            "caught": 1, "timeout": 0, "missed": 1, "unviable": 0,
+            "outcomes": [
+                {"scenario": "Baseline", "summary": "Success"},
+                {"scenario": {"Mutant": {"name": "b", "file": "src/lib.rs", "span": {"start": {"line": 2}}}}, "summary": "CaughtMutant"},
+                {"scenario": {"Mutant": {"name": "m", "file": "src/lib.rs", "span": {"start": {"line": 4}}}}, "summary": "MissedMutant"}
+            ]
+        }"#;
+
+        // b was tested again; a and the unviable one were skipped.
+        assert_eq!(
+            Some(
+                "MSI 66.7% over 3 covered mutants (2 caught, 0 timed out, 1 missed; 1 unviable)"
+                    .to_string()
+            ),
+            mutation_score(current, Some(previous), Some(&LineHits::new()))
+                .map(|score| score.detail())
+        );
+
+        // A failed baseline is not a resumed run.
+        let failed = r#"{"caught":0,"timeout":0,"missed":0,"unviable":0,"outcomes":[{"scenario":"Baseline","summary":"Failure"}]}"#;
+        assert_eq!(
+            Some("MSI 0.0% over 0 covered mutants (0 caught, 0 timed out, 0 missed)".to_string()),
+            mutation_score(failed, Some(previous), Some(&LineHits::new()))
+                .map(|score| score.detail())
+        );
     }
 
     #[test]

@@ -521,6 +521,11 @@ missed: a timeout or an uncovered mutant alone passes, although cargo-mutants ex
 With `--changed`, Crucible writes the change, untracked files included, as one diff to
 `target/crucible/changed.diff` and cargo-mutants mutates only the lines it touches.
 
+A rerun resumes an interrupted run (D-052): when the workspace's Rust and Cargo files and the
+`--changed` diff are unchanged, Crucible passes cargo-mutants' `--iterate`, keeps the previous
+outcomes in the score and reports the same MSI over the whole set. If any source or test changed,
+every mutant runs again, rather than only the edited file's.
+
 `laravel` is the first framework-aware check. It is syntax-level and experimental: it does not
 replace Clippy, and it needs the project to depend on `laravel-rust`. It currently reports:
 

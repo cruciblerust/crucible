@@ -14,6 +14,7 @@ mod framework;
 mod init;
 mod laravel;
 mod markdown;
+mod mutants;
 mod order;
 mod ordered;
 mod pdf;
@@ -179,6 +180,10 @@ struct Cli {
     /// Also collect branch coverage, on a nightly toolchain; runs the coverage check (D-036).
     #[arg(long)]
     coverage_branch: bool,
+
+    /// Also collect condition coverage, on a nightly toolchain; runs the coverage check (D-055).
+    #[arg(long)]
+    coverage_condition: bool,
 
     /// Write llvm-cov's Cobertura XML to FILE; runs the coverage check.
     #[arg(long, value_name = "FILE")]
@@ -1804,7 +1809,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                 }
             }
             "coverage" => {
-                let step = match coverage_mode(root, cli.coverage_branch) {
+                let step = match coverage_mode(root, cli.coverage_branch, cli.coverage_condition) {
                     Ok(mode) => {
                         let reports = CoverageReports {
                             llvm_cov: coverage_reports(cli),
@@ -3798,6 +3803,7 @@ fn with_coverage(mut checks: Vec<String>, asked: bool) -> Vec<String> {
 fn wants_coverage(cli: &Cli) -> bool {
     cli.min.is_some()
         || cli.coverage_branch
+        || cli.coverage_condition
         || !coverage_reports(cli).is_empty()
         || !clover_reports(cli).is_empty()
 }
@@ -4055,13 +4061,14 @@ fn coverage_step(
         return Step::error("coverage", error.to_string(), elapsed());
     }
 
-    let detail = coverage::detail(
-        lines,
-        mode.branch
-            .then(|| coverage::branches(&summary.stdout))
-            .flatten(),
-        min,
-    );
+    let parts = (mode.branch || mode.condition)
+        .then(|| coverage::branches(&summary.stdout))
+        .flatten();
+    let detail = if mode.condition {
+        coverage::condition_detail(lines, parts, min)
+    } else {
+        coverage::detail(lines, parts, min)
+    };
 
     if min.is_some_and(|min| coverage::below(lines, min)) {
         return Step::failed("coverage", summary.exit_code, detail, elapsed());
@@ -4100,7 +4107,9 @@ fn mutants_score(
         return None;
     }
 
-    coverage::mutation_score(&std::fs::read_to_string(path).ok()?, hits)
+    let current = std::fs::read_to_string(path).ok()?;
+    let previous = mutants::previous(root);
+    coverage::mutation_score(&current, previous.as_deref(), hits)
 }
 
 /// Where `--changed` leaves its diff for cargo-mutants (D-035).
@@ -4116,17 +4125,18 @@ fn run_check(
         "cpd" => cargo_cpd(root, changed),
         "fmt" => cargo_fmt(root),
         "clippy" => cargo_clippy(root),
-        "mutants" => match changed {
-            Some(reference) => {
+        "mutants" => {
+            if let Some(reference) = changed {
                 let path = root.join(CHANGED_DIFF);
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
                 std::fs::write(&path, selection::changed_diff(root, reference)?)?;
-                cargo_mutants(root, Some(Path::new(CHANGED_DIFF)))
             }
-            None => cargo_mutants(root, None),
-        },
+            let diff = changed.map(|_| Path::new(CHANGED_DIFF));
+            let iterate = mutants::prepare(root, diff);
+            cargo_mutants(root, diff, iterate)
+        }
         "typecheck" => cargo_check(root, packages),
         other => anyhow::bail!(
             "unknown check `{other}`; supported: cpd, fmt, clippy, coverage, mutants, typecheck"

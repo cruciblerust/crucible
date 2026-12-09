@@ -41,6 +41,35 @@ pub fn snapshot(root: &Path) -> Result<Snapshot> {
     Ok(Snapshot { files })
 }
 
+/// A digest of the files a mutation run depends on (D-052): every `.rs` and
+/// `.toml` file's relative path and content, and `Cargo.lock`'s. Generated
+/// folders are left out as they are for the watch.
+pub fn content_digest(root: &Path) -> Result<String> {
+    let mut paths = files_in(root)?;
+    paths.sort();
+
+    let mut text = String::new();
+    for path in paths {
+        if !path.is_file() || !affects_mutants(&path) {
+            continue;
+        }
+        let relative = path.strip_prefix(root).unwrap_or(&path);
+        let content = fs::read(&path)?;
+        text.push_str(&relative.to_string_lossy().replace('\\', "/"));
+        text.push('\0');
+        text.push_str(&crate::coverage_xml::sha1(&content));
+        text.push('\n');
+    }
+
+    Ok(crate::coverage_xml::sha1(text.as_bytes()))
+}
+
+fn affects_mutants(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "rs" || extension == "toml")
+        || path.file_name().is_some_and(|name| name == "Cargo.lock")
+}
+
 fn files_in(root: &Path) -> Result<Vec<PathBuf>> {
     let tracked = git_files(root, &["ls-files", "-z"]);
     let untracked = git_files(root, &["ls-files", "--others", "--exclude-standard", "-z"]);
@@ -129,6 +158,30 @@ mod tests {
         let second = snapshot(root).expect("second");
 
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn the_content_digest_follows_rust_and_cargo_files() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+
+        crate::fixtures::files(
+            root,
+            &[
+                ("src/lib.rs", "pub fn one() -> i32 { 1 }\n"),
+                ("Cargo.toml", "[package]\nname = \"digest\"\n"),
+                ("README.md", "readme\n"),
+                ("target/generated.rs", "pub fn generated() {}\n"),
+            ],
+        );
+
+        let first = content_digest(root).expect("first");
+        fs::write(root.join("README.md"), "changed\n").expect("readme");
+        fs::write(root.join("target/generated.rs"), "changed\n").expect("target");
+        assert_eq!(first, content_digest(root).expect("same"));
+
+        fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 2 }\n").expect("source");
+        assert_ne!(first, content_digest(root).expect("changed"));
     }
 
     #[test]
