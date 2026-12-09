@@ -97,7 +97,7 @@ pub fn from_lcov(lcov: &str, root: &Path, packages: &[(PathBuf, String)]) -> Vec
         }
     }
 
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files.sort_by_cached_key(|file| comparable(Path::new(&file.path)));
     files
 }
 
