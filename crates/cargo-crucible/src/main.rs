@@ -4826,10 +4826,9 @@ tests::agent_escapes_a_test_name: test
         let runners = std::collections::BTreeMap::from([("js".to_string(), "node".to_string())]);
         let root = Path::new("/w");
         let found = |program: &str, directory: &Path| {
-            matches!(
-                (program, directory.to_str()),
-                ("node", _) | ("typos", Some("/w/docs")) | ("junit-writer", _)
-            )
+            program == "node"
+                || program == "junit-writer"
+                || (program == "typos" && directory == root.join("docs"))
         };
 
         let entries = extension_entries(&configured, &checks, &runners, root, &found);

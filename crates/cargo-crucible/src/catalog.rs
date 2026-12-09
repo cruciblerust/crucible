@@ -706,17 +706,7 @@ mod tests {
 
         let summary = found
             .iter()
-            .map(|test| {
-                (
-                    test.name.as_str(),
-                    test.file
-                        .strip_prefix(root)
-                        .expect("inside")
-                        .display()
-                        .to_string(),
-                    test.line,
-                )
-            })
+            .map(|test| (test.name.as_str(), relative(root, &test.file), test.line))
             .collect::<Vec<_>>();
         assert_eq!(
             vec![

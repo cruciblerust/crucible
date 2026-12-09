@@ -2,8 +2,30 @@
 //! structure read with `syn`, in PHP Crucible's document shape.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use syn::visit::{self, Visit};
+
+/// A path as components compare it: without Windows' verbatim prefix and with
+/// one separator, so `\\?\C:\a/b` and `C:\a\b` are the same path.
+fn comparable(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        let text = match text.strip_prefix(r"\\?\UNC\") {
+            Some(rest) => format!(r"\\{rest}"),
+            None => text
+                .strip_prefix(r"\\?\")
+                .unwrap_or(text.as_ref())
+                .to_string(),
+        };
+        PathBuf::from(text.replace('/', "\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
 
 /// One source file to report: its llvm-cov lines and branches, and its text.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,20 +52,22 @@ pub struct Method {
 
 /// The files of an LCOV document under `root`, each with its text and the
 /// package whose directory holds it: the deepest of `packages` (D-039).
-pub fn from_lcov(
-    lcov: &str,
-    root: &std::path::Path,
-    packages: &[(std::path::PathBuf, String)],
-) -> Vec<SourceFile> {
+pub fn from_lcov(lcov: &str, root: &Path, packages: &[(PathBuf, String)]) -> Vec<SourceFile> {
     let mut files = Vec::new();
     let mut current: Option<SourceFile> = None;
+    let root = comparable(root);
+    let packages = packages
+        .iter()
+        .map(|(directory, name)| (comparable(directory), name.clone()))
+        .collect::<Vec<_>>();
 
     for line in lcov.lines() {
         if let Some(path) = line.strip_prefix("SF:") {
-            current = std::path::Path::new(path).starts_with(root).then(|| {
+            let file = comparable(Path::new(path));
+            current = file.starts_with(&root).then(|| {
                 let package = packages
                     .iter()
-                    .filter(|(directory, _)| std::path::Path::new(path).starts_with(directory))
+                    .filter(|(directory, _)| file.starts_with(directory))
                     .max_by_key(|(directory, _)| directory.components().count())
                     .map(|(_, name)| name.clone())
                     .unwrap_or_default();
@@ -832,6 +856,19 @@ impl Unit {
         assert_eq!((3, 1), files[0].branches);
         assert_eq!("top", files[1].package);
         assert_eq!(BTreeMap::from([(1, 0)]), files[1].lines);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_and_mixed_separators_are_one_path() {
+        assert_eq!(
+            comparable(Path::new(r"\\?\C:\a/b")),
+            PathBuf::from(r"C:\a\b")
+        );
+        assert_eq!(
+            comparable(Path::new(r"\\?\UNC\srv\share/x")),
+            PathBuf::from(r"\\srv\share\x")
+        );
     }
 
     #[test]

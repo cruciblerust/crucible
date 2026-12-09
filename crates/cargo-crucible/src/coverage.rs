@@ -249,10 +249,10 @@ mod tests {
     fn a_line_counts_once_where_llvm_covs_summary_counts_it_twice() {
         // Measured: this run's summary and LF/LH say 26/33; its DA records and
         // Cobertura say 25/32, line 26 holding a function and its closure.
-        let lcov = include_str!("../tests/fixtures/clover/lcov.info");
+        let lcov = include_str!("../tests/fixtures/clover/lcov.info").replace("\r\n", "\n");
         assert!(lcov.contains("LF:33\nLH:26"));
 
-        let lines = super::lcov_lines(lcov).expect("lines");
+        let lines = super::lcov_lines(&lcov).expect("lines");
         assert_eq!((32, 25), (lines.count, lines.covered));
         assert_eq!(78.12, super::printed(lines.percent));
         assert_eq!(None, super::lcov_lines("SF:/a.rs\nend_of_record\n"));
