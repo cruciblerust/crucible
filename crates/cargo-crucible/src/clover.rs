@@ -74,7 +74,7 @@ pub fn from_lcov(lcov: &str, root: &Path, packages: &[(PathBuf, String)]) -> Vec
                 SourceFile {
                     path: path.to_string(),
                     package,
-                    source: std::fs::read_to_string(path).unwrap_or_default(),
+                    source: std::fs::read_to_string(&file).unwrap_or_default(),
                     lines: BTreeMap::new(),
                     branches: (0, 0),
                 }
