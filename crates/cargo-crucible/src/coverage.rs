@@ -85,18 +85,35 @@ pub fn below(lines: Lines, min: f64) -> bool {
     printed(lines.percent) < (min * 100.0).round() / 100.0
 }
 
-/// The coverage step's detail: `lines 80.00% (16/20)`, and the floor when one failed.
-pub fn detail(lines: Lines, branches: Option<Lines>, min: Option<f64>) -> String {
-    named_detail("branches", lines, branches, min)
+/// The coverage step's detail: `lines 80.00% (16/20)`, the branch and path
+/// totals when collected, and the floor when one failed.
+pub fn detail(
+    lines: Lines,
+    branches: Option<Lines>,
+    paths: Option<Lines>,
+    min: Option<f64>,
+) -> String {
+    named_detail("branches", lines, branches, paths, min)
 }
 
 /// The condition coverage step's detail: the same totals, with llvm-cov's
 /// condition outcomes named as conditions (D-055).
-pub fn condition_detail(lines: Lines, conditions: Option<Lines>, min: Option<f64>) -> String {
-    named_detail("conditions", lines, conditions, min)
+pub fn condition_detail(
+    lines: Lines,
+    conditions: Option<Lines>,
+    paths: Option<Lines>,
+    min: Option<f64>,
+) -> String {
+    named_detail("conditions", lines, conditions, paths, min)
 }
 
-fn named_detail(label: &str, lines: Lines, parts: Option<Lines>, min: Option<f64>) -> String {
+fn named_detail(
+    label: &str,
+    lines: Lines,
+    parts: Option<Lines>,
+    paths: Option<Lines>,
+    min: Option<f64>,
+) -> String {
     let mut total = format!(
         "lines {:.2}% ({}/{})",
         printed(lines.percent),
@@ -104,13 +121,17 @@ fn named_detail(label: &str, lines: Lines, parts: Option<Lines>, min: Option<f64
         lines.count
     );
 
-    if let Some(parts) = parts {
-        total.push_str(&format!(
-            ", {label} {:.2}% ({}/{})",
-            printed(parts.percent),
-            parts.covered,
-            parts.count
-        ));
+    // A function without paths adds none; PHP leaves the total out then.
+    let paths = paths.filter(|paths| paths.count > 0);
+    for (label, part) in [(label, parts), ("paths", paths)] {
+        if let Some(part) = part {
+            total.push_str(&format!(
+                ", {label} {:.2}% ({}/{})",
+                printed(part.percent),
+                part.covered,
+                part.count
+            ));
+        }
     }
 
     match min {
@@ -365,7 +386,7 @@ mod tests {
         };
         assert_eq!(
             "lines 99.99% (19999/20000), below --min 100",
-            detail(almost, None, Some(100.0))
+            detail(almost, None, None, Some(100.0))
         );
 
         // 8.07% is 806.999… hundredths in binary; PHP rounds to six places first.
@@ -380,11 +401,11 @@ mod tests {
     #[test]
     fn the_detail_names_the_line_total_and_a_failed_floor() {
         let third = lines(THIRD).expect("third");
-        assert_eq!("lines 66.66% (2/3)", detail(third, None, None));
-        assert_eq!("lines 66.66% (2/3)", detail(third, None, Some(60.0)));
+        assert_eq!("lines 66.66% (2/3)", detail(third, None, None, None));
+        assert_eq!("lines 66.66% (2/3)", detail(third, None, None, Some(60.0)));
         assert_eq!(
             "lines 66.66% (2/3), below --min 70",
-            detail(third, None, Some(70.0))
+            detail(third, None, None, Some(70.0))
         );
     }
 
@@ -428,11 +449,33 @@ mod tests {
         );
         assert_eq!(
             "lines 80.00% (16/20), branches 75.00% (3/4)",
-            detail(lines, branches, Some(80.0))
+            detail(lines, branches, None, Some(80.0))
         );
         assert_eq!(
             "lines 80.00% (16/20), branches 75.00% (3/4), below --min 90",
-            detail(lines, branches, Some(90.0))
+            detail(lines, branches, None, Some(90.0))
+        );
+    }
+
+    #[test]
+    fn path_totals_follow_the_others_and_none_are_left_out() {
+        let lines = Lines {
+            count: 5,
+            covered: 4,
+            percent: 80.0,
+        };
+        let paths = |covered, count| Lines {
+            count,
+            covered,
+            percent: 100.0 * covered as f64 / count.max(1) as f64,
+        };
+        assert_eq!(
+            "lines 80.00% (4/5), paths 40.00% (2/5), below --min 90",
+            detail(lines, None, Some(paths(2, 5)), Some(90.0))
+        );
+        assert_eq!(
+            "lines 80.00% (4/5)",
+            detail(lines, None, Some(paths(0, 0)), None)
         );
     }
 
@@ -450,11 +493,11 @@ mod tests {
         };
         assert_eq!(
             "lines 80.00% (4/5), conditions 75.00% (3/4)",
-            condition_detail(lines, Some(conditions), None)
+            condition_detail(lines, Some(conditions), None, None)
         );
         assert_eq!(
             "lines 80.00% (4/5), conditions 75.00% (3/4), below --min 90",
-            condition_detail(lines, Some(conditions), Some(90.0))
+            condition_detail(lines, Some(conditions), None, Some(90.0))
         );
     }
 

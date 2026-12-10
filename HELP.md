@@ -54,6 +54,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--min <percent>` | Fail the coverage step below this line coverage, as printed; runs the coverage check. |
 | `--coverage-branch` | Also collect branch coverage, on a nightly toolchain; runs the coverage check. |
 | `--coverage-condition` | Also collect condition coverage, on a nightly toolchain; runs the coverage check. |
+| `--path-coverage` | Also collect path coverage, from an instrumented copy of the workspace; runs the coverage check. |
 | `--coverage-cobertura <file>` | Write llvm-cov's Cobertura XML to `<file>`; runs the coverage check. |
 | `--coverage-html <dir>` | Write llvm-cov's HTML report into `<dir>`; runs the coverage check. |
 | `--coverage-text <file>` | Write llvm-cov's line-by-line text report to `<file>`; runs the coverage check. |
@@ -490,7 +491,13 @@ and branch data in every report file; each operand of `&&` and `||` is a branch 
 `--min` stays a line floor (D-036). llvm-cov collects branches only on a nightly toolchain:
 Crucible uses the default toolchain when it is a nightly, `cargo +nightly` when rustup has one,
 and otherwise errors with `rustup toolchain install nightly --component llvm-tools-preview`.
-rustc has no path coverage, so PHP's `--path-coverage` is not offered.
+
+`--path-coverage` adds the path total, `paths 50.00% (8/16)`, on any toolchain (D-060).
+Crucible reads each function with `syn`, records its decisions in an instrumented copy of the
+workspace under `target/crucible-paths/`, and runs `cargo test --workspace --tests` there. A
+path takes one arm at each `if`, `match`, `let … else`, `&&`, `||` and `?`, and each loop
+skipped or once around; a call covers the route of its loops' first iteration. `--min` stays a
+line floor.
 
 `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
 llvm-cov's own reports from the same instrumented run, creating missing parent directories, and

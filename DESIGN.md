@@ -630,9 +630,10 @@ with "the option `Z` is only accepted on the nightly compiler"). Measured on rus
   coverage step errors and names the command, `rustup toolchain install nightly --component
   llvm-tools-preview`, as PHP names the xdebug invocation.
 
-Not mapped: `--path-coverage`. rustc instruments blocks, branches and conditions only (`-Z
+Not mapped here: `--path-coverage`. rustc instruments blocks, branches and conditions only (`-Z
 coverage-options` accepts `block`, `branch` or `condition`); its MC/DC option was removed and
-fails to compile with "incorrect value `mcdc`", so no route-through-a-function measure exists.
+fails to compile with "incorrect value `mcdc`", so no route-through-a-function measure exists in
+the toolchain. Crucible measures paths itself (D-060).
 
 ### D-037: a missing tool is `missing`, not a failure and not an error
 
@@ -1162,6 +1163,9 @@ The owner, 2026-12-08: approved. PHP's `--coverage-xml` and `--path-coverage`.
   nightly here, still rejects `-Z coverage-options=mcdc` with `block | branch | condition was
   expected`; rustc's 2026 MC/DC goal has not landed. No path instrumentation exists to read, so
   path coverage remains the one gap with PHP's `--path-coverage`.
+- **The owner, 2026-12-10: "lets go syn".** rustc removed MC/DC in August 2025 as a burden to
+  maintain (rust-lang/rust#144999), and MC/DC is not paths anyway. Crucible measures paths itself,
+  from the source through `syn`, as Xdebug measures PHP's from the opcodes: D-060.
 - **The XML report has no classes.** Every `fn` is a `<function>`, as PHPUnit's schema has for
   a free function, so `methods` and `classes` are 0, as Clover's `classes` is. A function's
   signature is its visibility unless public, then its name. llvm-cov counts no test per line,
@@ -1349,3 +1353,62 @@ metadata at the end of the run. Measured 2026-12-10 on a `Cargo.toml` that does 
 - ✓ Built: `an_unreadable_configuration_refuses_the_run_before_its_tests` runs the whole report
   on a check whose `working_dir` is missing, and gets the `config` step alone and exit 2. Measured
   after it on the same two crates: each reports only `config`, and exits 2.
+
+### D-060: path coverage is Crucible's own, read with `syn` and recorded in a copy
+
+The owner, 2026-12-10: "lets go syn" (D-051). PHP's `--path-coverage` is Xdebug's: every route
+through a function's blocks, each recorded call matched against them. rustc has no such
+instrumentation, so Crucible builds the measure from three prior works, taking only the piece
+each has:
+
+- **Xdebug's semantics** (`src/coverage/branch_info.c`): a static path never repeats an edge, so
+  a loop is skipped or taken once around, and an exit ends the path (`xdebug_branch_find_path`).
+  At run time an edge already taken adds nothing (`xdebug_branch_info_mark_reached`), and a call
+  whose route is not a known path is ignored (`xdebug_branch_info_mark_end_of_function_reached`).
+- **Ball and Larus's count** (LLVM 3.0's `lib/Analysis/PathNumbering.cpp`,
+  `calculatePathNumbers`): a node's paths are its successors' summed, so the total needs no list.
+  Over the syntax that is: a sequence multiplies, a decision adds its arms.
+- **Istanbul's insertion points**, as `swc-plugin-coverage-instrument` writes them
+  (`instrumentation_visitor.rs`, `visit_mut_if_stmt`; `logical_expr_visitor.rs`): a counter
+  first in each arm's block, an `else` written to hold one when there is none, and each logical
+  operand wrapped.
+
+**What a path is.** One arm at each decision: `if` (an `else if` is the next decision on the
+false arm), each `match` arm, `let … else` matched or not, the left operand of `&&` and `||`
+true or false, `?` continuing or returning. A loop is entered or skipped (`loop` cannot be
+skipped); `break` and `continue` leave it, since a path goes around once. `return`, and the
+macros that end a function (`panic!`, `unreachable!`, `todo!`, `unimplemented!`, `bail!`), end
+the path. The count includes routes no input can take, as Xdebug's does: `if a && b` has 4.
+
+**Where Crucible's engine is its own, and why:**
+
+- **A loop's later iterations are muted, not mismatched.** Xdebug drops a call whose later
+  iterations take an edge the first did not; Crucible records the first iteration's route and
+  mutes the rest. Every counted path is still a route the call ran, and a loop whose iterations
+  differ is no longer never covered.
+- **No cap.** Xdebug stops listing at 4096 paths (`XDEBUG_MAX_PATHS`), so a large function's
+  total depends on its search order. The Ball–Larus count needs no list; it saturates at the
+  largest `u128`.
+- **What is not walked.** A closure, an async, const or try block is code of its own; a loop's
+  condition is not a decision, only entering the body is; a match guard is part of choosing its
+  arm; in a let chain only the first operand is walked, since a `let` cannot be wrapped to
+  record its outcome. A macro's body is not seen. Test code (`#[test]`, `#[cfg(test)]`), `const
+  fn`, proc-macro and `#![no_std]` packages are not measured, and a function llvm-cov measured
+  no line of is not counted, as Clover does not count it (D-039).
+
+**How it runs.** The coverage step runs llvm-cov as before. Then Crucible copies the workspace
+into `<target>/crucible-paths/tree` (no `target`, no hidden directory but `.cargo`), writes
+each function's recorder and arm calls as text edits, so lines and comments stay as written,
+appends the recorder module to each library and binary root, and runs `cargo test --workspace
+--tests` there with `--cap-lints=allow` and its own target directory. Each distinct call is a
+line, `src/lib.rs:12\t0=0,2=1`, in `paths.txt`. The step detail adds `paths 50.00% (8/16)`,
+printed as the other totals are, left out when there are no paths, as PHP leaves it out.
+
+- ✓ Built: `hand_counted_functions_have_their_paths` holds 15 functions counted by hand.
+  The pilot crate's six functions, counted by hand at 16 paths with 8 covered by its tests,
+  measured `paths 50.00% (8/16)`, and each function's recorded calls are the ones counted.
+- Measured on Crucible's own workspace, 2026-12-10: the instrumented copy built and its tests
+  passed; `lines 79.94% (11542/14438), paths 0.00% (898/16430739697)`. Of 505 functions in
+  `src`, the median has 3 paths and 5 have more than 4096; `run` alone has 15,483,133,282,
+  94% of the total. Under Xdebug's cap the same code would total 36,708. The exact count
+  stands: it says `run` is one very large function, which the cap would hide.

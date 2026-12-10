@@ -17,6 +17,7 @@ mod markdown;
 mod mutants;
 mod order;
 mod ordered;
+mod paths;
 mod pdf;
 mod plugins;
 mod progress;
@@ -184,6 +185,11 @@ struct Cli {
     /// Also collect condition coverage, on a nightly toolchain; runs the coverage check (D-055).
     #[arg(long)]
     coverage_condition: bool,
+
+    /// Also collect path coverage, from an instrumented copy of the workspace;
+    /// runs the coverage check (D-060).
+    #[arg(long)]
+    path_coverage: bool,
 
     /// Write llvm-cov's Cobertura XML to FILE; runs the coverage check.
     #[arg(long, value_name = "FILE")]
@@ -1830,6 +1836,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
                             llvm_cov: coverage_reports(cli),
                             clover: clover_reports(cli),
                             reproducible: cli.reproducible,
+                            paths: cli.path_coverage,
                         };
                         let step = coverage_step(root, &mode, cli.min, &reports, started);
                         coverage_run = Some(mode);
@@ -3834,6 +3841,7 @@ fn wants_coverage(cli: &Cli) -> bool {
     cli.min.is_some()
         || cli.coverage_branch
         || cli.coverage_condition
+        || cli.path_coverage
         || !coverage_reports(cli).is_empty()
         || !clover_reports(cli).is_empty()
 }
@@ -3925,6 +3933,8 @@ struct CoverageReports {
     clover: Vec<(PathBuf, Document)>,
     /// `--reproducible`: the documents carry the source's date (D-041).
     reproducible: bool,
+    /// `--path-coverage`: the instrumented copy's run follows (D-060).
+    paths: bool,
 }
 
 /// Write Crucible's own coverage documents from the last instrumented run
@@ -4089,13 +4099,25 @@ fn coverage_step(
         return Step::error("coverage", error.to_string(), elapsed());
     }
 
+    // Paths come from a run of their own, on an instrumented copy (D-060).
+    let paths = if reports.paths {
+        match paths::measure(root, &lcov) {
+            Ok(totals) => Some(totals.lines()),
+            Err(error) => {
+                return Step::error("coverage", format!("path coverage: {error:#}"), elapsed());
+            }
+        }
+    } else {
+        None
+    };
+
     let parts = (mode.branch || mode.condition)
         .then(|| coverage::branches(&summary.stdout))
         .flatten();
     let detail = if mode.condition {
-        coverage::condition_detail(lines, parts, min)
+        coverage::condition_detail(lines, parts, paths, min)
     } else {
-        coverage::detail(lines, parts, min)
+        coverage::detail(lines, parts, paths, min)
     };
 
     if min.is_some_and(|min| coverage::below(lines, min)) {

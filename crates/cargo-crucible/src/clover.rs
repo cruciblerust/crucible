@@ -167,7 +167,8 @@ fn visibility(vis: &syn::Visibility) -> &'static str {
 
 /// The last path segment of an `impl`'s type: `Counter` for `impl Counter`,
 /// through references and groups; `impl` for a type with no name of its own.
-fn type_name(ty: &syn::Type) -> String {
+/// Path coverage names its functions the same way (D-060).
+pub(crate) fn type_name(ty: &syn::Type) -> String {
     match ty {
         syn::Type::Path(path) => path
             .path

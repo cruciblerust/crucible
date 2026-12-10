@@ -274,8 +274,17 @@ and branch data in every report file; each operand of `&&` and `||` is a branch 
 Crucible uses the default toolchain when it is a nightly, `cargo +nightly` when rustup has one,
 and otherwise errors with `rustup toolchain install nightly --component llvm-tools-preview`.
 `--coverage-condition` collects rustc's condition outcomes on the same toolchain and names them
-`conditions` in the detail (D-055). rustc has no path coverage, so PHP's `--path-coverage` is
-not offered.
+`conditions` in the detail (D-055).
+
+`--path-coverage` adds the path total, `lines 84.84% (28/33), paths 50.00% (8/16)`, on any
+toolchain (D-060). rustc has no path instrumentation, so Crucible measures paths itself: it
+reads each function with `syn`, copies the workspace into `target/crucible-paths/`, inserts a
+recorder at every decision, and runs `cargo test --workspace --tests` on the copy. A path is
+one route through a function: an arm at each `if`, `match` and `let … else`, either outcome of
+`&&`'s and `||`'s left operand, `?`'s value or error, and each loop skipped or taken once
+around. A call covers the path its first iteration of each loop takes. The total leaves out
+test code, `const fn`, closures (code of their own), proc-macro and `#![no_std]` packages, and
+functions llvm-cov did not measure. `--min` stays a line floor.
 
 `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
 llvm-cov's own reports from the same instrumented run, creating missing parent directories, and
@@ -756,7 +765,7 @@ The decisions live in `DESIGN.md`:
 - **D-048** — `--profile` lists the slowest tests with their share of the run.
 - **D-049** — TeamCity, testdox and the OTR log are readers of the same events.
 - **D-050** — report formats, subscribers and progress views are process plugins; `extensions` lists them.
-- **D-051** — `--coverage-xml` writes PHPUnit's coverage XML; path coverage waits on the owner.
+- **D-051** — `--coverage-xml` writes PHPUnit's coverage XML; path coverage is D-060.
 - **D-052** — resuming a mutation run, measured and back with the owner.
 - **D-053** — `--init` writes a starter table; `manual` prints the manual.
 - **D-054** — the history keeps Cargo's runs.
@@ -765,6 +774,7 @@ The decisions live in `DESIGN.md`:
 - **D-057** — a run that ran no test fails, as in PHP.
 - **D-058** — HELP.md is held to the parser.
 - **D-059** — a configuration that cannot be read refuses the run before its tests.
+- **D-060** — path coverage is Crucible's own, read with `syn` and recorded in a copy.
 
 ## 10. Current limits and next decisions
 
