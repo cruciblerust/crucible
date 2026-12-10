@@ -466,16 +466,12 @@ fn find_llvm_tools(root: &Path) -> Option<PathBuf> {
         return None;
     }
 
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+    let path: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
-    if let Some(prefix) = std::env::var_os("HOMEBREW_PREFIX") {
-        dirs.push(PathBuf::from(prefix).join("opt/llvm/bin"));
-    }
-    dirs.push(PathBuf::from("/opt/homebrew/opt/llvm/bin"));
-    dirs.push(PathBuf::from("/usr/local/opt/llvm/bin"));
+    let homebrew = std::env::var_os("HOMEBREW_PREFIX").map(PathBuf::from);
 
-    let candidates: Vec<(PathBuf, String)> = dirs
+    let candidates: Vec<(PathBuf, String)> = llvm_tool_dirs(path, homebrew, llvm_major(&rustc)?)
         .into_iter()
         .filter(|dir| dir.join("llvm-cov").is_file() && dir.join("llvm-profdata").is_file())
         .filter_map(|dir| {
@@ -489,6 +485,24 @@ fn find_llvm_tools(root: &Path) -> Option<PathBuf> {
         .collect();
 
     matching_llvm_tools(&rustc, &candidates)
+}
+
+/// Where LLVM's tools are, in the order searched, on macOS and Linux: the
+/// PATH; Homebrew's `llvm`, which is not on the PATH (`$HOMEBREW_PREFIX`,
+/// then Apple silicon's, Intel's and Linux's prefixes); then the versioned
+/// directories of Debian and Ubuntu, whose PATH holds `llvm-cov-23` and not
+/// `llvm-cov`, and of Fedora's `llvm23` packages (D-061).
+fn llvm_tool_dirs(path: Vec<PathBuf>, homebrew: Option<PathBuf>, major: &str) -> Vec<PathBuf> {
+    let mut dirs = path;
+    dirs.extend(
+        homebrew
+            .into_iter()
+            .chain(["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"].map(PathBuf::from))
+            .map(|prefix| prefix.join("opt/llvm/bin")),
+    );
+    dirs.push(PathBuf::from(format!("/usr/lib/llvm-{major}/bin")));
+    dirs.push(PathBuf::from(format!("/usr/lib64/llvm{major}/bin")));
+    dirs
 }
 
 /// `LLVM_COV` and `LLVM_PROFDATA` naming the tools found, for every llvm-cov call.
@@ -1198,6 +1212,27 @@ mod tests {
             llvm_tools_env(&found)
         );
         assert!(llvm_tools_env(&CoverageMode::default()).is_empty());
+    }
+
+    #[test]
+    fn llvm_tools_are_looked_for_where_macos_and_linux_put_them() {
+        let dirs = llvm_tool_dirs(
+            vec![PathBuf::from("/usr/bin")],
+            Some(PathBuf::from("/opt/brew")),
+            "23",
+        );
+        assert_eq!(
+            vec![
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/opt/brew/opt/llvm/bin"),
+                PathBuf::from("/opt/homebrew/opt/llvm/bin"),
+                PathBuf::from("/usr/local/opt/llvm/bin"),
+                PathBuf::from("/home/linuxbrew/.linuxbrew/opt/llvm/bin"),
+                PathBuf::from("/usr/lib/llvm-23/bin"),
+                PathBuf::from("/usr/lib64/llvm23/bin"),
+            ],
+            dirs
+        );
     }
 
     #[test]

@@ -269,9 +269,10 @@ places as in PHP: 2 of 3 lines read `66.66%` and fail `--min 66.67`, and an unco
 reads 100%. A scope with no executable line fails.
 
 llvm-cov reads the profiles with rustc's own `llvm-cov` and `llvm-profdata`, which rustup's
-`llvm-tools-preview` installs. A rustc without them, such as Homebrew's `rust`, gets the first
-pair on the PATH or in Homebrew's `llvm` whose LLVM major version is the one `rustc -vV` names
-(D-061). `LLVM_COV` and `LLVM_PROFDATA`, when set, are used as they are.
+`llvm-tools-preview` installs. A rustc without them, such as Homebrew's `rust` or a Linux
+distribution's, gets the first pair whose LLVM major version is the one `rustc -vV` names, from
+the PATH, Homebrew's `llvm` on macOS or Linux, or the versioned `/usr/lib/llvm-23/bin` of Debian
+and Ubuntu and `/usr/lib64/llvm23/bin` of Fedora (D-061). `LLVM_COV` and `LLVM_PROFDATA`, when set, are used as they are.
 
 `--coverage-branch` adds llvm-cov's branch total, `lines 80.00% (16/20), branches 75.00% (3/4)`,
 and branch data in every report file; each operand of `&&` and `||` is a branch of its own, and

@@ -1424,10 +1424,17 @@ or set LLVM_COV and LLVM_PROFDATA environment variables`, and nothing told the u
 would do.
 
 When the sysroot has no `llvm-cov` and neither variable is set, Crucible looks for a directory
-holding both tools: the PATH first, then `$HOMEBREW_PREFIX/opt/llvm/bin`,
-`/opt/homebrew/opt/llvm/bin` and `/usr/local/opt/llvm/bin`, since Homebrew's `llvm` is not on the
-PATH. It takes the first whose `llvm-cov --version` names the LLVM major version `rustc -vV`
-names, and passes both tools to every llvm-cov call. A pair of another major version is not
+holding both tools, on macOS and Linux alike:
+
+- the PATH;
+- Homebrew's `llvm`, which is not on the PATH: `$HOMEBREW_PREFIX/opt/llvm/bin`, then the
+  prefixes of Apple silicon (`/opt/homebrew`), Intel (`/usr/local`) and Linux
+  (`/home/linuxbrew/.linuxbrew`);
+- Debian's and Ubuntu's `/usr/lib/llvm-23/bin`, since their PATH holds `llvm-cov-23` and not
+  `llvm-cov`, and Fedora's `/usr/lib64/llvm23/bin`, with rustc's major version in the name.
+
+It takes the first whose `llvm-cov --version` names the LLVM major version `rustc -vV` names, and
+passes both tools to every llvm-cov call. A pair of another major version is not
 taken, since only the same version was measured. Nothing found leaves cargo-llvm-cov's own error.
 A variable the user set is used as it is. A `+nightly` toolchain comes from rustup, whose install
 command already names `llvm-tools-preview`, so it is not searched for.
@@ -1435,3 +1442,5 @@ command already names `llvm-tools-preview`, so it is not searched for.
 - ✓ Built: `llvm_cov_gets_the_llvm_tools_of_rustcs_llvm` takes Homebrew's `llvm` 23.1.7 for
   rustc's LLVM 23.1.7 and passes over a 22.1.0. Measured on the pilot crate with no variable
   set: `lines 84.84% (28/33), paths 50.00% (8/16)`, where the same run failed before.
+  `llvm_tools_are_looked_for_where_macos_and_linux_put_them` holds the search order. No Linux
+  machine was at hand: the Linux directories are held by that test only, not by a run.
