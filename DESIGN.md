@@ -353,6 +353,13 @@ not file-level: the rules are deliberately coarse, and a file glob would make th
 harder to audit. A baseline of hashes was rejected for 0.1.2 because it needs a state file and a
 freshness policy that the check surface does not yet have.
 
+- **No baseline, as in PHP Crucible.** Read 2026-12-10 against PHP Crucible 2.0.0-beta.2: its one
+  baseline is the deprecations baseline (its D-026), keyed by file and message, and a Rust test
+  run has no deprecation event to key (D-033). For findings PHP declined a stored suppression
+  ("Declined: the acknowledgment ledger through DuplicationCheck"): each tool keeps its own notion
+  of what counts, and a deliberate exception is marked beside its code. The Laravel rules are
+  Crucible's own, so their notion is this one: a rule ignored by name, and counted.
+
 ### D-026: extra report files are written next to the console stream
 
 `--report <format=path>` renders the same `Report` into a file in addition to the `--format`
