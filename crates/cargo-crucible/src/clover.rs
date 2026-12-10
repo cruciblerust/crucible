@@ -336,10 +336,12 @@ pub fn crap(complexity: u64, coverage: f64) -> f64 {
     }
 }
 
-/// The methods llvm-cov measured, each with its line coverage in percent and
-/// whether a line of it ran. A function with no measured line was not compiled
-/// for this target (`#[cfg]`) and is not reported, as its lines are not (D-039).
-pub(crate) fn measured(source: &SourceFile) -> Vec<(Method, f64, bool)> {
+/// The methods llvm-cov measured, each with its line coverage in percent,
+/// whether a line of it ran, and whether every line of it ran: PHP counts a
+/// method covered only then (D-056). A function with no measured line was not
+/// compiled for this target (`#[cfg]`) and is not reported, as its lines are
+/// not (D-039).
+pub(crate) fn measured(source: &SourceFile) -> Vec<(Method, f64, bool, bool)> {
     methods(&source.source)
         .into_iter()
         .filter_map(|method| {
@@ -351,7 +353,7 @@ pub(crate) fn measured(source: &SourceFile) -> Vec<(Method, f64, bool)> {
             }
             let executed = span.iter().filter(|hits| **hits > 0).count();
             let coverage = 100.0 * executed as f64 / span.len() as f64;
-            Some((method, coverage, executed > 0))
+            Some((method, coverage, executed > 0, executed == span.len()))
         })
         .collect()
 }
@@ -445,17 +447,19 @@ fn file(source: &SourceFile, open: bool) -> (String, Counts) {
 
     let mut method_rows = BTreeMap::new();
 
-    for (method, coverage, covered) in measured(source) {
-        let covered = u64::from(covered);
+    for (method, coverage, ran, whole) in measured(source) {
+        // The row's count says whether the method was entered; the metric
+        // counts it covered only when all of it ran (D-056).
+        let count = u64::from(ran);
 
         *counts.entry("complexity").or_default() += method.complexity;
         *counts.entry("methods").or_default() += 1;
-        *counts.entry("coveredmethods").or_default() += covered;
+        *counts.entry("coveredmethods").or_default() += u64::from(whole);
 
         let row = if open {
             let signature = signature(&method, &method.name);
             format!(
-                "        <line num=\"{}\" type=\"method\" complexity=\"{}\" count=\"{covered}\" signature=\"{}\" visibility=\"{}\"/>\n",
+                "        <line num=\"{}\" type=\"method\" complexity=\"{}\" count=\"{count}\" signature=\"{}\" visibility=\"{}\"/>\n",
                 method.start,
                 method.complexity,
                 escape(&signature),
@@ -463,12 +467,12 @@ fn file(source: &SourceFile, open: bool) -> (String, Counts) {
             )
         } else {
             format!(
-                "        <line num=\"{}\" type=\"method\" name=\"{}\" visibility=\"{}\" complexity=\"{}\" crap=\"{}\" count=\"{covered}\"/>\n",
+                "        <line num=\"{}\" type=\"method\" name=\"{}\" visibility=\"{}\" complexity=\"{}\" crap=\"{}\" count=\"{count}\"/>\n",
                 method.start,
                 escape(&method.name),
                 method.visibility,
                 method.complexity,
-                two_places(crap(method.complexity, coverage)),
+                report_number(crap(method.complexity, coverage)),
             )
         };
         method_rows.entry(method.start).or_insert(row);
@@ -582,8 +586,9 @@ pub fn write(files: &[SourceFile], timestamp: u64, open: bool) -> String {
     }
 }
 
-/// PHP Crucible's Crap4J document over the same methods (D-040).
-pub fn write_crap4j(files: &[SourceFile], project: &str, timestamp: u64) -> String {
+/// PHP Crucible's Crap4J document over the same methods (D-040). Its
+/// `<project/>` is empty, as PHP's is (D-056).
+pub fn write_crap4j(files: &[SourceFile], timestamp: u64) -> String {
     const THRESHOLD: f64 = 30.0;
     let mut sorted: Vec<&SourceFile> = files.iter().collect();
     sorted.sort_by(|a, b| a.path.cmp(&b.path));
@@ -592,7 +597,7 @@ pub fn write_crap4j(files: &[SourceFile], project: &str, timestamp: u64) -> Stri
     let mut rows = String::new();
 
     for source in sorted {
-        for (method, coverage, _) in measured(source) {
+        for (method, coverage, ..) in measured(source) {
             let crap = crap(method.complexity, coverage);
             let complexity = method.complexity as f64;
             let load = if crap >= THRESHOLD {
@@ -615,9 +620,9 @@ pub fn write_crap4j(files: &[SourceFile], project: &str, timestamp: u64) -> Stri
                 escape(&source.package),
                 escape(class),
                 escape(name),
-                two_places(crap),
+                report_number(crap),
                 method.complexity,
-                two_places(coverage),
+                report_number(coverage),
                 load.round() as u64,
             ));
         }
@@ -632,20 +637,30 @@ pub fn write_crap4j(files: &[SourceFile], project: &str, timestamp: u64) -> Stri
     let of_day = timestamp % 86_400;
 
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<crap_result>\n  <project>{}</project>\n  <timestamp>{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}</timestamp>\n  <stats>\n    <name>Method Crap Stats</name>\n    <methodCount>{count}</methodCount>\n    <crapMethodCount>{crappy}</crapMethodCount>\n    <crapLoad>{}</crapLoad>\n    <totalCrap>{}</totalCrap>\n    <crapMethodPercent>{}</crapMethodPercent>\n  </stats>\n  <methods>\n{rows}  </methods>\n</crap_result>\n",
-        escape(project),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<crap_result>\n  <project/>\n  <timestamp>{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}</timestamp>\n  <stats>\n    <name>Method Crap Stats</name>\n    <methodCount>{count}</methodCount>\n    <crapMethodCount>{crappy}</crapMethodCount>\n    <crapLoad>{}</crapLoad>\n    <totalCrap>{}</totalCrap>\n    <crapMethodPercent>{}</crapMethodPercent>\n  </stats>\n  <methods>\n{rows}  </methods>\n</crap_result>\n",
         of_day / 3600,
         of_day % 3600 / 60,
         of_day % 60,
         total_load.round() as u64,
-        two_places(total_crap),
-        two_places(percent),
+        report_number(total_crap),
+        report_number(percent),
     )
 }
 
-/// Two places, a half rounded up: PHP's `round($value, 2)`, for every printed index (D-040).
+/// Two places, as PHP's `sprintf('%01.2F')` prints them: the binary value
+/// rounded once, an exact half to the even digit. The coverage XML's totals (D-056).
 pub(crate) fn two_places(value: f64) -> String {
-    format!("{:.2}", (value * 100.0).round() / 100.0)
+    format!("{value:.2}")
+}
+
+/// A CRAP index or a coverage percentage as PHP's Clover, OpenClover, Crap4J
+/// and coverage XML method rows print it: two places, then no trailing zero
+/// and no bare point, so `1`, `50`, `37.5`, and `26.12` for 26.125 (D-056).
+pub(crate) fn report_number(value: f64) -> String {
+    two_places(value)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string()
 }
 
 #[cfg(test)]
@@ -763,12 +778,12 @@ impl Unit {
     <package name="clo">
       <file name="/work/clo/src/lib.rs">
         <line num="1" type="method" name="classify" visibility="public" complexity="3" crap="3.03" count="1"/>
-        <line num="16" type="method" name="Counter::bump" visibility="public" complexity="1" crap="1.00" count="1"/>
-        <line num="20" type="method" name="Counter::reset" visibility="public" complexity="1" crap="2.00" count="0"/>
-        <line num="25" type="method" name="largest" visibility="public" complexity="3" crap="3.00" count="1"/>
-        <line num="32" type="method" name="unused_generic" visibility="public" complexity="1" crap="2.00" count="0"/>
-        <line num="41" type="method" name="tests::classifies" visibility="private" complexity="1" crap="1.00" count="1"/>
-        <line num="47" type="method" name="tests::bumps" visibility="private" complexity="1" crap="1.00" count="1"/>
+        <line num="16" type="method" name="Counter::bump" visibility="public" complexity="1" crap="1" count="1"/>
+        <line num="20" type="method" name="Counter::reset" visibility="public" complexity="1" crap="2" count="0"/>
+        <line num="25" type="method" name="largest" visibility="public" complexity="3" crap="3" count="1"/>
+        <line num="32" type="method" name="unused_generic" visibility="public" complexity="1" crap="2" count="0"/>
+        <line num="41" type="method" name="tests::classifies" visibility="private" complexity="1" crap="1" count="1"/>
+        <line num="47" type="method" name="tests::bumps" visibility="private" complexity="1" crap="1" count="1"/>
         <line num="2" type="stmt" count="2"/>
         <line num="3" type="stmt" count="1"/>
         <line num="4" type="stmt" count="1"/>
@@ -794,10 +809,10 @@ impl Unit {
         <line num="50" type="stmt" count="1"/>
         <line num="51" type="stmt" count="1"/>
         <line num="52" type="stmt" count="1"/>
-        <metrics loc="53" ncloc="53" classes="0" methods="7" coveredmethods="5" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" elements="32" coveredelements="25"/>
+        <metrics loc="53" ncloc="53" classes="0" methods="7" coveredmethods="4" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" elements="32" coveredelements="24"/>
       </file>
     </package>
-    <metrics files="1" loc="53" ncloc="53" classes="0" methods="7" coveredmethods="5" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" elements="32" coveredelements="25"/>
+    <metrics files="1" loc="53" ncloc="53" classes="0" methods="7" coveredmethods="4" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" elements="32" coveredelements="24"/>
   </project>
 </coverage>
 "#;
@@ -810,11 +825,11 @@ impl Unit {
         let head = r#"<?xml version="1.0" encoding="UTF-8"?>
 <coverage clover="3.2.0" generated="1796724000">
   <project timestamp="1796724000" name="OpenClover Coverage">
-    <metrics files="1" loc="53" ncloc="53" classes="0" complexity="11" elements="32" coveredelements="25" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" methods="7" coveredmethods="5"/>
+    <metrics files="1" loc="53" ncloc="53" classes="0" complexity="11" elements="32" coveredelements="24" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" methods="7" coveredmethods="4"/>
     <package name="clo">
-      <metrics complexity="11" elements="32" coveredelements="25" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" methods="7" coveredmethods="5"/>
+      <metrics complexity="11" elements="32" coveredelements="24" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" methods="7" coveredmethods="4"/>
       <file name="lib.rs" path="/work/clo/src/lib.rs">
-        <metrics loc="53" ncloc="53" classes="0" complexity="11" elements="32" coveredelements="25" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" methods="7" coveredmethods="5"/>
+        <metrics loc="53" ncloc="53" classes="0" complexity="11" elements="32" coveredelements="24" conditionals="0" coveredconditionals="0" statements="25" coveredstatements="20" methods="7" coveredmethods="4"/>
         <line num="1" type="method" complexity="3" count="1" signature="classify()" visibility="public"/>
 "#;
         assert!(document.starts_with(head), "{document}");
@@ -871,17 +886,22 @@ impl Unit {
         );
     }
 
+    /// `/work/lib.rs` of package `work`, with llvm-cov's hits per line and no branches.
+    fn work_file(source: &str, lines: impl IntoIterator<Item = (u64, u64)>) -> SourceFile {
+        SourceFile {
+            path: "/work/lib.rs".to_string(),
+            package: "work".to_string(),
+            source: source.to_string(),
+            lines: lines.into_iter().collect(),
+            branches: (0, 0),
+        }
+    }
+
     #[test]
     fn a_function_llvm_cov_did_not_measure_is_not_reported() {
         // Compiled out on this target: llvm-cov has no line for it.
         let source = "pub fn here() {\n    work();\n}\n\n#[cfg(windows)]\npub fn there() {\n    work();\n}\n";
-        let file = SourceFile {
-            path: "/work/lib.rs".to_string(),
-            package: "work".to_string(),
-            source: source.to_string(),
-            lines: BTreeMap::from([(1, 1), (2, 1), (3, 1)]),
-            branches: (0, 0),
-        };
+        let file = work_file(source, [(1, 1), (2, 1), (3, 1)]);
 
         let document = write(&[file], 0, false);
 
@@ -911,69 +931,44 @@ impl Unit {
         };
         let methods = [
             method("clo", "", "classify", "classify()", "3.03", 3, "85.71"),
-            method("clo", "Counter", "bump", "bump()", "1.00", 1, "100.00"),
-            method("clo", "Counter", "reset", "reset()", "2.00", 1, "0.00"),
-            method("clo", "", "largest", "largest()", "3.00", 3, "100.00"),
-            method(
-                "clo",
-                "",
-                "unused_generic",
-                "unused_generic()",
-                "2.00",
-                1,
-                "0.00",
-            ),
+            method("clo", "Counter", "bump", "bump()", "1", 1, "100"),
+            method("clo", "Counter", "reset", "reset()", "2", 1, "0"),
+            method("clo", "", "largest", "largest()", "3", 3, "100"),
+            method("clo", "", "unused_generic", "unused_generic()", "2", 1, "0"),
             method(
                 "clo",
                 "tests",
                 "classifies",
                 "private classifies()",
-                "1.00",
+                "1",
                 1,
-                "100.00",
+                "100",
             ),
-            method(
-                "clo",
-                "tests",
-                "bumps",
-                "private bumps()",
-                "1.00",
-                1,
-                "100.00",
-            ),
+            method("clo", "tests", "bumps", "private bumps()", "1", 1, "100"),
         ]
         .concat();
         let expected = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<crap_result>\n  <project>/work/clo</project>\n  <timestamp>2026-12-08 10:00:00</timestamp>\n  <stats>\n    <name>Method Crap Stats</name>\n    <methodCount>7</methodCount>\n    <crapMethodCount>0</crapMethodCount>\n    <crapLoad>0</crapLoad>\n    <totalCrap>13.03</totalCrap>\n    <crapMethodPercent>0.00</crapMethodPercent>\n  </stats>\n  <methods>\n{methods}  </methods>\n</crap_result>\n"
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<crap_result>\n  <project/>\n  <timestamp>2026-12-08 10:00:00</timestamp>\n  <stats>\n    <name>Method Crap Stats</name>\n    <methodCount>7</methodCount>\n    <crapMethodCount>0</crapMethodCount>\n    <crapLoad>0</crapLoad>\n    <totalCrap>13.03</totalCrap>\n    <crapMethodPercent>0</crapMethodPercent>\n  </stats>\n  <methods>\n{methods}  </methods>\n</crap_result>\n"
         );
 
-        assert_eq!(
-            expected,
-            write_crap4j(&[fixture()], "/work/clo", 1_796_724_000)
-        );
+        assert_eq!(expected, write_crap4j(&[fixture()], 1_796_724_000));
     }
 
     #[test]
     fn a_method_at_the_threshold_is_crappy_and_carries_a_load() {
         // Complexity 5 and never run: c²+c = 30, PHP's threshold.
         let source = "fn tangled(a: bool, b: bool, c: bool, d: bool) {\n    if a {}\n    if b {}\n    if c {}\n    if d {}\n}\n";
-        let file = SourceFile {
-            path: "/work/lib.rs".to_string(),
-            package: "work".to_string(),
-            source: source.to_string(),
-            lines: (1..=6).map(|line| (line, 0)).collect(),
-            branches: (0, 0),
-        };
+        let file = work_file(source, (1..=6).map(|line| (line, 0)));
 
-        let document = write_crap4j(&[file], "/work", 0);
+        let document = write_crap4j(&[file], 0);
 
         for expected in [
             "<timestamp>1970-01-01 00:00:00</timestamp>",
             "<crapMethodCount>1</crapMethodCount>",
             // 5·(1−0) + 5/30 rounds to 5.
-            "<crapLoad>5</crapLoad>\n    <totalCrap>30.00</totalCrap>",
-            "<crapMethodPercent>100.00</crapMethodPercent>",
-            "<crap>30.00</crap>\n        <complexity>5</complexity>\n        <coverage>0.00</coverage>\n        <crapLoad>5</crapLoad>",
+            "<crapLoad>5</crapLoad>\n    <totalCrap>30</totalCrap>",
+            "<crapMethodPercent>100</crapMethodPercent>",
+            "<crap>30</crap>\n        <complexity>5</complexity>\n        <coverage>0</coverage>\n        <crapLoad>5</crapLoad>",
         ] {
             assert!(document.contains(expected), "{expected}\n{document}");
         }
@@ -981,36 +976,71 @@ impl Unit {
 
     #[test]
     fn both_documents_print_a_method_with_the_same_crap_index() {
-        // Complexity 11 at 50% line coverage: CRAP is exactly 26.125.
+        // Complexity 11 at 50% line coverage: CRAP is exactly 26.125, and
+        // PHP's sprintf takes the exact half to the even digit (D-056).
         let source = format!("fn f(a: bool) {{\n{}}}\n", "    if a {}\n".repeat(10));
-        let file = SourceFile {
-            path: "/work/lib.rs".to_string(),
-            package: "work".to_string(),
-            source,
-            lines: (1..=12).map(|line| (line, u64::from(line <= 6))).collect(),
-            branches: (0, 0),
-        };
+        let file = work_file(&source, (1..=12).map(|line| (line, u64::from(line <= 6))));
 
         let clover = write(std::slice::from_ref(&file), 0, false);
-        let crap4j = write_crap4j(&[file], "/work", 0);
+        let crap4j = write_crap4j(&[file], 0);
 
-        assert!(crap4j.contains("<crap>26.13</crap>"), "{crap4j}");
+        assert!(crap4j.contains("<crap>26.12</crap>"), "{crap4j}");
         assert!(
-            clover.contains(r#"complexity="11" crap="26.13""#),
+            clover.contains(r#"complexity="11" crap="26.12""#),
             "{clover}"
         );
     }
 
     #[test]
+    fn a_number_prints_as_phps_report_number() {
+        for (value, printed) in [
+            (1.0, "1"),
+            (50.0, "50"),
+            (37.5, "37.5"),
+            (0.0, "0"),
+            (100.0, "100"),
+            (85.714_285, "85.71"),
+            (26.125, "26.12"),
+            (4.125, "4.12"),
+        ] {
+            assert_eq!(printed, report_number(value), "{value}");
+        }
+        assert_eq!("50.00", two_places(50.0));
+    }
+
+    #[test]
+    fn a_method_is_covered_only_when_every_line_of_it_ran() {
+        // Entered but not run whole: its row counts 1, the metric counts 0.
+        let source = "pub fn half(a: bool) {\n    if a {\n        work();\n    }\n}\n";
+        let file = work_file(source, [(1, 1), (2, 1), (3, 0), (5, 1)]);
+
+        let document = write(&[file], 0, false);
+
+        assert!(
+            document.contains(
+                r#"name="half" visibility="public" complexity="2" crap="2.06" count="1"/>"#
+            ),
+            "{document}"
+        );
+        assert!(
+            document.contains(r#"methods="1" coveredmethods="0""#),
+            "{document}"
+        );
+    }
+
+    #[test]
     fn every_llvm_cov_line_is_one_element() {
-        // Value parity (PHP's D-101): each DA line is a statement or a method row.
+        // Value parity (PHP's D-101): each DA line is a statement or a method
+        // row. A covered element is a statement that ran or a method that ran
+        // whole, so classify, entered and run in part, is not one (D-056).
         let file = fixture();
         let document = write(std::slice::from_ref(&file), 0, false);
         let covered = file.lines.values().filter(|hits| **hits > 0).count();
 
         assert!(document.contains(&format!(
-            r#"elements="{}" coveredelements="{covered}"/>"#,
-            file.lines.len()
+            r#"elements="{}" coveredelements="{}"/>"#,
+            file.lines.len(),
+            covered - 1
         )));
     }
 }

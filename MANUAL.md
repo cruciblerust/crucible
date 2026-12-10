@@ -80,9 +80,9 @@ the `laravel` check; it needs no external tool.
 and falls back to `cargo test` otherwise. `--executor cargo` and `--executor nextest` choose one
 explicitly; an explicit nextest that is not installed is an error, not a silent fallback.
 
-Both executors run every selected test after a failure (each gets `--no-fail-fast`), and a run
-with no test to run, such as a selected package without tests, passes on both (nextest gets
-`--no-tests pass`); the exit-policy options change that. `--stop-on-failure` stops at each
+Both executors run every selected test after a failure (each gets `--no-fail-fast`), and a
+selected package without tests does not fail on either (nextest gets `--no-tests pass`); a run
+that ran no test at all fails in Crucible's own `empty-test-suite` step (D-057). `--stop-on-failure` stops at each
 runner's own granularity: nextest runs each test as its own process and cancels the tests not yet
 started, and the `tests` step carries its `N/M tests were not run` warning; cargo finishes the
 failing test binary, because libtest runs every test in a binary, and skips the binaries after it,
@@ -284,8 +284,10 @@ PHP does not offer but most CI coverage services read.
 `--coverage-clover <file>` and `--coverage-openclover <file>` write PHP Crucible's Clover and
 OpenClover documents, which llvm-cov does not produce: Crucible builds them from llvm-cov's line
 hits of the same run and a reading of each source file (D-039). Every `fn` is a method, named by
-its path in the file (`Counter::bump`), covered when a line of it ran, with its complexity and,
-in Clover, its CRAP index; closures count toward the function they are in. Rust has no classes,
+its path in the file (`Counter::bump`), entered when a line of it ran and covered when every
+line did, with its complexity and, in Clover, its CRAP index; closures count toward the
+function they are in. A CRAP index or a percentage prints as PHP prints it: two places, then
+no trailing zero, so `1`, `37.5`, `85.71`. Rust has no classes,
 so `classes` is 0. A function not compiled for this target has no measured line and is not
 reported. Branch counts fill `conditionals` under `--coverage-branch`.
 
@@ -419,12 +421,15 @@ Exit codes:
 | `1` | A step failed |
 | `2` | The run could not proceed: metadata, git, or an invocation error |
 
-By default only a failed step fails the run, as in PHP Crucible; an exit-policy option promotes
-something else (D-033):
+By default a failed step fails the run, and so does a run that ran no test, as in PHP Crucible
+(D-033, D-057): the tests, doctests and Markdown tests together ran none, and an
+`empty-test-suite` step fails. `--no-fail-on-empty-test-suite`, or its alias
+`--do-not-fail-on-empty-test-suite`, passes that run. An exit-policy option promotes something
+else:
 
 | Option | Adds a failed step when |
 |---|---|
-| `--fail-on-empty-test-suite` | the tests and doctests together ran no test (`empty-test-suite`) |
+| `--fail-on-empty-test-suite` | the run ran no test (`empty-test-suite`); the default |
 | `--fail-on-flaky` | a test passed only on retry (`flaky`); only nextest retries, and a flaky run exits 0 |
 | `--fail-on-skipped` | a selected test or doctest is ignored (`skipped-tests`), PHP's skip as Rust's `#[ignore]` |
 | `--fail-on-all-issues` | any of the above: turns on every fail-on option |

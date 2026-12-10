@@ -1,7 +1,7 @@
 //! PHPUnit's coverage XML (D-051): `index.xml` and one document per source
 //! file, from llvm-cov's lines and `syn`'s structure, as Clover is (D-039).
 
-use crate::clover::{SourceFile, crap, escape, line_counts, measured, two_places};
+use crate::clover::{SourceFile, crap, escape, line_counts, measured, report_number, two_places};
 
 const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<phpunit xmlns=\"https://schema.phpunit.de/coverage/1.0\">\n";
 
@@ -49,7 +49,7 @@ pub fn write(files: &[SourceFile], root: &str, build: &Build<'_>) -> Vec<(String
         executed += file.lines.values().filter(|hits| **hits > 0).count() as u64;
 
         let mut units = String::new();
-        for (function, coverage, ran) in measured(file) {
+        for (function, coverage, ran, _) in measured(file) {
             functions += 1;
             tested += u64::from(ran);
             let span: Vec<u64> = (function.start..=function.end)
@@ -66,10 +66,10 @@ pub fn write(files: &[SourceFile], root: &str, build: &Build<'_>) -> Vec<(String
                 escape(&signature),
                 function.start,
                 function.end,
-                two_places(crap(function.complexity, coverage)),
+                report_number(crap(function.complexity, coverage)),
                 span.len(),
                 span.iter().filter(|hits| **hits > 0).count(),
-                two_places(coverage),
+                report_number(coverage),
             ));
         }
 
@@ -406,8 +406,8 @@ mod tests {
             )),
             "{document}"
         );
-        assert!(document.contains("    <function name=\"ran\" signature=\"ran()\" start=\"1\" end=\"3\" crap=\"1.00\" executable=\"3\" executed=\"3\" coverage=\"100.00\"/>\n"), "{document}");
-        assert!(document.contains("    <function name=\"idle\" signature=\"private idle()\" start=\"6\" end=\"8\" crap=\"6.00\" executable=\"3\" executed=\"0\" coverage=\"0.00\"/>\n"), "{document}");
+        assert!(document.contains("    <function name=\"ran\" signature=\"ran()\" start=\"1\" end=\"3\" crap=\"1\" executable=\"3\" executed=\"3\" coverage=\"100\"/>\n"), "{document}");
+        assert!(document.contains("    <function name=\"idle\" signature=\"private idle()\" start=\"6\" end=\"8\" crap=\"6\" executable=\"3\" executed=\"0\" coverage=\"0\"/>\n"), "{document}");
         assert!(document.contains("    <coverage>\n      <line nr=\"1\" count=\"2\"/>\n      <line nr=\"2\" count=\"2\"/>\n      <line nr=\"3\" count=\"2\"/>\n    </coverage>\n"), "{document}");
         assert!(document.contains("      <line no=\"4\"/>\n"), "{document}");
         assert!(document.contains("      <line no=\"5\">\n        <token name=\"T_COMMENT\">// none</token>\n      </line>\n"), "{document}");

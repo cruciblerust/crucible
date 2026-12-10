@@ -247,9 +247,17 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
     fail_on_flaky: bool,
 
-    /// Fail the run when it ran no test.
-    #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
+    /// Fail the run when it ran no test; the default (D-057).
+    #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests", "no_fail_on_empty_test_suite"])]
     fail_on_empty_test_suite: bool,
+
+    /// Pass a run that ran no test (D-057).
+    #[arg(
+        long,
+        visible_alias = "do-not-fail-on-empty-test-suite",
+        conflicts_with_all = ["list", "doctor", "no_tests"]
+    )]
+    no_fail_on_empty_test_suite: bool,
 
     /// Fail the run when a selected test is ignored (D-033).
     #[arg(long, conflicts_with_all = ["list", "doctor", "no_tests"])]
@@ -393,7 +401,7 @@ struct Cli {
 const EVENT_LOG_CONFLICTS: [&str; 5] = ["list", "doctor", "watch", "rules", "explain"];
 
 /// `--rules` and `--explain` read no project and run nothing (D-031).
-const RULE_MODE_CONFLICTS: [&str; 22] = [
+const RULE_MODE_CONFLICTS: [&str; 23] = [
     "doctor",
     "watch",
     "no_tests",
@@ -403,6 +411,7 @@ const RULE_MODE_CONFLICTS: [&str; 22] = [
     "test_threads",
     "exclude_filter",
     "fail_on_empty_test_suite",
+    "no_fail_on_empty_test_suite",
     "stop_on_failure",
     "fail_on_flaky",
     "fail_on_skipped",
@@ -2578,7 +2587,9 @@ struct FailOn {
 impl FailOn {
     fn from_cli(cli: &Cli) -> Self {
         Self {
-            empty_test_suite: cli.fail_on_empty_test_suite || cli.fail_on_all_issues,
+            // On unless negated; the negation wins over --fail-on-all-issues,
+            // which then means everything but that (D-057).
+            empty_test_suite: !cli.no_fail_on_empty_test_suite,
             flaky: cli.fail_on_flaky || cli.fail_on_all_issues,
             skipped: cli.fail_on_skipped || cli.fail_on_all_issues,
         }
@@ -3527,13 +3538,14 @@ fn runs_doctests(stop_on_failure: bool, tests_failed: bool) -> bool {
     !(stop_on_failure && tests_failed)
 }
 
-/// The `empty-test-suite` step when the option is on and no test ran.
+/// The `empty-test-suite` step when no test ran, unless the run was told to
+/// pass that (D-057).
 fn empty_suite_step(fail_on_empty: bool, ran: Option<usize>) -> Option<Step> {
     (fail_on_empty && ran == Some(0)).then(|| {
         Step::failed(
             "empty-test-suite",
             None,
-            "the run ran no test (--fail-on-empty-test-suite)",
+            "the run ran no test; --no-fail-on-empty-test-suite passes it",
             0,
         )
     })
@@ -3949,9 +3961,7 @@ fn write_clover(
         let text = match document {
             Document::Clover => clover::write(&files, timestamp, false),
             Document::OpenClover => clover::write(&files, timestamp, true),
-            Document::Crap4j => {
-                clover::write_crap4j(&files, &canonical.display().to_string(), timestamp)
-            }
+            Document::Crap4j => clover::write_crap4j(&files, timestamp),
             Document::Xml => continue,
         };
         std::fs::write(&path, text)?;
@@ -4369,7 +4379,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_run_fails_only_with_the_option() {
+    fn an_empty_run_fails_unless_told_to_pass() {
         let step = empty_suite_step(true, Some(0)).expect("a step");
         assert_eq!("empty-test-suite", step.name);
         assert_eq!(report::Outcome::Failed, step.outcome);
@@ -4377,6 +4387,27 @@ mod tests {
         assert!(empty_suite_step(false, Some(0)).is_none());
         assert!(empty_suite_step(true, Some(3)).is_none());
         assert!(empty_suite_step(true, None).is_none());
+
+        let policy = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["cargo-crucible"], args].concat()).expect("cli");
+            FailOn::from_cli(&cli).empty_test_suite
+        };
+        assert!(policy(&[]));
+        assert!(policy(&["--fail-on-empty-test-suite"]));
+        assert!(!policy(&["--no-fail-on-empty-test-suite"]));
+        assert!(!policy(&["--do-not-fail-on-empty-test-suite"]));
+        assert!(!policy(&[
+            "--fail-on-all-issues",
+            "--no-fail-on-empty-test-suite"
+        ]));
+        assert!(
+            Cli::try_parse_from([
+                "cargo-crucible",
+                "--fail-on-empty-test-suite",
+                "--no-fail-on-empty-test-suite"
+            ])
+            .is_err()
+        );
     }
 
     #[test]
@@ -4491,7 +4522,7 @@ mod tests {
         assert_eq!(every, all(&["--fail-on-all-issues", "--fail-on-flaky"]));
         assert_eq!(
             FailOn {
-                empty_test_suite: false,
+                empty_test_suite: true,
                 flaky: true,
                 skipped: false,
             },
@@ -4604,6 +4635,50 @@ mod tests {
     }
 
     #[test]
+    fn help_documents_every_option_and_only_options_that_parse() {
+        // HELP.md's options table against the parser, as PHP's
+        // DocumentedOptionsTest holds its HELP.md to its parser (D-058).
+        let help = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../HELP.md"))
+            .expect("HELP.md");
+        let table = help
+            .split("\n## Options\n")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("an options table");
+        let documented = table
+            .lines()
+            .filter_map(|line| line.strip_prefix("| "))
+            .filter_map(|row| row.split(" | ").next())
+            .flat_map(|cell| cell.split('`').skip(1).step_by(2))
+            .filter_map(|code| code.strip_prefix("--"))
+            .map(|code| code.split([' ', '[', '=']).next().unwrap_or(code))
+            .collect::<std::collections::BTreeSet<_>>();
+
+        let mut command = Cli::command();
+        command.build();
+        let mut taken = std::collections::BTreeSet::new();
+        let mut missing = Vec::new();
+        for arg in command.get_arguments() {
+            let Some(long) = arg.get_long() else { continue };
+            if !documented.contains(long) {
+                missing.push(long);
+            }
+            taken.insert(long);
+            taken.extend(arg.get_visible_aliases().into_iter().flatten());
+        }
+        let unknown = documented
+            .iter()
+            .filter(|long| !taken.contains(*long))
+            .collect::<Vec<_>>();
+
+        assert!(missing.is_empty(), "HELP.md lacks --{missing:?}");
+        assert!(
+            unknown.is_empty(),
+            "HELP.md documents --{unknown:?}, which do not parse"
+        );
+    }
+
+    #[test]
     fn reproducible_is_an_option() {
         assert!(Cli::try_parse_from(["cargo-crucible", "--reproducible"]).is_ok());
         assert!(
@@ -4621,6 +4696,7 @@ mod tests {
     fn the_exit_policy_options_describe_a_test_run() {
         for option in [
             "--fail-on-empty-test-suite",
+            "--no-fail-on-empty-test-suite",
             "--stop-on-failure",
             "--fail-on-flaky",
             "--fail-on-skipped",

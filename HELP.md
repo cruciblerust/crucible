@@ -37,7 +37,8 @@ cargo crucible [OPTIONS] [FILTER]
 | `--fail-on-all-issues` | Turn on every fail-on option. |
 | `--fail-on-flaky` | Fail the run when a test passed only on retry. Needs `--retries`. |
 | `--fail-on-skipped` | Fail the run when a selected test is ignored. |
-| `--fail-on-empty-test-suite` | Fail the run when the tests and doctests ran no test. |
+| `--fail-on-empty-test-suite` | Fail the run when it ran no test; the default. |
+| `--no-fail-on-empty-test-suite`, `--do-not-fail-on-empty-test-suite` | Pass a run that ran no test. |
 | `--exclude-filter <name>` | Leave out tests whose name contains `<name>`; repeatable. Passed as `--skip`. |
 | `--jobs <N>` | Number of build jobs. |
 | `--doctor` | Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests. |
@@ -52,6 +53,7 @@ cargo crucible [OPTIONS] [FILTER]
 | `--last-failed` | Select the packages recorded by the last non-zero run; with no record, run the whole workspace. |
 | `--min <percent>` | Fail the coverage step below this line coverage, as printed; runs the coverage check. |
 | `--coverage-branch` | Also collect branch coverage, on a nightly toolchain; runs the coverage check. |
+| `--coverage-condition` | Also collect condition coverage, on a nightly toolchain; runs the coverage check. |
 | `--coverage-cobertura <file>` | Write llvm-cov's Cobertura XML to `<file>`; runs the coverage check. |
 | `--coverage-html <dir>` | Write llvm-cov's HTML report into `<dir>`; runs the coverage check. |
 | `--coverage-text <file>` | Write llvm-cov's line-by-line text report to `<file>`; runs the coverage check. |
@@ -77,6 +79,8 @@ cargo crucible [OPTIONS] [FILTER]
 | `--list-suites` | List the test suites. |
 | `--list-groups` | List the groups the tests are marked with. |
 | `--todos` | List the todo tests: the open work. `--assignee <name>` and `--issue <id>` narrow it. |
+| `--assignee <name>` | Narrow `--todos` to one assignee. |
+| `--issue <id>` | Narrow `--todos` to one issue. |
 | `--rules` | List the Laravel rules and what each reports. Reads no project. Supports `human`, `agent` and `json`. |
 | `--explain <rule>` | Print what one Laravel rule reports. An unknown rule is an error. |
 | `-h`, `--help` | Print this help. |
@@ -314,12 +318,15 @@ installed pays nothing for it; Crucible never installs anything itself. The summ
 `missing=N`, with the status `missing` when nothing errored. `--executor nextest` without
 nextest is a missing step too, and the checks still run.
 
-By default only a failed step fails the run, as in PHP Crucible; an exit-policy option promotes
-something else (D-033):
+By default a failed step fails the run, and so does a run that ran no test, as in PHP Crucible
+(D-033, D-057): the tests, doctests and Markdown tests together ran none, and an
+`empty-test-suite` step fails. `--no-fail-on-empty-test-suite`, or its alias
+`--do-not-fail-on-empty-test-suite`, passes that run. An exit-policy option promotes something
+else:
 
 | Option | Adds a failed step when |
 |---|---|
-| `--fail-on-empty-test-suite` | the tests and doctests together ran no test (`empty-test-suite`) |
+| `--fail-on-empty-test-suite` | the run ran no test (`empty-test-suite`); the default |
 | `--fail-on-flaky` | a test passed only on retry (`flaky`); only nextest retries, and a flaky run exits 0 |
 | `--fail-on-skipped` | a selected test or doctest is ignored (`skipped-tests`), PHP's skip as Rust's `#[ignore]` |
 | `--fail-on-all-issues` | any of the above: turns on every fail-on option |
@@ -393,9 +400,9 @@ cargo crucible --list --format json
 falls back to `cargo test` otherwise. `--executor cargo` and `--executor nextest` choose one
 explicitly; an explicit nextest that is not installed is an error, not a silent fallback.
 
-Both executors run every selected test after a failure (each gets `--no-fail-fast`), and a run
-with no test to run, such as a selected package without tests, passes on both (nextest gets
-`--no-tests pass`); the exit-policy options change that. `--stop-on-failure` stops at each
+Both executors run every selected test after a failure (each gets `--no-fail-fast`), and a
+selected package without tests does not fail on either (nextest gets `--no-tests pass`); a run
+that ran no test at all fails in Crucible's own `empty-test-suite` step (D-057). `--stop-on-failure` stops at each
 runner's own granularity: nextest runs each test as its own process and cancels the tests not yet
 started, and the `tests` step carries its `N/M tests were not run` warning; cargo finishes the
 failing test binary, because libtest runs every test in a binary, and skips the binaries after it,

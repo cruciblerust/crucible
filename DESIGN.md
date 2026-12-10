@@ -157,7 +157,8 @@ policy (D-033) passes `--no-fail-fast` to both, so every selected test runs, and
 `--stop-on-failure` gives each its own fail-fast.
 By its own default, nextest fails a run with no test to run (exit 4), including a selected package
 that has no tests, which is common in Rust: a binary or a proc-macro. The exit policy (D-033)
-passes `--no-tests pass`, so such a run passes on both executors, as it does in PHP Crucible.
+passes `--no-tests pass`, so such a package does not fail the run on either executor; a run that
+ran no test at all fails in Crucible's own step, as it does in PHP Crucible (D-057).
 
 ### D-013: the PDF is a deterministic, dependency-free report view
 
@@ -473,13 +474,13 @@ early; everything else is opt-in. Crucible keeps that rule and the options whose
 a Rust test run. The exit code is Crucible's (D-012), so the executors are made to agree with it.
 Measured on Rust 1.100.1 and cargo-nextest 0.9.152.
 
-- A run that selects no test passes, as it does in PHP. In Rust that is common: a selected
-  binary or proc-macro package has no tests. Cargo already passes it; nextest fails it with exit 4
-  by default, so Crucible passes `--no-tests pass`.
-- `--fail-on-empty-test-suite` fails the run when it ran no test: the passed and failed tests of
-  the tests step and the doctest step add up to none. Cargo's count is libtest's `test result:`
+- A run that ran no test fails, as it does in PHP (D-057): the passed and failed tests of the
+  tests step and the doctest step add up to none. Cargo's count is libtest's `test result:`
   lines, one per test binary and doctest crate; nextest's is its `Summary` line's `N tests run`.
-  An ignored test is not a test that ran.
+  An ignored test is not a test that ran. `--no-fail-on-empty-test-suite` passes it.
+- A selected package with no tests, common in Rust (a binary or a proc-macro), is not an empty
+  run while the run ran a test elsewhere. Cargo already passes such a package; nextest fails it
+  with exit 4 by default, so Crucible passes `--no-tests pass` and its own step decides.
 - The run does not stop at the first failure. Cargo already gets `--no-fail-fast`; nextest gets it
   too, or a failure cancels the tests not yet started and a second failure goes unreported.
 - `--stop-on-failure` stops at the first failure at the runner's own granularity: nextest's
@@ -699,7 +700,8 @@ its first Clover wrong for carrying statement lines only, so the method structur
   function.
 - Methods: every `fn` item, free, in an `impl` or a trait default, read with `syn`. llvm-cov's
   own function records carry mangled names (`_RNvMCs…7Counter4bump`), and PHP judges a method
-  from its lines anyway: covered when a line of its span ran. A closure folds into the function
+  from its lines anyway: entered when a line of its span ran, covered when every line of it did
+  (D-056). A closure folds into the function
   it is written in; llvm-cov counts it as a function of its own, so `methods` can be below
   llvm-cov's function total (7 against 8, measured on a crate with one closure). A test
   function in the file is a method like any other, as llvm-cov counts its lines. A function
@@ -724,7 +726,7 @@ its first Clover wrong for carrying statement lines only, so the method structur
 - The document, attribute order, method rows replacing the statement row on their line and the
   metrics are PHP's, for Clover and for OpenClover's framing (basename beside the path,
   `signature`, complexity in every metrics block, `clover="3.2.0"`). OpenClover's package
-  metrics are that package's own sums; PHP's writer repeats the project totals there.
+  metrics are that package's own sums, as PHP's are.
 - `--coverage-clover <file>` and `--coverage-openclover <file>` ask for the coverage check. A
   source file outside the root, a dependency or the standard library, is not reported.
 
@@ -733,19 +735,18 @@ its first Clover wrong for carrying statement lines only, so the method structur
 `--coverage-crap4j <file>` writes PHP Crucible's Crap4J document from the same methods,
 complexity, line coverage and CRAP index the Clover report reads (D-039), so the two hold the
 same methods with the same numbers. A function llvm-cov did not measure is left out here too.
-Both print an index the same way, to two places with a half rounded up (PHP's `round($v, 2)`).
-PHP itself does not: its Clover prints with `sprintf('%.2F')`, which PHP 8.5 rounds 26.125 down
-to 26.12, while its Crap4J prints 26.13. That is PHP disagreeing with itself, not a format
-rule, so Crucible does not copy it: on Crucible's own workspace 2 of 492 methods sat on an exact
-half (complexity 11 and 3 at 50% coverage) and printed 0.01 apart until both used one rule.
+Both print an index by PHP's one report-number rule (D-056): two places, an exact half to the
+even digit, then no trailing zero and no bare point, so 26.125 prints `26.12` in both. On
+Crucible's own workspace 2 of 492 methods sat on an exact half (complexity 11 and 3 at 50%
+coverage); before PHP had one rule, its Clover and Crap4J printed those 0.01 apart.
 
 - Each method: `package` is the Cargo package, `className` the path the method sits in
   (`Counter`, `tests`; empty for a function at the top of its file, since Rust has no class to
   name), `methodName` its own name, `methodSignature` and `fullMethod` PHP's signature
-  (`bump()`, `private classifies()`), `crap` and `coverage` to two places, `complexity`.
+  (`bump()`, `private classifies()`), `crap` and `coverage` as report numbers, `complexity`.
 - PHP's threshold of 30: a method at or above it is crappy, its load is c·(1−cov)+c/30 rounded,
   and the stats are PHP's: method count, crappy count, total load, total CRAP, crappy percent.
-- `project` is the root's path. The timestamp is `YYYY-MM-DD HH:MM:SS` in UTC; PHP writes the
+- `<project/>` is empty, as PHP's is (D-056). The timestamp is `YYYY-MM-DD HH:MM:SS` in UTC; PHP writes the
   server's local time, which std Rust cannot read without a dependency, and UTC is the zone
   every other Crucible timestamp already uses.
 
@@ -794,7 +795,10 @@ detail.
   column. ✓ Measured: with fmt, clippy, cpd, coverage, mutants and typecheck failing or passing
   on one crate, three runs give one report with cargo and with nextest; the Laravel step gives
   one over three runs on Crucible's own workspace (no findings) and on a crate without
-  `laravel-rust` (an error); a run with Laravel findings is not measured.
+  `laravel-rust` (an error); and, measured 2026-12-10, on a crate with four findings (two
+  `duplicate-route`, one `route-handler`, one `unregistered-route-file`), three
+  `--no-tests --check laravel` runs write one JSON, SARIF, JUnit and NDJSON report each, every
+  one carrying the findings.
   This is the one rule PHP does not have: it builds its report from its own events and quotes
   no tool's output.
 - **Not this flag's job: which failure a detail shows.** With nextest the 20-line tail ends
@@ -1250,3 +1254,61 @@ The owner, 2026-12-08: approved. PHP D-021 and D-038, the part D-047 left out.
   `probe-app/test:api::outside` and `probe-app/doc::src/lib.rs - add (line 5)`, and
   `--order-by defects` then runs `broken` first and `later` second. Before it, `--order-by
   defects` after a Cargo run saw no outcome at all.
+
+### D-056: the coverage documents follow PHP's D-217
+
+The owner, 2026-12-10: "do all of them". PHP Crucible's D-217 changed three things D-039 and
+D-040 copied from it, and none of the three was a PHP defect, so Rust follows.
+
+- **A covered method ran whole.** `coveredmethods` counts a method whose every measured line
+  ran; a method entered and run in part is not covered. Its row's `count` still says whether it
+  was entered, so a reader of the rows sees every method that ran. `coveredelements` is the
+  covered statements plus those methods. D-039's rule, any line of its span, was PHP's before
+  D-217. The coverage XML's `tested` is unchanged: PHP's index still counts a method with any
+  line run.
+- **One number rule.** A CRAP index and a coverage percentage print to two places, then lose
+  the trailing zeros and a bare point: `1`, `50`, `37.5`. The two places are `format!("{:.2}")`,
+  which rounds the binary value once and an exact half to the even digit, as PHP's `sprintf`
+  does, so 26.125 prints `26.12` in Clover and Crap4J alike. D-040 rounded a half up through
+  `round()` because PHP's Clover and Crap4J then disagreed; PHP now has one rule, and it is this
+  one. The coverage XML's totals keep two places with their zeros, as PHP's `sprintf('%01.2F')`
+  prints them, without the earlier `round()`.
+- **Crap4J's `<project/>` is empty.** D-040 wrote the root's path there; PHP writes nothing.
+- ✓ Built: `clover.rs` tests pin each rule: the fixture's `classify`, entered and run 6 of 7
+  lines, keeps `count="1"` and leaves `coveredmethods` at 4 of 7; `report_number` prints
+  `26.12` for 26.125 and `4.12` for 4.125; both documents print `crap="26.12"`.
+
+### D-057: a run that ran no test fails, as in PHP
+
+The owner, 2026-12-10: "do all of them". D-033 said a run that selects no test passes "as it does
+in PHP". It does not: PHP Crucible prints `No tests found.` and exits 1, and its
+`--do-not-fail-on-empty-test-suite` is what a project with an optional suite passes. The only
+empty run PHP passes is a change that affects no test, `No tests are affected`; in Rust a change
+outside every package runs the whole workspace (`--changed`), so that run is never empty.
+
+- **The default fails.** When the tests, the doctests and the Markdown tests together ran none,
+  the run gets a failed `empty-test-suite` step whose detail names the way out. A selected
+  package without tests is not an empty run while another selected package has one; the count is
+  the run's, not each package's.
+- **`--no-fail-on-empty-test-suite` passes it**, with `--do-not-fail-on-empty-test-suite` as its
+  alias, PHP's two spellings. `--fail-on-empty-test-suite` stays and says the default. The two
+  conflict, as in PHP; the negation wins over `--fail-on-all-issues`, which then means everything
+  but that, as PHP's `CliOptions` reads it.
+- **Nextest still gets `--no-tests pass`.** Nextest's own exit 4 would fail a package with no
+  tests before Crucible counts the run; Crucible's step decides instead.
+- ✓ Built: `an_empty_run_fails_unless_told_to_pass` pins the default, both spellings, the
+  override of `--fail-on-all-issues` and the conflict.
+
+### D-058: HELP.md is held to the parser
+
+The owner, 2026-12-10: "do all of them". PHP's `DocumentedOptionsTest` reads every option out of
+the parser and fails when HELP.md misses one or documents one the parser rejects. Rust had no
+such test, and HELP.md had drifted.
+
+- **What is compared.** The first cell of each row of HELP.md's `## Options` table: each code span
+  that starts with `--`, cut at a space, `[` or `=`. Against it, each argument's long name from
+  clap's `Command::get_arguments()`, and its visible aliases.
+- **Both ways.** A long name with no row fails; a row whose name is neither a long name nor a
+  visible alias fails. A visible alias need not have a row: `--dirty` is named in `--changed`'s.
+- ✓ Built: run against HELP.md as it was, the test named `--coverage-condition`, `--assignee`
+  and `--issue`, which had no row, and the new `--no-fail-on-empty-test-suite`. Each now has one.
