@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
@@ -362,6 +362,9 @@ pub struct CoverageMode {
     pub toolchain: Option<String>,
     pub branch: bool,
     pub condition: bool,
+    /// The directory of the `llvm-cov` and `llvm-profdata` llvm-cov reads the
+    /// profiles with, when rustc's own are missing (D-061).
+    pub llvm_tools: Option<PathBuf>,
 }
 
 /// The toolchain for branch and condition coverage: the default one when it
@@ -393,25 +396,111 @@ pub fn coverage_mode(
     condition: bool,
 ) -> std::result::Result<CoverageMode, String> {
     if !branch && !condition {
-        return Ok(CoverageMode::default());
+        return Ok(CoverageMode {
+            llvm_tools: find_llvm_tools(root),
+            ..CoverageMode::default()
+        });
     }
 
-    let version = |program: &str, args: &[&str]| {
-        let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-        run(root, program, &args)
-            .ok()
-            .filter(CommandOutput::success)
-    };
-    let rustc = version("rustc", &["--version"])
-        .map(|output| output.stdout)
-        .unwrap_or_default();
-    let nightly = version("rustup", &["run", "nightly", "rustc", "--version"]).is_some();
+    let rustc = stdout(root, "rustc", &["--version"]).unwrap_or_default();
+    let nightly = stdout(root, "rustup", &["run", "nightly", "rustc", "--version"]).is_some();
+    let toolchain = branch_toolchain(&rustc, nightly)?;
 
     Ok(CoverageMode {
-        toolchain: branch_toolchain(&rustc, nightly)?,
+        // A `+nightly` comes from rustup, whose install command names llvm-tools.
+        llvm_tools: toolchain.is_none().then(|| find_llvm_tools(root)).flatten(),
+        toolchain,
         branch,
         condition,
     })
+}
+
+/// A program's output, when it ran and succeeded.
+fn stdout(root: &Path, program: &str, args: &[&str]) -> Option<String> {
+    let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    run(root, program, &args)
+        .ok()
+        .filter(CommandOutput::success)
+        .map(|output| output.stdout)
+}
+
+/// The major version of the LLVM a `rustc -vV` or an `llvm-cov --version`
+/// names: `23` of `LLVM version: 23.1.7` and of `Homebrew LLVM version 23.1.7`.
+fn llvm_major(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once("LLVM version")?;
+    let major = rest
+        .trim_start_matches(':')
+        .trim_start()
+        .split('.')
+        .next()?;
+    (!major.is_empty() && major.bytes().all(|byte| byte.is_ascii_digit())).then_some(major)
+}
+
+/// Of the directories holding both tools, each with its `llvm-cov --version`,
+/// the first whose LLVM major version is the one `rustc -vV` names (D-061).
+pub fn matching_llvm_tools(rustc: &str, candidates: &[(PathBuf, String)]) -> Option<PathBuf> {
+    let wanted = llvm_major(rustc)?;
+    candidates
+        .iter()
+        .find(|(_, version)| llvm_major(version) == Some(wanted))
+        .map(|(dir, _)| dir.clone())
+}
+
+/// LLVM tools for llvm-cov when rustc's sysroot has none and neither
+/// `LLVM_COV` nor `LLVM_PROFDATA` is set: Homebrew's `rust` ships no
+/// llvm-tools, Homebrew's `llvm` has them (D-061). The PATH comes first, then
+/// Homebrew's `llvm`, which is not on the PATH.
+fn find_llvm_tools(root: &Path) -> Option<PathBuf> {
+    if std::env::var_os("LLVM_COV").is_some() || std::env::var_os("LLVM_PROFDATA").is_some() {
+        return None;
+    }
+
+    let rustc = stdout(root, "rustc", &["-vV"])?;
+    let host = rustc.lines().find_map(|line| line.strip_prefix("host: "))?;
+    let sysroot = stdout(root, "rustc", &["--print", "sysroot"])?;
+    let own = Path::new(sysroot.trim())
+        .join("lib/rustlib")
+        .join(host.trim())
+        .join("bin");
+    if own.join("llvm-cov").is_file() {
+        return None;
+    }
+
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    if let Some(prefix) = std::env::var_os("HOMEBREW_PREFIX") {
+        dirs.push(PathBuf::from(prefix).join("opt/llvm/bin"));
+    }
+    dirs.push(PathBuf::from("/opt/homebrew/opt/llvm/bin"));
+    dirs.push(PathBuf::from("/usr/local/opt/llvm/bin"));
+
+    let candidates: Vec<(PathBuf, String)> = dirs
+        .into_iter()
+        .filter(|dir| dir.join("llvm-cov").is_file() && dir.join("llvm-profdata").is_file())
+        .filter_map(|dir| {
+            let version = stdout(
+                root,
+                &dir.join("llvm-cov").display().to_string(),
+                &["--version"],
+            )?;
+            Some((dir, version))
+        })
+        .collect();
+
+    matching_llvm_tools(&rustc, &candidates)
+}
+
+/// `LLVM_COV` and `LLVM_PROFDATA` naming the tools found, for every llvm-cov call.
+fn llvm_tools_env(mode: &CoverageMode) -> Vec<(String, String)> {
+    let Some(dir) = &mode.llvm_tools else {
+        return Vec::new();
+    };
+
+    [("LLVM_COV", "llvm-cov"), ("LLVM_PROFDATA", "llvm-profdata")]
+        .into_iter()
+        .map(|(name, tool)| (name.to_string(), dir.join(tool).display().to_string()))
+        .collect()
 }
 
 fn with_toolchain(mode: &CoverageMode, args: &[&str]) -> Vec<String> {
@@ -459,7 +548,8 @@ pub fn llvm_cov_runs(mode: &CoverageMode) -> Vec<Vec<String>> {
 }
 
 pub fn cargo_llvm_cov(root: &Path, mode: &CoverageMode) -> Result<CommandOutput> {
-    let env = condition_env(mode);
+    let mut env = condition_env(mode);
+    env.extend(llvm_tools_env(mode));
     let mut output = None;
     for args in llvm_cov_runs(mode) {
         let step = run_with_env(root, "cargo", &args, &env)?;
@@ -492,7 +582,12 @@ pub fn cargo_llvm_cov_report(
     mode: &CoverageMode,
     report: &[&str],
 ) -> Result<CommandOutput> {
-    run(root, "cargo", &llvm_cov_report_args(mode, report))
+    run_with_env(
+        root,
+        "cargo",
+        &llvm_cov_report_args(mode, report),
+        &llvm_tools_env(mode),
+    )
 }
 
 /// `cargo mutants --workspace`, narrowed to a diff's lines with `--in-diff` (D-035).
@@ -974,6 +1069,7 @@ mod tests {
             toolchain: Some("+nightly".to_string()),
             branch: true,
             condition: false,
+            llvm_tools: None,
         };
 
         assert_eq!(
@@ -1014,6 +1110,7 @@ mod tests {
             toolchain: Some("+nightly".to_string()),
             branch: true,
             condition: false,
+            llvm_tools: None,
         };
         assert_eq!(
             vec![
@@ -1037,6 +1134,7 @@ mod tests {
             toolchain: Some("+nightly".to_string()),
             branch: false,
             condition: true,
+            llvm_tools: None,
         };
 
         // No `--branch` on the run, so cargo-llvm-cov cannot replace the
@@ -1055,6 +1153,51 @@ mod tests {
             env[0].1.ends_with("-Z coverage-options=condition"),
             "{env:?}"
         );
+    }
+
+    #[test]
+    fn llvm_cov_gets_the_llvm_tools_of_rustcs_llvm() {
+        // Homebrew's rustc, measured; its sysroot has no llvm-cov.
+        let rustc = "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)\n\
+                     host: aarch64-apple-darwin\n\
+                     LLVM version: 23.1.7\n";
+        let older = (
+            PathBuf::from("/usr/bin"),
+            "Ubuntu LLVM version 22.1.0\n".to_string(),
+        );
+        let brew = (
+            PathBuf::from("/opt/homebrew/opt/llvm/bin"),
+            "Homebrew LLVM version 23.1.7\n  Optimized build.\n".to_string(),
+        );
+
+        assert_eq!(
+            Some(brew.0.clone()),
+            matching_llvm_tools(rustc, &[older.clone(), brew.clone()])
+        );
+        assert_eq!(None, matching_llvm_tools(rustc, &[older]));
+        assert_eq!(
+            None,
+            matching_llvm_tools("rustc 1.100.1\n", std::slice::from_ref(&brew))
+        );
+
+        let found = CoverageMode {
+            llvm_tools: Some(brew.0),
+            ..CoverageMode::default()
+        };
+        assert_eq!(
+            vec![
+                (
+                    "LLVM_COV".to_string(),
+                    "/opt/homebrew/opt/llvm/bin/llvm-cov".to_string()
+                ),
+                (
+                    "LLVM_PROFDATA".to_string(),
+                    "/opt/homebrew/opt/llvm/bin/llvm-profdata".to_string()
+                ),
+            ],
+            llvm_tools_env(&found)
+        );
+        assert!(llvm_tools_env(&CoverageMode::default()).is_empty());
     }
 
     #[test]

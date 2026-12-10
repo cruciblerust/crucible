@@ -268,6 +268,11 @@ coverage and asks for the check by itself. The number judged is the one printed,
 places as in PHP: 2 of 3 lines read `66.66%` and fail `--min 66.67`, and an uncovered line never
 reads 100%. A scope with no executable line fails.
 
+llvm-cov reads the profiles with rustc's own `llvm-cov` and `llvm-profdata`, which rustup's
+`llvm-tools-preview` installs. A rustc without them, such as Homebrew's `rust`, gets the first
+pair on the PATH or in Homebrew's `llvm` whose LLVM major version is the one `rustc -vV` names
+(D-061). `LLVM_COV` and `LLVM_PROFDATA`, when set, are used as they are.
+
 `--coverage-branch` adds llvm-cov's branch total, `lines 80.00% (16/20), branches 75.00% (3/4)`,
 and branch data in every report file; each operand of `&&` and `||` is a branch of its own, and
 `--min` stays a line floor (D-036). llvm-cov collects branches only on a nightly toolchain:
@@ -775,6 +780,7 @@ The decisions live in `DESIGN.md`:
 - **D-058** — HELP.md is held to the parser.
 - **D-059** — a configuration that cannot be read refuses the run before its tests.
 - **D-060** — path coverage is Crucible's own, read with `syn` and recorded in a copy.
+- **D-061** — a rustc without llvm-tools gets the LLVM tools of its own LLVM version.
 
 ## 10. Current limits and next decisions
 

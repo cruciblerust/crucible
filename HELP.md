@@ -486,6 +486,10 @@ coverage and asks for the check by itself. The number judged is the one printed,
 places as in PHP: 2 of 3 lines read `66.66%` and fail `--min 66.67`, and an uncovered line never
 reads 100%. A scope with no executable line fails.
 
+A rustc without rustup's `llvm-tools-preview`, such as Homebrew's `rust`, gets the first
+`llvm-cov` and `llvm-profdata` on the PATH or in Homebrew's `llvm` whose LLVM major version is
+rustc's (D-061). `LLVM_COV` and `LLVM_PROFDATA`, when set, are used as they are.
+
 `--coverage-branch` adds llvm-cov's branch total, `lines 80.00% (16/20), branches 75.00% (3/4)`,
 and branch data in every report file; each operand of `&&` and `||` is a branch of its own, and
 `--min` stays a line floor (D-036). llvm-cov collects branches only on a nightly toolchain:

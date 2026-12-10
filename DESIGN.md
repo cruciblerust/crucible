@@ -1412,3 +1412,26 @@ printed as the other totals are, left out when there are no paths, as PHP leaves
   `src`, the median has 3 paths and 5 have more than 4096; `run` alone has 15,483,133,282,
   94% of the total. Under Xdebug's cap the same code would total 36,708. The exact count
   stands: it says `run` is one very large function, which the cap would hide.
+
+### D-061: a rustc without llvm-tools gets the LLVM tools of its own LLVM version
+
+cargo-llvm-cov reads the profiles with the `llvm-cov` and `llvm-profdata` in rustc's sysroot,
+`lib/rustlib/<host>/bin`, which rustup's `llvm-tools-preview` installs, or with the ones
+`LLVM_COV` and `LLVM_PROFDATA` name. Homebrew's `rust` has no rustup and no llvm-tools: its
+sysroot's `bin` holds `rust-objcopy` alone. Measured 2026-12-10 on rustc 1.100.1 (Homebrew), the
+coverage step failed with `failed to find llvm-tools-preview, please install llvm-tools-preview,
+or set LLVM_COV and LLVM_PROFDATA environment variables`, and nothing told the user which tools
+would do.
+
+When the sysroot has no `llvm-cov` and neither variable is set, Crucible looks for a directory
+holding both tools: the PATH first, then `$HOMEBREW_PREFIX/opt/llvm/bin`,
+`/opt/homebrew/opt/llvm/bin` and `/usr/local/opt/llvm/bin`, since Homebrew's `llvm` is not on the
+PATH. It takes the first whose `llvm-cov --version` names the LLVM major version `rustc -vV`
+names, and passes both tools to every llvm-cov call. A pair of another major version is not
+taken, since only the same version was measured. Nothing found leaves cargo-llvm-cov's own error.
+A variable the user set is used as it is. A `+nightly` toolchain comes from rustup, whose install
+command already names `llvm-tools-preview`, so it is not searched for.
+
+- ✓ Built: `llvm_cov_gets_the_llvm_tools_of_rustcs_llvm` takes Homebrew's `llvm` 23.1.7 for
+  rustc's LLVM 23.1.7 and passes over a 22.1.0. Measured on the pilot crate with no variable
+  set: `lines 84.84% (28/33), paths 50.00% (8/16)`, where the same run failed before.
