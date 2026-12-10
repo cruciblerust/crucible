@@ -273,7 +273,9 @@ and branch data in every report file; each operand of `&&` and `||` is a branch 
 `--min` stays a line floor (D-036). llvm-cov collects branches only on a nightly toolchain:
 Crucible uses the default toolchain when it is a nightly, `cargo +nightly` when rustup has one,
 and otherwise errors with `rustup toolchain install nightly --component llvm-tools-preview`.
-rustc has no path coverage, so PHP's `--path-coverage` is not offered.
+`--coverage-condition` collects rustc's condition outcomes on the same toolchain and names them
+`conditions` in the detail (D-055). rustc has no path coverage, so PHP's `--path-coverage` is
+not offered.
 
 `--coverage-cobertura <file>`, `--coverage-html <dir>` and `--coverage-text <file>` write
 llvm-cov's own reports from the same instrumented run, creating missing parent directories, and
@@ -386,8 +388,9 @@ The formats are `exit` (exit code only), `cpd-json` (cpd schema 1) and `crucible
 check that runs past its deadline; the step fails with `timed out after Ns`, and the whole process
 group is stopped so a hung build cannot outlive the run. Omit it for no limit. `working_dir =
 "<dir>"` runs the check in a directory relative to the root; one that is absolute, leaves the root
-or does not exist is a configuration error. Crucible also sets
-`CRUCIBLE_ROOT`, `CRUCIBLE_CHANGED_REF`, `CRUCIBLE_PACKAGES`, `CRUCIBLE_CHANGED_FILES` and
+or does not exist is a configuration error. A configuration error, like a manifest that does not
+parse, refuses the run before any test runs: the report holds the `config` step alone and the exit
+is 2 (D-059). Crucible also sets `CRUCIBLE_ROOT`, `CRUCIBLE_CHANGED_REF`, `CRUCIBLE_PACKAGES`, `CRUCIBLE_CHANGED_FILES` and
 `CRUCIBLE_RELATED_FILES`; the arrays are JSON.
 
 The tool reports facts; Crucible owns the verdict, message and exit code. There is no dependency
@@ -756,6 +759,12 @@ The decisions live in `DESIGN.md`:
 - **D-051** — `--coverage-xml` writes PHPUnit's coverage XML; path coverage waits on the owner.
 - **D-052** — resuming a mutation run, measured and back with the owner.
 - **D-053** — `--init` writes a starter table; `manual` prints the manual.
+- **D-054** — the history keeps Cargo's runs.
+- **D-055** — condition coverage, on the toolchain that has it.
+- **D-056** — the coverage documents follow PHP Crucible's D-217.
+- **D-057** — a run that ran no test fails, as in PHP.
+- **D-058** — HELP.md is held to the parser.
+- **D-059** — a configuration that cannot be read refuses the run before its tests.
 
 ## 10. Current limits and next decisions
 

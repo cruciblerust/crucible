@@ -603,7 +603,8 @@ any `--check` names.
 `changed = true` appends `--changed=<ref>` when a ref was selected. `timeout = <seconds>` stops
 a check that runs past its deadline and fails the step with `timed out after Ns`; omit it for no
 limit. `working_dir = "<dir>"` runs the check in a directory relative to the root; one that is
-absolute, leaves the root or does not exist is a configuration error. Crucible also sets:
+absolute, leaves the root or does not exist is a configuration error, which refuses the run
+before any test runs, exit 2. Crucible also sets:
 
 ```text
 CRUCIBLE_ROOT

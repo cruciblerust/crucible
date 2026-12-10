@@ -1255,6 +1255,26 @@ The owner, 2026-12-08: approved. PHP D-021 and D-038, the part D-047 left out.
   `--order-by defects` then runs `broken` first and `later` second. Before it, `--order-by
   defects` after a Cargo run saw no outcome at all.
 
+### D-055: condition coverage, where the toolchain has it
+
+Built with v0.1.7; this entry records it. D-051 left `condition` as the nearest measure rustc has
+to paths: on `if a && b` it reports each operand as a branch of its own. `--coverage-condition`
+collects it.
+
+- **The run.** The instrumented run gets `RUSTFLAGS=-Z coverage-options=condition`, appended to
+  any `RUSTFLAGS` already set, and no `--branch`: cargo-llvm-cov's `--branch` sets
+  `-Z coverage-options=branch`, which would replace `condition`. Each report still gets
+  `--branch`, so it renders the outcomes the run collected.
+- **The toolchain** is branch coverage's (D-036): the default one when it is a nightly,
+  `+nightly` when rustup has one, otherwise the step names the install command.
+- **The step's detail** names the outcomes as conditions, `lines 80.00% (4/5), conditions
+  75.00% (3/4)`; `--min` stays a line floor.
+- **Not path coverage.** A condition is one operand's outcome, not a route through a function;
+  `--path-coverage` stays with the owner (D-051).
+- ✓ Built: `condition_coverage_instruments_conditions_but_reports_branches` pins the run, the
+  report and the flags; `condition_totals_are_named_conditions` pins the detail. Not measured
+  here: this machine's Rust comes from Homebrew, with no nightly toolchain.
+
 ### D-056: the coverage documents follow PHP's D-217
 
 The owner, 2026-12-10: "do all of them". PHP Crucible's D-217 changed three things D-039 and
@@ -1312,3 +1332,20 @@ such test, and HELP.md had drifted.
   visible alias fails. A visible alias need not have a row: `--dirty` is named in `--changed`'s.
 - ✓ Built: run against HELP.md as it was, the test named `--coverage-condition`, `--assignee`
   and `--issue`, which had no row, and the new `--no-fail-on-empty-test-suite`. Each now has one.
+
+### D-059: a configuration that cannot be read refuses the run before its tests
+
+PHP Crucible refuses a configuration it cannot read before any test runs, and exits 2 (its
+D-219). Rust exited 2 too, but only after the tests: the configured checks were read from Cargo
+metadata at the end of the run. Measured 2026-12-10 on a `Cargo.toml` that does not parse and on
+`checks = 5` in `[package.metadata.crucible]`: the tests ran, then the `config` error came.
+
+- **The checks are read first.** The run reads `[*.metadata.crucible.checks]` before it selects
+  or runs anything. A metadata that cannot be read, or a check that is invalid (not a table, an
+  empty name or argv, a zero timeout, a `working_dir` outside the root or missing), records the
+  `config` error step and ends the run there; the report holds that step alone, and the exit is 2.
+- **What was read is what runs.** The checks loaded at the start are the ones run at the end;
+  metadata is not read twice.
+- ✓ Built: `an_unreadable_configuration_refuses_the_run_before_its_tests` runs the whole report
+  on a check whose `working_dir` is missing, and gets the `config` step alone and exit 2. Measured
+  after it on the same two crates: each reports only `config`, and exits 2.

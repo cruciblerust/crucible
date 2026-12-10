@@ -1614,6 +1614,12 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
     let mut report = Report::new("cargo crucible");
     report.reproducible = cli.reproducible;
 
+    // A configuration that cannot be read is a run that cannot proceed:
+    // refused before a test runs, as in PHP (D-059).
+    let Some(configured) = configured_checks(root, &mut report, progress) else {
+        return Ok(report);
+    };
+
     if let Some(reference) = &cli.changed {
         let files = changed_files_since(root, reference)?;
         report.packages = packages_for(root, &files)?;
@@ -1939,7 +1945,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         }
     }
 
-    run_configured_checks(cli, root, &mut report, progress);
+    run_configured_checks(cli, root, &mut report, progress, configured);
 
     if cli.no_tests && report.steps.is_empty() {
         anyhow::bail!(
@@ -3551,19 +3557,31 @@ fn empty_suite_step(fail_on_empty: bool, ran: Option<usize>) -> Option<Step> {
     })
 }
 
-fn run_configured_checks(cli: &Cli, root: &Path, report: &mut Report, progress: &Progress) {
-    let checks = match load_checks(root) {
-        Ok(checks) => checks,
-        Err(error) => {
+/// The checks configured in Cargo metadata, or `None` after a `config` error
+/// step when the metadata cannot be read or holds an invalid check (D-059).
+fn configured_checks(
+    root: &Path,
+    report: &mut Report,
+    progress: &Progress,
+) -> Option<Vec<checks::ExternalCheck>> {
+    load_checks(root)
+        .map_err(|error| {
             record(
                 report,
                 progress,
                 Step::error("config", error.to_string(), 0),
             );
-            return;
-        }
-    };
+        })
+        .ok()
+}
 
+fn run_configured_checks(
+    cli: &Cli,
+    root: &Path,
+    report: &mut Report,
+    progress: &Progress,
+    checks: Vec<checks::ExternalCheck>,
+) {
     let mut env = vec![
         ("CRUCIBLE_ROOT".to_string(), root.display().to_string()),
         (
@@ -4286,7 +4304,9 @@ mod tests {
     fn configured_steps(root: &Path) -> Vec<Step> {
         let cli = Cli::try_parse_from(["cargo-crucible", "--no-tests"]).expect("cli");
         let mut report = Report::new("cargo crucible");
-        run_configured_checks(&cli, root, &mut report, &Progress::disabled());
+        if let Some(checks) = configured_checks(root, &mut report, &Progress::disabled()) {
+            run_configured_checks(&cli, root, &mut report, &Progress::disabled(), checks);
+        }
         report.steps
     }
 
@@ -4774,6 +4794,25 @@ mod tests {
             assert_eq!("config", steps[0].name, "{working_dir}");
             assert_eq!(report::Outcome::Error, steps[0].outcome, "{working_dir}");
         }
+    }
+
+    #[test]
+    fn an_unreadable_configuration_refuses_the_run_before_its_tests() {
+        // Before D-059 the tests ran first and the `config` error came after.
+        let directory = pkgid_workspace("missing");
+        let cli = Cli::try_parse_from(["cargo-crucible"]).expect("cli");
+
+        let report = run_report(&cli, directory.path(), &Progress::disabled()).expect("report");
+
+        assert_eq!(
+            vec!["config"],
+            report
+                .steps
+                .iter()
+                .map(|step| step.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(2, report.exit_code());
     }
 
     #[test]
