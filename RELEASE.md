@@ -1,5 +1,45 @@
 # Crucible for Rust — Released
 
+## v0.1.8 — 2026-12-12
+
+Published on crates.io as `cargo-crucible` 0.1.8. GAPS.md has no item left.
+
+- `--path-coverage` measures paths, as PHP's does, on any toolchain (D-060). Each function is read
+  with `syn`, its paths counted Ball–Larus style over the syntax, and a recorder inserted at every
+  decision of a copy of the workspace under `target/crucible-paths/`; the copy's tests record each
+  call's route. The pilot crate's 16 hand-counted paths, 8 covered, measure 50.00% (8/16).
+- The coverage documents follow PHP Crucible's D-217 (D-056): a method is covered when every line
+  of it ran; CRAP and percentages print as PHP's report number (26.125 is 26.12 in Clover and
+  Crap4J alike); Crap4J's `<project/>` is empty.
+- A run that ran no test fails by default, as PHP's does (D-057);
+  `--no-fail-on-empty-test-suite` (alias `--do-not-fail-on-empty-test-suite`) passes it.
+  **This changes the default**: an empty run used to pass.
+- An unreadable configuration refuses the run before its tests (D-059): a manifest that does not
+  parse or an invalid check ends the run with the config step alone and exit 2, as in PHP.
+- A rustc without llvm-tools, as Homebrew's, gets the `llvm-cov` and `llvm-profdata` of its own
+  LLVM major version from the PATH, Homebrew's llvm, Debian's and Ubuntu's
+  `/usr/lib/llvm-<major>/bin` or Fedora's `/usr/lib64/llvm<major>/bin` (D-061); a variable the
+  user set is kept.
+- A test holds HELP.md's options table to the parser both ways (D-058); it found
+  `--coverage-condition`, `--assignee` and `--issue` undocumented, and they are documented.
+- D-025 takes no baseline, as PHP Crucible: a deliberate exception is marked beside its code, and
+  a Laravel rule is ignored by name, with the ignore counted.
+- DESIGN.md records D-055 for the condition coverage built with v0.1.7; GAPS.md carries PHP
+  Crucible's D-216 to D-219 in its own terms.
+
+## v0.1.7 — 2026-12-09
+
+Published on crates.io as `cargo-crucible` 0.1.7.
+
+- A rerun resumes an interrupted mutation run (D-052): when the workspace's Rust and Cargo files
+  and the `--changed` diff are unchanged, Crucible passes cargo-mutants' `--iterate`, keeps the
+  previous outcomes in the score and reports the same MSI over the whole set. If any source or
+  test changed, every mutant runs again.
+- `--coverage-condition` collects condition coverage where the toolchain has it (D-055): each
+  operand of `if a && b` is reported as a condition of its own.
+- On Windows, Clover's root and package matching, its file order and its source reads use the
+  path without its verbatim prefix and with one separator.
+
 ## v0.1.6 — 2026-12-08
 
 Published on crates.io as `cargo-crucible` 0.1.6.
