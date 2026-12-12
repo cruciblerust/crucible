@@ -1,3 +1,7 @@
 /target/
 **/*.rs.bk
 .crucible.cache/
+/.github/oracle/vendor/
+/.github/oracle/node_modules/
+/.github/oracle/composer.lock
+/.github/oracle/package-lock.json

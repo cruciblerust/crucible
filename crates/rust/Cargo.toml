@@ -1,0 +1,29 @@
+[package]
+name = "crucible-rust"
+description = "Crucible's Rust side: the loop around a Cargo project's tests, framework analysis and one report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+crucible-rules = { path = "../rules", version = "1.0.0" }
+crucible-events = { path = "../events", version = "1.0.0" }
+crucible-report = { path = "../report", version = "1.0.0" }
+anyhow.workspace = true
+cargo_metadata.workspace = true
+clap.workspace = true
+proc-macro2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+syn.workspace = true
+laravel-rust = { version = "0.2", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

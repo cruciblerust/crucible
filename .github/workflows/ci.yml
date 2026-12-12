@@ -1,8 +1,49 @@
 name: CI
 
+# The gate, run somewhere that is not the author's machine. One job per
+# question, each named for what it answers:
+#
+#   gate      fmt, clippy, cpd over the crates (0 clones), diff hygiene, and
+#             the run's own report in the job summary.
+#   php       every test, with the PHP side's `php` at each version it runs
+#             on: the floor (8.4), 8.5 and the newest (8.6), under Xdebug, so
+#             coverage is measured, not skipped (D-077). A claimed floor that
+#             only ever ran on a newer PHP is not a verified floor.
+#   pcov      every test under pcov alone, the second driver (D-069), on the
+#             floor and the newest.
+#   platform  every test on macOS and Windows.
+#   msrv      every test on Rust 1.99, the declared rust-version.
+#   golden    the Rust side's 42 golden runs against golden/rust/expected,
+#             with the tool versions they were recorded with (D-062).
+#   oracle    on 8.4, 8.5 and 8.6, the tests ignored without CRUCIBLE_ORACLE,
+#             against a project
+#             built from .github/oracle: the real Laravel and Hallmark,
+#             PHPStan, phpcpd-next, Playwright and Chromium, Vitest through
+#             vapor-chamber's vc-test. Run with --ignored, so an oracle that
+#             is missing fails the job instead of passing it unasked.
+#   package   cargo publish --workspace --dry-run: every crate packages and
+#             builds against the others as packaged.
+#
+# ---------------------------------------------------------------------
+# THIRD-PARTY ACTIONS — read before trusting this file
+#
+# `shivammathur/setup-php`, `dtolnay/rust-toolchain`, `Swatinem/rust-cache`
+# and `taiki-e/install-action` are not GitHub's and not this project's. They
+# run with full access to the runner. They are the ecosystems' standard, and
+# the mitigation that matters is applied: every action is pinned to a commit
+# SHA, never a tag. The comment beside each pin is the version it was, for
+# humans; the SHA is what runs. Re-pinning is a deliberate act: read the
+# diff between the two SHAs first, as for a dependency.
+#
+# This workflow holds no secrets and `permissions` is read-only, so the
+# blast radius of a compromised action is a poisoned build result, not an
+# exfiltration. That stops being true the moment a step with a token is
+# added here; release.yml's draft job is the one place with write access.
+# ---------------------------------------------------------------------
+
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -10,21 +51,32 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  check:
-    name: fmt, clippy and tests
+  gate:
+    name: fmt, clippy, cpd, diff hygiene and the run's own report
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.5'
+          coverage: xdebug
 
       - name: Format
         run: cargo fmt --all --check
@@ -32,50 +84,105 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Test
-        run: cargo test --workspace
+      - name: cpd over the crates finds no clone
+        run: |
+          cargo install cargo-cpd --version 0.1.0 --locked
+          cargo cpd crates
 
-  package:
-    name: package
+      # Conflict markers and whitespace errors in what this push or pull
+      # request changes; the base is the branch it started from.
+      - name: Diff hygiene
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base="$(git rev-list --max-parents=0 HEAD | tail -1)"
+          fi
+          git diff --check "$base" HEAD
+
+      # Crucible runs its own workspace and writes the report where the
+      # job's summary reads it.
+      - name: The workspace's own run, reported to the job summary
+        run: cargo run -q -p cargo-crucible -- crucible --format markdown > "$GITHUB_STEP_SUMMARY"
+
+  php:
+    name: tests, PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Package and dry-run the upload
-        run: cargo publish -p cargo-crucible --dry-run
-
-  nextest:
-    name: nextest executor
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: taiki-e/install-action@nextest
-
-      - name: Run through nextest
-        run: cargo run -p cargo-crucible -- --executor nextest --format agent
-
-  platform:
-    name: tests on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        php: ['8.4', '8.5', '8.6']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: xdebug
+
+      - name: The PHP the tests run
+        run: php --version
+
+      - name: Test
+        run: cargo test --workspace
+
+  pcov:
+    name: tests under pcov, PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.6']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: pcov
+
+      - name: pcov is the driver, and Xdebug is not loaded
+        run: |
+          php -r 'exit(function_exists("pcov\\start") && !extension_loaded("xdebug") ? 0 : 1);'
+
+      - name: Test
+        run: cargo test --workspace
+
+  platform:
+    name: tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.5'
+          coverage: xdebug
 
       - name: Test
         run: cargo test --workspace
@@ -84,11 +191,103 @@ jobs:
     name: MSRV (1.99)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@1.99
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.99'
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.5'
+          coverage: xdebug
 
       - name: Test
         run: cargo test --workspace
+
+  golden:
+    name: the Rust side's 42 golden runs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The versions golden/rust/expected was recorded with; whether another
+      # version changes the output is not known, so none is taken.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.100.1'
+          components: llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4,cargo-mutants@27.1.0
+
+      - name: cargo-cpd 0.1.0
+        run: cargo install cargo-cpd --version 0.1.0 --locked
+
+      - name: Build
+        run: cargo build --workspace
+
+      - name: The runs match golden/rust/expected byte for byte
+        run: |
+          golden/rust/run.sh "$PWD/target/debug/cargo-crucible" crucible "$RUNNER_TEMP/golden/out" "$RUNNER_TEMP/golden/work"
+          diff -r golden/rust/expected "$RUNNER_TEMP/golden/out"
+
+  oracle:
+    name: the oracle tests, refusing to skip, PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5', '8.6']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: xdebug
+          tools: composer:v2
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # vapor-chamber's peers (Vue and the rest) are its library's, not
+      # vc-test's, and its `prepare` builds that library: neither is needed.
+      - name: Build the oracle project
+        working-directory: .github/oracle
+        run: |
+          composer install --no-interaction --no-progress
+          npm install --no-audit --no-fund --legacy-peer-deps --ignore-scripts
+          npx playwright install --with-deps chromium
+
+      - name: The ignored tests, against the oracle
+        run: cargo test --workspace -- --ignored
+        env:
+          CRUCIBLE_ORACLE: ${{ github.workspace }}/.github/oracle
+
+  package:
+    name: every crate packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Package and dry-run the upload of all six
+        run: cargo publish --workspace --dry-run

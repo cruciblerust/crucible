@@ -1,0 +1,9 @@
+## exit 0
+## stdout
+crucible: cargo crucible
+executor: nextest
+
+PASS tests (passed, <t>, exit 0)
+
+result: status=passed steps=1 failed=0 errored=0 missing=0
+## stderr

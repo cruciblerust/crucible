@@ -1,0 +1,16 @@
+[package]
+name = "crucible-report"
+description = "Crucible's reports and readers, shared by its PHP and Rust sides: JUnit, SARIF, TeamCity, TestDox, Open Test Reporting, coverage formats and plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+crucible-events = { path = "../events", version = "1.0.0" }
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,4 @@
+## exit 0
+## stdout
+duplicate-command  two `#[command("name")]` functions with the same command name
+## stderr

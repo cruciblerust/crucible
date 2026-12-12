@@ -8,20 +8,20 @@ document.documentElement.classList.add('js');
 setTimeout(function () { document.body && document.body.classList.add('loaded'); }, 1500);
 </script>
 <meta name="color-scheme" content="light dark" />
-<title>Crucible — tests and framework analysis for Laravel for Rust</title>
+<title>Crucible — one test system for PHP and Rust</title>
 <meta name="author" content="Luciano Federico Pereira" />
-<meta name="description" content="An agent-first loop for Laravel for Rust: run the packages a change touches, add the in-process Laravel pass, and get one report. No external analysis tool is required for the default flow." />
+<meta name="description" content="One test system for PHP and Rust, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel and Laravel for Rust, one tool." />
 <link rel="canonical" href="https://cruciblerust.github.io/crucible/" />
 <meta name="robots" content="index, follow" />
 <meta property="og:type" content="website" />
-<meta property="og:site_name" content="Crucible for Laravel for Rust" />
+<meta property="og:site_name" content="Crucible" />
 <meta property="og:url" content="https://cruciblerust.github.io/crucible/" />
 <meta property="og:locale" content="en_US" />
-<meta property="og:title" content="Crucible — tests and framework analysis for Laravel for Rust" />
-<meta property="og:description" content="Run what changed, add the in-process Laravel pass, one report and one exit code. No external analysis tool is required for the default flow." />
+<meta property="og:title" content="Crucible — one test system for PHP and Rust" />
+<meta property="og:description" content="One test system for PHP and Rust, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel and Laravel for Rust, one tool." />
 <meta name="twitter:card" content="summary" />
-<meta name="twitter:title" content="Crucible — tests and framework analysis for Laravel for Rust" />
-<meta name="twitter:description" content="Run what changed, add the in-process Laravel pass, one report and one exit code. No external analysis tool is required for the default flow." />
+<meta name="twitter:title" content="Crucible — one test system for PHP and Rust" />
+<meta name="twitter:description" content="One test system for PHP and Rust, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel and Laravel for Rust, one tool." />
 <meta name="theme-color" content="#faf8f1" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)" />
 <link rel="icon" href="assets/crucible.svg" type="image/svg+xml" />
@@ -34,11 +34,11 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
   "@type": "SoftwareApplication",
   "name": "cargo-crucible",
   "url": "https://cruciblerust.github.io/crucible/",
-  "description": "An agent-first loop for Laravel for Rust: changed packages, an in-process framework pass, one report and one verdict.",
+  "description": "One test system for PHP and Rust: the tests a change reaches, the checks, one report and one verdict, for Laravel and Laravel for Rust.",
   "applicationCategory": "DeveloperApplication",
   "applicationSubCategory": "Testing",
   "operatingSystem": "Linux, macOS, Windows",
-  "softwareRequirements": "Rust 1.99 or newer, cargo, a Laravel for Rust project",
+  "softwareRequirements": "Rust 1.99 or newer and cargo; PHP 8.4, 8.5 or 8.6 for the PHP side",
   "license": "https://opensource.org/license/mit",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -75,12 +75,13 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
 
 <nav class="nav" aria-label="Primary">
   <div class="wrap">
-    <a class="brand notranslate" href="#top"><span class="logo"><svg class="logo-mark" aria-hidden="true"><use href="#icon-crucible"/></svg></span> Crucible <span class="badge">Rust</span></a>
+    <a class="brand notranslate" href="#top"><span class="logo"><svg class="logo-mark" aria-hidden="true"><use href="#icon-crucible"/></svg></span> Crucible <span class="badge">PHP · Rust</span></a>
     <div class="spacer"></div>
     <div class="links" id="nav-links">
       <a class="link" href="#compare">Why</a>
       <a class="link" href="#demo">Demo</a>
-      <a class="link" href="#adapters">Adapters</a>
+      <a class="link" href="#adapters">Rust</a>
+      <a class="link" href="#php">PHP</a>
       <a class="link" href="#use-cases">Use cases</a>
       <a class="link" href="#how">How it works</a>
       <a class="link" href="#quick-start">Quick start</a>
@@ -121,16 +122,18 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
     <div class="hero-inner">
       <div class="hero-text">
         <div class="logo"><svg class="logo-mark" aria-hidden="true"><use href="#icon-crucible"/></svg></div>
-        <h1 class="notranslate">Crucible <span class="accent">for Laravel</span></h1>
+        <h1 class="notranslate">Crucible <span class="accent">for PHP and Rust</span></h1>
         <p class="tagline">
-          An agent-first loop for Laravel for Rust. Crucible runs the packages a change touches,
-          adds the in-process Laravel pass, and answers with one report. Laravel for Rust's
-          <code class="inline">#[laravel::test]</code> stays the framework's.
+          One test system for PHP and Rust, written in Rust. <code class="inline">cargo crucible</code>
+          runs a Rust project's tests through Cargo; <code class="inline">cargo-crucible</code> in a PHP
+          project runs its tests with a runner of its own. One set of rules, one event stream, one
+          report and one exit code, for Laravel and Laravel for Rust alike.
         </p>
         <div class="badges notranslate">
-          <a class="badge" href="https://crates.io/crates/cargo-crucible">crates.io 0.1.6</a>
-          <span class="badge">Laravel for Rust</span>
+          <a class="badge" href="https://crates.io/crates/cargo-crucible">crates.io 1.0.0</a>
+          <span class="badge">Laravel · Laravel for Rust</span>
           <span class="badge">Rust 1.99+</span>
+          <span class="badge">PHP 8.4 – 8.6</span>
           <span class="badge">no external tools</span>
           <span class="badge">code: MIT</span>
         </div>
@@ -153,9 +156,10 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
     <div class="eyebrow reveal">The loop</div>
     <h2 class="reveal">The harness stays the project's</h2>
     <p class="section-lead reveal">
-      Cargo already compiles, discovers and runs the tests, and Laravel for Rust already ships
-      its own test shape. Crucible does not replace either. It adds the loop around them:
-      selection, checks, one report.
+      On the Rust side, Cargo already compiles, discovers and runs the tests, and Laravel for Rust
+      already ships its own test shape. Crucible does not replace either. It adds the loop around
+      them: selection, checks, one report. The same loop, and the same report, run a PHP project's
+      tests too.
     </p>
     <div class="table-scroll reveal">
       <table class="compare-table">
@@ -174,6 +178,7 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
           <tr><td>One report and one exit code for tests and checks</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-partial" data-label="cargo nextest">partial</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>Human, agent and JSON from one report</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-partial" data-label="cargo nextest">partial</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>No second test harness or shadowed macro</td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
+          <tr><td>Runs a PHP or Laravel suite into the same report and exit code</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-no" data-label="cargo nextest">✕</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>Laravel for Rust's <code class="inline">#[laravel::test]</code></td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-partial" data-label="Crucible">tests today; analyzer next</td></tr>
         </tbody>
       </table>
@@ -309,6 +314,64 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
   </div>
 </section>
 
+<section id="php">
+  <div class="wrap">
+    <div class="eyebrow reveal">The PHP side</div>
+    <h2 class="reveal">A PHP runner of its own</h2>
+    <p class="section-lead reveal">
+      <code class="inline">cargo-crucible</code> in a PHP project's root runs its tests with a PHP
+      runner built into the binary, run by the project's <code class="inline">php</code>, one process
+      per file. No PHPUnit or Pest is installed or called: a test written for Pest is read as Pest
+      means it, and the PHPUnit names Laravel's own code calls are answered only when the run
+      declares them.
+    </p>
+
+    <div class="variant reveal">
+      <div class="head">
+        <span class="name notranslate">.crucible.md</span>
+        <span class="desc">A test file is Markdown; its code is the <code class="inline">php</code> fences, and the prose around them says why.</span>
+      </div>
+      <div class="body">
+<pre class="notranslate"># Users
+
+```php
+it('creates a user', function () {
+    expect(User::create('ana')-&gt;name)-&gt;toBe('ana');
+});
+```</pre>
+      </div>
+    </div>
+
+    <div class="variant reveal">
+      <div class="head">
+        <span class="name notranslate">crucible.md</span>
+        <span class="desc">The root document declares the run in one <code class="inline">json</code> fence. Nothing is inferred from what the project installs; an unknown key refuses the run.</span>
+      </div>
+      <div class="body">
+<pre class="notranslate">```json
+{
+  "bootstrap": "vendor/autoload.php",
+  "declare": ["phpunit"],
+  "source": ["app"],
+  "coverage": {"Auth": {"path": "app/Auth", "min": 100}},
+  "checks": {"types": {"phpstan": "phpstan.neon"}}
+}
+```</pre>
+      </div>
+    </div>
+
+    <div class="variant reveal">
+      <div class="head">
+        <span class="name notranslate">one run</span>
+        <span class="desc">Selection by the class graph and the coverage map, Xdebug or pcov coverage judged against floors, browser tests through the project's Playwright, its Vitest, and declared checks (PHPStan, phpcpd, any command), in one report and one exit code.</span>
+      </div>
+      <div class="body">
+<pre class="notranslate">cargo-crucible --changed --coverage --format agent</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section id="use-cases">
   <div class="wrap wrap-wide">
     <div class="eyebrow reveal">Where it fits</div>
@@ -324,6 +387,18 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
         <div class="carousel-card">
           <div class="cc-eyebrow">Laravel for Rust apps</div>
           <p><code class="inline">#[laravel::test]</code> runs through <code class="inline">cargo test</code> today; the adapter adds the labels and the framework lifecycle next.</p>
+        </div>
+        <div class="carousel-card">
+          <div class="cc-eyebrow">PHP and Laravel apps</div>
+          <p><code class="inline">cargo-crucible</code> runs the suite with its own runner: the test files a change reaches, coverage floors, browser tests, Vitest and the checks, one report.</p>
+        </div>
+        <div class="carousel-card">
+          <div class="cc-eyebrow">Moving to Rust</div>
+          <p>Moving from Laravel to Laravel for Rust, the old suite and the new one run under one tool, one report, one history and one exit policy while the code moves.</p>
+        </div>
+        <div class="carousel-card">
+          <div class="cc-eyebrow">Systems in both</div>
+          <p>A system with PHP and Rust parts tests each with the same tool: <code class="inline">cargo crucible</code> for the Rust, <code class="inline">cargo-crucible</code> for the PHP, the same event stream and formats from both.</p>
         </div>
         <div class="carousel-card">
           <div class="cc-eyebrow">Rust workspaces</div>
@@ -363,7 +438,7 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
       <div class="step reveal" style="transition-delay:0s">
         <div class="step-number">1</div>
         <h3>Install</h3>
-        <p><code class="inline">cargo install cargo-crucible</code>, then run <code class="inline">cargo crucible</code>.</p>
+        <p><code class="inline">cargo install cargo-crucible</code>, then run <code class="inline">cargo crucible</code>, or <code class="inline">cargo-crucible</code> in a PHP project.</p>
       </div>
       <div class="step reveal" style="transition-delay:.07s">
         <div class="step-number">2</div>
@@ -385,16 +460,28 @@ fn squares(#[case] input: u32, #[case] expected: u32) {
       <strong>When it cannot tell, it runs more.</strong> A change outside every package —
       the workspace manifest, the lockfile — runs the whole workspace. No file is passed to
       <code class="inline">cargo test</code> as a name filter, because Cargo would silently
-      select nothing.
+      select nothing. The PHP side does the same: a change to <code class="inline">composer.json</code>,
+      the lockfile or the bootstrap runs every test file, and says why.
+    </div>
+    <div class="table-scroll reveal" style="margin-top:24px">
+      <table class="options-table">
+        <thead>
+          <tr><th>Command</th><th>Side</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>cargo crucible ...</code></td><td>Rust, always.</td></tr>
+          <tr><td><code>cargo-crucible ...</code></td><td>The project's: a root with <code>crucible.md</code> or <code>composer.json</code> is PHP, a root with only <code>Cargo.toml</code> is Rust, a root with neither is PHP. <code>--root DIR</code> names the root.</td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </section>
 
 <section id="quick-start">
   <div class="wrap">
-    <div class="eyebrow reveal">Three commands</div>
+    <div class="eyebrow reveal">One install</div>
     <h2 class="reveal">Quick start</h2>
-    <p class="section-lead reveal"><strong>Rust 1.99 or newer, Cargo, and a Laravel for Rust project.</strong> No external analysis tool is required for the default flow; git is needed only for <code class="inline">--changed</code>.</p>
+    <p class="section-lead reveal"><strong>Rust 1.99 or newer and Cargo.</strong> No external analysis tool is required for the default flow; git is needed only for <code class="inline">--changed</code>. For a Rust project:</p>
 <pre class="notranslate">cargo install cargo-crucible
 cargo crucible
 cargo crucible --changed --format agent
@@ -403,6 +490,14 @@ cargo crucible --executor nextest --retries 2 --shard 1/4
 cargo crucible --check laravel
 cargo crucible --doctor
 cargo crucible --watch --changed --format agent</pre>
+    <p class="section-lead reveal" style="margin-top:24px">
+      For a PHP project, <strong>PHP 8.4, 8.5 or 8.6</strong>; Xdebug or pcov for coverage. In its root:
+    </p>
+<pre class="notranslate">cargo-crucible
+cargo-crucible --changed --format agent
+cargo-crucible --coverage
+cargo-crucible --report junit=junit.xml --testdox
+cargo-crucible --root path/to/app --php php8.4</pre>
     <p class="section-lead reveal" style="margin-top:24px">
       From a clone:
     </p>
@@ -421,7 +516,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
   <div class="wrap wrap-wide">
     <div class="eyebrow reveal">Command line</div>
     <h2 class="reveal">Options</h2>
-    <p class="section-lead reveal">The whole surface today — <a href="docs.html#/HELP">every option</a> is in the docs.</p>
+    <p class="section-lead reveal">The main options of each side — <a href="docs.html#/HELP">every option</a> of both is in the docs. The Rust side:</p>
     <div class="table-scroll reveal">
       <table class="options-table">
         <thead>
@@ -444,6 +539,28 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
         </tbody>
       </table>
     </div>
+    <p class="section-lead reveal" style="margin-top:24px">The PHP side:</p>
+    <div class="table-scroll reveal">
+      <table class="options-table">
+        <thead>
+          <tr><th>Option</th><th>Meaning</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>--root</code></td><td>The project's root; the working directory by default.</td></tr>
+          <tr><td><code>--php</code></td><td>The <code>php</code> each test file runs in, for example <code>--php php8.4</code>.</td></tr>
+          <tr><td><code>--jobs</code></td><td>Test files at once; the machine's cores by default.</td></tr>
+          <tr><td><code>--filter</code></td><td>The tests whose id matches: a regular expression, else a case-insensitive part of the id.</td></tr>
+          <tr><td><code>--changed</code></td><td>The test files that reach what differs from <code>HEAD</code>, or a ref with <code>--changed=main</code>, through the class graph and the coverage map.</td></tr>
+          <tr><td><code>--related</code></td><td>The test files that reach the named file; repeatable.</td></tr>
+          <tr><td><code>--coverage</code></td><td>Lines per test with Xdebug or pcov, the published coverage formats, the declared floors judged.</td></tr>
+          <tr><td><code>--observe-types</code></td><td>Hold the source's phpdocs to what the tests passed and got back.</td></tr>
+          <tr><td><code>--format</code>, <code>--report</code></td><td>The same eight formats as the Rust side, on stdout or to a file.</td></tr>
+          <tr><td><code>--order-by</code></td><td><code>defects</code>, <code>duration</code>, <code>random</code> (with <code>--random-order-seed</code>) or <code>reverse</code>, over the files.</td></tr>
+          <tr><td><code>--teamcity</code>, <code>--testdox</code>, <code>--log-otr</code></td><td>The readers both sides share.</td></tr>
+          <tr><td><code>PATH</code></td><td>Test files or folders under the root; <code>tests</code> by default.</td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </section>
 
@@ -452,9 +569,10 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
     <div class="eyebrow reveal">Reports</div>
     <h2 class="reveal">The run is the report</h2>
     <p class="section-lead reveal">
-      One <code class="inline">Report</code> is rendered eight ways today: terminal, agent, JSON,
-      Markdown, JUnit, SARIF, NDJSON and PDF. They carry the same steps, outcomes, structured
-      findings and exit code.
+      One <code class="inline">Report</code> is rendered eight ways, on either side: terminal, agent,
+      JSON, Markdown, JUnit, SARIF, NDJSON and PDF. They carry the same steps, outcomes, structured
+      findings and exit code. TeamCity, testdox and the Open Test Reporting log read the same tests
+      on both sides.
     </p>
     <div class="table-scroll reveal">
       <table class="options-table">
@@ -464,7 +582,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
         <tbody>
           <tr><td><code>human</code></td><td>today</td><td>A person in a terminal: selection, steps, verdict.</td></tr>
           <tr><td><code>agent</code></td><td>today</td><td>An agent: one <code>STEP</code> line per step and one <code>SUMMARY</code>.</td></tr>
-          <tr><td><code>report.json</code></td><td>today</td><td>A tool or CI: <code>cargo crucible --format json &gt; report.json</code>.</td></tr>
+          <tr><td><code>report.json</code></td><td>today</td><td>A tool or CI: <code>cargo crucible --format json &gt; report.json</code>, or <code>cargo-crucible --format json</code> in a PHP project.</td></tr>
           <tr><td><code>report.md</code></td><td>today</td><td>A review or archive: <code>--format markdown</code>.</td></tr>
           <tr><td><code>junit.xml</code></td><td>today</td><td>CI test tabs and pull-request annotations: <code>--format junit</code>.</td></tr>
           <tr><td><code>report.sarif</code></td><td>today</td><td>Code scanning and code-scanning alerts: <code>--format sarif</code>.</td></tr>
@@ -522,7 +640,7 @@ a clone at src/cart.rs:41
 <section id="integrations">
   <div class="wrap">
     <div class="eyebrow reveal">Plugins</div>
-    <h2 class="reveal">Check plugins, not dependencies</h2>
+    <h2 class="reveal">Plugins, not dependencies</h2>
     <p class="section-lead reveal">
       A check can be any command. Declare it in Cargo metadata; Crucible runs it, reads the exit
       code or structured findings, and owns the verdict. This is the check-plugin surface: cpd is
@@ -536,6 +654,19 @@ changed = true
 timeout = 300</pre>
     <p class="section-lead reveal"><code class="inline">cpd</code> is not a dependency. Install it where you want the check:
     <code class="inline">cargo install cargo-cpd</code>.</p>
+    <p class="section-lead reveal">On the PHP side the root <code class="inline">crucible.md</code> declares the checks, each naming its tool:
+    a <code class="inline">command</code> whose exit code is the verdict, the project's <code class="inline">phpstan</code>, which must find
+    nothing, or <code class="inline">phpcpd</code>, which must find exactly the clones declared. They run before the tests.</p>
+<pre class="notranslate">"checks": {
+  "lint": {"command": ["npm", "run", "lint"], "timeout": 60},
+  "types": {"phpstan": "phpstan.neon"},
+  "clones": {"phpcpd": ["app"], "clones": 9}
+}</pre>
+    <p class="section-lead reveal">The other three kinds are processes too, on both sides: a <strong>report format</strong>
+    (<code class="inline">--report NAME=PATH</code>), a <strong>subscriber</strong> fed the event stream
+    (<code class="inline">--subscriber NAME</code>) and a <strong>progress view</strong>
+    (<code class="inline">--view NAME</code>). The Rust side reads them from Cargo metadata, the PHP side from the root
+    <code class="inline">crucible.md</code>'s <code class="inline">plugins</code>.</p>
     <div class="two-col">
       <div>
         <h3>The tool reports facts</h3>
@@ -562,6 +693,10 @@ timeout = 300</pre>
         <div><h3>One loop, not another harness</h3><p>Cargo still compiles and runs. Crucible adds selection, checks, one report and one exit code.</p></div>
       </div>
       <div class="feature reveal">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="8" height="14" rx="2" pathLength="1"/><rect x="13" y="5" width="8" height="14" rx="2" pathLength="1"/></svg>
+        <div><h3>One tool, two sides</h3><p>PHP and Rust share the rules, the event stream, the report formats, the readers, the plugins and the exit codes: one lib, so a run reads the same on either side.</p></div>
+      </div>
+      <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19 6 19 11C19 16 15.5 19.5 12 21 8.5 19.5 5 16 5 11L5 6Z" pathLength="1"/><path d="M9 12 11 14 15 9.5" pathLength="1"/></svg>
         <div><h3>Declared, never inferred</h3><p>No shadowed <code class="inline">#[test]</code>; no framework detected from a dependency. The adapter is a declared crate.</p></div>
       </div>
@@ -571,7 +706,7 @@ timeout = 300</pre>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11A8 8 0 1 0 18.5 16" pathLength="1"/><path d="M20 5v6h-6" pathLength="1"/></svg>
-        <div><h3>Run more, never less</h3><p>A workspace change runs the workspace. Package selection is the honest unit in 0.1.6.</p></div>
+        <div><h3>Run more, never less</h3><p>A workspace change runs the workspace; package selection is the honest unit on the Rust side. On the PHP side a test file runs when its class graph or its coverage reaches the change, and a deleted file or a change to <code class="inline">composer.json</code>, the lockfile or the bootstrap runs everything.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2" pathLength="1"/><path d="M11 18h2" pathLength="1"/></svg>
@@ -588,11 +723,19 @@ timeout = 300</pre>
 <section id="status">
   <div class="wrap">
     <div class="eyebrow reveal">Status</div>
-    <h2 class="reveal">A working prototype, honestly scoped</h2>
+    <h2 class="reveal">What 1.0 holds</h2>
     <div class="features" style="margin-top:24px">
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Works now</h3><p><code class="inline">0.1.6</code> is on crates.io. One package linked to <code class="inline">laravel-rust</code> 0.2, <code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--executor cargo</code> runs in the history, <code class="inline">--order-by</code> with a seeded random order, defects, duration and size, <code class="inline">--repeat</code>, <code class="inline">--profile</code>, test ids and <code class="inline">--run-test-id</code>, suites and groups, <code class="inline">--list-suites</code>, <code class="inline">--list-groups</code> and <code class="inline">--todos</code>, <code class="inline">--test-threads</code>/<code class="inline">--jobs</code>, <code class="inline">--exclude-filter</code>, <code class="inline">--check cpd,fmt,clippy,coverage,mutants,typecheck,laravel</code>, PHP Crucible's exit policy with <code class="inline">--stop-on-failure</code>, <code class="inline">--fail-on-empty-test-suite</code>, <code class="inline">--fail-on-flaky</code>, <code class="inline">--fail-on-skipped</code> and <code class="inline">--fail-on-all-issues</code>, the live event stream (<code class="inline">--log-events-json</code>), TeamCity, testdox and OTR output, <code class="inline">.crucible.md</code> tests and runners, coverage with <code class="inline">--min</code>, <code class="inline">--coverage-branch</code>, Clover, OpenClover, Crap4J, Cobertura, HTML, text, LCOV and PHPUnit XML reports, PHP's mutation score and <code class="inline">--changed</code> mutants, <code class="inline">--reproducible</code>, report, subscriber and view plugins, <code class="inline">--completion bash|zsh|fish</code>, <code class="inline">--init</code> and <code class="inline">manual</code>, a missing tool reported as missing, automatic doctests with nextest, checks configured in Cargo metadata with their own working directory, structured findings in every report, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, <code class="inline">--no-tests</code> analysis-only runs, a dependency-free live view, test map and POSIX/Windows fullscreen, watch keys, rule ignores, <code class="inline">--rules</code> and <code class="inline">--explain</code>, extra report files, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
+        <div><h3>The Rust side</h3><p>cargo-crucible 0.1.8's command line and output, byte for byte but for the version, held by 42 golden runs: <code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--executor cargo</code> runs in the history, <code class="inline">--order-by</code> with a seeded random order, defects, duration and size, <code class="inline">--repeat</code>, <code class="inline">--profile</code>, test ids and <code class="inline">--run-test-id</code>, suites and groups, <code class="inline">--list-suites</code>, <code class="inline">--list-groups</code> and <code class="inline">--todos</code>, <code class="inline">--test-threads</code>/<code class="inline">--jobs</code>, <code class="inline">--exclude-filter</code>, <code class="inline">--check cpd,fmt,clippy,coverage,mutants,typecheck,laravel</code>, PHP Crucible's exit policy with <code class="inline">--stop-on-failure</code>, <code class="inline">--fail-on-empty-test-suite</code>, <code class="inline">--fail-on-flaky</code>, <code class="inline">--fail-on-skipped</code> and <code class="inline">--fail-on-all-issues</code>, the live event stream (<code class="inline">--log-events-json</code>), TeamCity, testdox and OTR output, <code class="inline">.crucible.md</code> tests and runners, coverage with <code class="inline">--min</code>, <code class="inline">--coverage-branch</code>, Clover, OpenClover, Crap4J, Cobertura, HTML, text, LCOV and PHPUnit XML reports, PHP's mutation score and <code class="inline">--changed</code> mutants, <code class="inline">--reproducible</code>, report, subscriber and view plugins, <code class="inline">--completion bash|zsh|fish</code>, <code class="inline">--init</code> and <code class="inline">manual</code>, a missing tool reported as missing, automatic doctests with nextest, checks configured in Cargo metadata with their own working directory, structured findings in every report, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, <code class="inline">--no-tests</code> analysis-only runs, a dependency-free live view, test map and POSIX/Windows fullscreen, watch keys, rule ignores, <code class="inline">--rules</code> and <code class="inline">--explain</code>, extra report files, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
+      </div>
+      <div class="feature reveal">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
+        <div><h3>The PHP side</h3><p>Its own runner on PHP 8.4, 8.5 and 8.6: <code class="inline">.crucible.md</code> files, Crucible's API with Pest's meanings, steps, <code class="inline">alone()</code> and <code class="inline">eventually()</code>, the PHPUnit names when declared, the inline dialect, arch rules, <code class="inline">--filter</code>, <code class="inline">--changed</code> and <code class="inline">--related</code> through the class graph and the coverage map, <code class="inline">--coverage</code> with declared floors in PHP Crucible's cache formats, <code class="inline">--observe-types</code>, browser tests through Playwright, Vitest, declared checks, the shared reports, readers, orders and plugins.</p></div>
+      </div>
+      <div class="feature reveal">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
+        <div><h3>Stable in 1.x</h3><p>Each side's command line, the exit codes 0/1/2, the event stream (version 1), the eight report formats, the cache formats and the root <code class="inline">crucible.md</code> declarations. HELP.md's two options tables are held to the two parsers by tests.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>
@@ -611,7 +754,7 @@ timeout = 300</pre>
         <use href="#icon-crucible"/>
       </svg>
       <div>
-        <p class="support-lead">Crucible for Rust has <strong>zero donors</strong>. It is researched, written and maintained by one person, in spare time, and given away under MIT — like <a href="https://www.cruciblephp.com">Crucible PHP</a> and <a href="https://github.com/cruciblerust/cpd">cargo-cpd</a> before it.</p>
+        <p class="support-lead">Crucible has <strong>zero donors</strong>. It is researched, written and maintained by one person, in spare time, and given away under MIT — like <a href="https://www.cruciblephp.com">Crucible PHP</a> and <a href="https://github.com/cruciblerust/cpd">cargo-cpd</a> before it.</p>
         <p>If it saved you a run, found the package a change broke, or gave your agents one report instead of three — a donation pays for the next round of harness runs, the <code class="inline">crucible-laravel</code> adapter and test-level impact selection. Open Collective is best for companies: it issues invoices and keeps the budget public. A single donation tells me the work is worth continuing.</p>
         <div class="cta cta--left">
           <a class="btn btn--primary" href="https://opencollective.com/crucible-free-software"><svg class="btn-heart" aria-hidden="true"><use href="#icon-heart"/></svg>Donate on Open Collective</a>
@@ -664,7 +807,25 @@ timeout = 300</pre>
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-6">
           <span>Is it on crates.io?</span><span class="accordion-icon" aria-hidden="true">+</span>
         </button>
-        <div class="accordion-panel-wrap" id="faq-6"><div class="accordion-panel-inner"><p class="accordion-panel">Yes, <code class="inline">0.1.6</code>. Install with <code class="inline">cargo install cargo-crucible</code>, or from the Git repository.</p></div></div>
+        <div class="accordion-panel-wrap" id="faq-6"><div class="accordion-panel-inner"><p class="accordion-panel">Yes, <code class="inline">1.0.0</code>, with its five libs. Install with <code class="inline">cargo install cargo-crucible</code>, or from the Git repository.</p></div></div>
+      </div>
+      <div class="accordion-item">
+        <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-7">
+          <span>Does it run PHP tests?</span><span class="accordion-icon" aria-hidden="true">+</span>
+        </button>
+        <div class="accordion-panel-wrap" id="faq-7"><div class="accordion-panel-inner"><p class="accordion-panel">Yes. <code class="inline">cargo-crucible</code> in a PHP project's root runs its <code class="inline">.crucible.md</code> files with a PHP runner built into the binary, on PHP 8.4, 8.5 or 8.6. No PHPUnit or Pest is installed or called; a test written for Pest is read as Pest means it.</p></div></div>
+      </div>
+      <div class="accordion-item">
+        <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-8">
+          <span>Which side runs?</span><span class="accordion-icon" aria-hidden="true">+</span>
+        </button>
+        <div class="accordion-panel-wrap" id="faq-8"><div class="accordion-panel-inner"><p class="accordion-panel"><code class="inline">cargo crucible</code> is always the Rust side. The bare <code class="inline">cargo-crucible</code> reads its root: <code class="inline">crucible.md</code> or <code class="inline">composer.json</code> is PHP, only <code class="inline">Cargo.toml</code> is Rust. A project with both runs each by asking for it.</p></div></div>
+      </div>
+      <div class="accordion-item">
+        <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-9">
+          <span>Does it help move from Laravel to Laravel for Rust?</span><span class="accordion-icon" aria-hidden="true">+</span>
+        </button>
+        <div class="accordion-panel-wrap" id="faq-9"><div class="accordion-panel-inner"><p class="accordion-panel">That is one of its uses: the PHP suite and the Rust suite run under one tool, with the same rules, report formats, event stream and exit codes, so both can be read side by side while the code moves.</p></div></div>
       </div>
     </div>
   </div>

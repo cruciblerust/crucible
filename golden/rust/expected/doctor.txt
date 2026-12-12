@@ -1,0 +1,36 @@
+## exit 0
+## stdout
+crucible: cargo crucible --doctor
+
+PASS cargo (passed, <t>, exit 0)
+  cargo 1.100.1 (3acc79c0c 2026-11-05)
+
+PASS git (passed, <t>, exit 0)
+  git version 2.47.3
+
+PASS metadata (passed, <t>, exit 0)
+  1 package(s)
+
+PASS nextest (passed, <t>, exit 0)
+  cargo-nextest 0.9.152 (26ebeda79 2026-11-13)
+
+PASS cpd (passed, <t>, exit 0)
+  cargo cpd 0.1.0
+
+PASS fmt (passed, <t>, exit 0)
+  rustfmt 1.11.0-stable (20ddd01716 2026-11-25)
+
+PASS clippy (passed, <t>, exit 0)
+  clippy 0.1.100 (20ddd01716 2026-11-25)
+
+PASS llvm-cov (passed, <t>, exit 0)
+  cargo-llvm-cov 0.9.4
+
+PASS mutants (passed, <t>, exit 0)
+  cargo-mutants 27.1.0
+
+PASS laravel-rust (passed, <t>, exit 0)
+  linked: laravel::foundation::Application
+
+result: status=passed steps=10 failed=0 errored=0 missing=0
+## stderr

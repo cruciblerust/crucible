@@ -1,0 +1,4 @@
+## exit 0
+## stdout
+{"version":1,"tests":[{"id":"probe/lib::tests::adds","file":"src/lib.rs","name":"tests::adds","line":11},{"id":"probe/lib::tests::fails","file":"src/lib.rs","name":"tests::fails","line":16},{"id":"probe/lib::tests::later","file":"src/lib.rs","name":"tests::later","line":22}]}
+## stderr

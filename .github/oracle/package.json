@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "The oracle project ci.yml's oracle job builds: the real Playwright and Chromium for crates/cli/tests/browser.rs, and vapor-chamber's vc-test with Vitest for crates/cli/tests/vitest.rs.",
+  "devDependencies": {
+    "@vitest/coverage-v8": "5.1.2",
+    "happy-dom": "21.0.4",
+    "playwright": "1.66.0",
+    "vapor-chamber": "git+https://github.com/lucianofedericopereira/vapor-chamber.git#b587fbce35f058de8f701d45dd99cdc13eb2b3a3",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

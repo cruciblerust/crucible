@@ -1,0 +1,76 @@
+## exit 1
+## stdout
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "cargo-crucible",
+          "informationUri": "https://github.com/cruciblerust/crucible",
+          "rules": [
+            {
+              "id": "crucible/failed-step",
+              "name": "FailedStep",
+              "shortDescription": {
+                "text": "A Crucible step failed."
+              },
+              "helpUri": "https://github.com/cruciblerust/crucible"
+            },
+            {
+              "id": "crucible/error-step",
+              "name": "ErrorStep",
+              "shortDescription": {
+                "text": "A Crucible step could not run."
+              },
+              "helpUri": "https://github.com/cruciblerust/crucible"
+            },
+            {
+              "id": "crucible/missing-tool",
+              "name": "MissingTool",
+              "shortDescription": {
+                "text": "A tool a Crucible step needs is not installed."
+              },
+              "helpUri": "https://github.com/cruciblerust/crucible"
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "crucible/failed-step",
+          "level": "error",
+          "message": {
+            "text": "tests failed (exit 100): \n    failures:\n\n    failures:\n        tests::fails\n\n    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out\n\n  stderr ───\n\n    thread 'tests::fails' panicked at src/lib.rs:17:9:\n    assertion `left == right` failed\n      left: 2\n     right: 3\n    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n────────────\n     Summary 2 tests run: 1 passed, 1 failed, 1 skipped\n        FAIL probe tests::fails\nerror: test run failed"
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "tests",
+                  "kind": "test"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "step": "tests",
+            "outcome": "failed",
+            "exitCode": 100,
+            "detail": "\n    failures:\n\n    failures:\n        tests::fails\n\n    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out\n\n  stderr ───\n\n    thread 'tests::fails' panicked at src/lib.rs:17:9:\n    assertion `left == right` failed\n      left: 2\n     right: 3\n    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n────────────\n     Summary 2 tests run: 1 passed, 1 failed, 1 skipped\n        FAIL probe tests::fails\nerror: test run failed"
+          }
+        }
+      ],
+      "properties": {
+        "command": "cargo crucible",
+        "selection": null,
+        "executor": "nextest",
+        "changed": [],
+        "related": [],
+        "packages": [],
+        "summary": "status=failed steps=2 failed=1 errored=0 missing=0"
+      }
+    }
+  ]
+}## stderr

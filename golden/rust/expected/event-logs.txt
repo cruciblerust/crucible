@@ -1,0 +1,86 @@
+## exit 1
+## stdout
+crucible: cargo crucible
+executor: nextest
+
+FAIL tests (failed, <t>, exit 100)
+  
+      failures:
+  
+      failures:
+          tests::fails
+  
+      test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>
+  
+    stderr ───
+  
+      thread 'tests::fails' (<tid>) panicked at src/lib.rs:17:9:
+      assertion `left == right` failed
+        left: 2
+       right: 3
+      note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  ────────────
+          FAIL [<t>] (2/2) probe tests::fails
+  error: test run failed
+
+PASS doctests (passed, <t>, exit 0)
+
+result: status=failed steps=2 failed=1 errored=0 missing=0
+## stderr
+## file ./e.ndjson
+{"ver":1,"event":"run:start","ts":"<ts>","seq":1,"crucible":"1.0.0"}
+{"ver":1,"event":"test:finish","ts":"<ts>","seq":2,"id":"tests::adds","outcome":"pass"}
+{"ver":1,"event":"test:finish","ts":"<ts>","seq":3,"id":"tests::fails","outcome":"fail"}
+{"ver":1,"event":"step:finish","ts":"<ts>","seq":4,"name":"tests","outcome":"fail","duration":<t>,"reason":"\n    failures:\n\n    failures:\n        tests::fails\n\n    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>\n\n  stderr ───\n\n    thread 'tests::fails' (<tid>) panicked at src/lib.rs:17:9:\n    assertion `left == right` failed\n      left: 2\n     right: 3\n    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n────────────\n     Summary [<t>] 2 tests run: 1 passed, 1 failed, 1 skipped\n        FAIL [<t>] (2/2) probe tests::fails\nerror: test run failed"}
+{"ver":1,"event":"step:finish","ts":"<ts>","seq":5,"name":"doctests","outcome":"pass","duration":<t>}
+{"ver":1,"event":"run:finish","ts":"<ts>","seq":6,"duration":<t>,"counts":{"pass":1,"fail":1,"skip":0}}
+## file ./e.txt
+1 run:start
+2 test:finish
+3 test:finish
+4 step:finish
+5 step:finish
+6 run:finish
+## file ./e-verbose.txt
+1 run:start crucible=1.0.0
+2 test:finish id=tests::adds outcome=pass
+3 test:finish id=tests::fails outcome=fail
+4 step:finish name=tests outcome=fail duration=<t> reason=
+    failures:
+
+    failures:
+        tests::fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>
+
+  stderr ───
+
+    thread 'tests::fails' (<tid>) panicked at src/lib.rs:17:9:
+    assertion `left == right` failed
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+        FAIL [<t>] (2/2) probe tests::fails
+error: test run failed
+5 step:finish name=doctests outcome=pass duration=<t>
+6 run:finish duration=<t> counts=[3]
+## file ./otr.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<e:events xmlns="https://schemas.opentest4j.org/reporting/core/0.2.0" xmlns:e="https://schemas.opentest4j.org/reporting/events/0.2.0">
+  <infrastructure>
+    <hostName><host></hostName>
+    <operatingSystem>Linux</operatingSystem>
+  </infrastructure>
+  <!-- crucible 1.0.0, run started <ts> -->
+  <e:started id="1" name="tests::adds" time="<ts>"/>
+  <e:finished id="1" time="<ts>">
+    <result status="SUCCESSFUL"></result>
+  </e:finished>
+  <e:started id="2" name="tests::fails" time="<ts>"/>
+  <e:finished id="2" time="<ts>">
+    <result status="FAILED"></result>
+  </e:finished>
+</e:events>

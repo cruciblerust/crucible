@@ -1,4 +1,4 @@
-# Crucible for Rust — Design Record
+# Crucible — Design Record
 
 > One decision per entry, written before the code. The PHP Crucible's method
 > applies unchanged: orchestrate the real thing, never reimplement it; declare a
@@ -287,7 +287,7 @@ interchange vocabulary.
 
 ### D-020: one published package, and it depends on the framework
 
-`cargo-crucible` is the one published crate. The former `crucible-core` crate was merged into
+`cargo-crucible` is the one published crate. The former `crucible-rules` crate was merged into
 it, so a package has no path dependency on an unpublished crate. The package depends directly on
 `laravel-rust` 0.2, which is the framework the product targets and the manifest fact the list
 checks. That raises the MSRV to 1.99; the core no longer pretends to be framework-agnostic.
@@ -1451,3 +1451,274 @@ command already names `llvm-tools-preview`, so it is not searched for.
   set: `lines 84.84% (28/33), paths 50.00% (8/16)`, where the same run failed before.
   `llvm_tools_are_looked_for_where_macos_and_linux_put_them` holds the search order. No Linux
   machine was at hand: the Linux directories are held by that test only, not by a run.
+
+### D-062: one tool for PHP and Rust, six crates over one lib
+
+Crucible 1.0 runs a PHP project's tests and a Rust project's tests with one binary. The PHP
+side ships its own PHP runner, built in, with no PHP Crucible, PHPUnit or Pest underneath (D-064);
+the Rust side is cargo-crucible 0.1.8, taken in as it was. What is not a language's is one lib
+both sides call, so a rule, an event, a report format or a plugin is written once and means the
+same on either side.
+
+| Crate | Job |
+|---|---|
+| `crucible-rules` | The rules, data only, from `rules.json` built in: outcomes, history, orders, sizes, exit codes, the event envelope |
+| `crucible-events` | The live event stream, one JSON object per line, written and read |
+| `crucible-report` | The run report and its formats; TeamCity, testdox and the Open Test Reporting log; the process plugins; the Clover, OpenClover, Crap4J and coverage XML documents, fed a language's structure |
+| `crucible-php` | The PHP side: the runner, built in, and the discovery of `.crucible.md` files |
+| `crucible-rust` | The Rust side: cargo, nextest, llvm-cov, cargo-mutants, `syn`, the Laravel for Rust pass |
+| `cargo-crucible` | The command (D-063) and the PHP side's run around the runner |
+
+Nothing moved into the lib that changes either side. The Rust side was held to cargo-crucible
+0.1.8 after every step by 42 golden runs (`golden/rust`): a probe project run once per option,
+each run's exit code, stdout, stderr and every file it writes, masked only for what differs
+between two runs of one binary (durations, process and thread ids, timestamps, the work folder).
+Two runs of 0.1.8 are identical; every step's run was identical to them. At 1.0.0 the expected
+files were recorded again, and their diff was the version string alone: `0.1.8` became `1.0.0`
+in 6 lines of 4 runs: the event stream's `run:start` (in `event-logs`, `repeat` and
+`subscriber`), the verbose event log's first line, the Open Test Reporting log's comment and the
+coverage XML's `build`. Two masks were added for CI, whose runner is another machine in
+another folder: the OTR log's `hostName`, and the run of `../` llvm-cov's HTML writes to climb
+from the work folder to the root, as deep as that folder is. The same run in folders of two
+depths then writes the same bytes.
+
+What stays a side's: the Rust side's test catalog, cargo and nextest, package selection from git
+and `cargo metadata`, coverage through llvm-cov, mutation through cargo-mutants, path coverage, the
+Laravel for Rust pass, `--doctor`, `--init`, `--watch` and the live views; the PHP side's runner,
+its class-graph selection, Xdebug or pcov coverage, the browser and Vitest tiers and its checks.
+`cargo cpd` over the crates finds 0 clones.
+
+Supersedes D-020's "one published package": `cargo-crucible` is still the one you install, and it
+depends on the five libs, published beside it.
+
+### D-063: one command, `cargo-crucible`; the project names the side
+
+One binary, `cargo-crucible`, so `cargo crucible` keeps working as it did on 0.1.8.
+
+- `cargo crucible ...` is always the Rust side. Cargo runs it as `cargo-crucible crucible ...`,
+  and the `crucible` argument says so.
+- The bare `cargo-crucible ...` reads its project, the root the PHP side takes (`--root DIR`, else
+  the working directory): a root `crucible.md` or `composer.json` is PHP's; a root with only a
+  `Cargo.toml` is Rust's; a root with neither is PHP's.
+
+A project holding both, a Rust tool shipped with a Composer package or a PHP application being
+moved to Rust, runs each side by asking for it: `cargo crucible` for the Rust tests,
+`cargo-crucible` (or `cargo-crucible --root app`) for the PHP ones. Both write the same event
+stream, the same report formats and the same exit codes (D-075), so one CI job can run both and
+read them the same way.
+
+Rejected: a second name for the PHP side. Two names would be two tools to install, document and
+keep in step; the project already says which side it is.
+
+### D-064: the PHP side runs its own runner, and a test speaks Crucible
+
+The PHP side ships its PHP runner inside the binary, written out to a temporary folder by its
+fingerprint and run by the project's `php` (`--php BIN`), one process per test file, `--jobs` at
+once, the largest files first. No PHP Crucible, PHPUnit or Pest is installed or called.
+
+A test file is Markdown, `*.crucible.md`, its code the `php` fences; prose runs as blank lines,
+so an error's line number is the Markdown's. A folder's `crucible.md` is its scope, read before
+every test file beneath it. The API is Crucible's: `it`, `test`, `describe`, `beforeEach`,
+`afterEach`, `beforeAll`, `afterAll`, `uses`, `pest`, `dataset`, `expect`, `arch`, `alone`, and
+after a test `->with()`, `->throws()`, `->skip()`, `->group()`, `->depends()`. A test written for
+Pest is read as Pest means it; a new feature takes Crucible's shape, and is judged by Crucible's
+promises, never by what PHPUnit or Pest do.
+
+What a test ends as is the rules' (`crucible-rules`): pass, fail, error, skip, risky. A test that
+returned without asserting is risky. Measured on a Laravel application's suite of 113 files and
+2,261 tests: every one passes on the PHP side, as on PHP Crucible.
+
+### D-065: the PHPUnit names exist only when the run declares them
+
+Laravel's TestCase extends `PHPUnit\Framework\TestCase`, and Laravel and the packages a project
+installs assert through `PHPUnit\Framework\Assert` and subclass its `Constraint`: code the project
+cannot edit. A run that declares `phpunit` gets the runner's own classes under those names, aliased
+before the bootstrap: `TestCase`, `Assert`, `AssertionFailedError`, `ExpectationFailedException`,
+`Exception`, `Constraint\Constraint`, `Constraint\LogicalNot`, and for Laravel's ArraySubset
+`SebastianBergmann\Comparator\ComparisonFailure` and `SebastianBergmann\Exporter\Exporter`. Their
+signatures are those of the PHPUnit version Laravel names, and they hold what those callers call
+and no more.
+
+- A declaration is the run's, never inferred from what the project installs.
+- Undeclared, no name is aliased, and an error that missed one says which declaration answers it.
+- A name already loaded before the aliases refuses the run, so no process answers half of them.
+
+They are no way to write a test; they shrink as a project stops calling them. `crates/php/tests/
+oracle.rs` holds them to the real Laravel and its packages, ignored by name without the oracle.
+
+### D-066: the root `crucible.md` declares the run
+
+The project's root `crucible.md` holds the run's declarations: one `json` fence, the prose around
+it saying why. Nothing is inferred from what the project installs: without the document, or
+without the fence, a run declares nothing. The run's first line and its `run:start` event say what
+it declared.
+
+The keys: `bootstrap`, `declare`, `source`, `ini`, `environment`, `coverage`, `checks`, `impact`,
+`vitest`, `browser`, `plugins`. A key the PHP side does not know, a second fence, or a bootstrap
+that is not there refuses the run, so a misspelled declaration never passes as none.
+
+### D-067: the browser tier drives the project's own Playwright
+
+A browser test drives Chromium through the project's Playwright, `playwright run-driver` from its
+`node_modules`, over the driver's stdio channel, with a client of Crucible's own and no Rust
+Playwright crate. The binary owns the address the pages load from and forwards each page request
+to the runner of the test that opened it, which answers it with the declared handler in the test's
+own process, where its routes and fakes live.
+
+One driver and one Chromium serve the run, started at the first visit. Each file has its own
+address on 127.0.0.1 and a browser context per visit, closed when its test ends; a failing test's
+last page is saved under `tests/Browser/Screenshots` first. The `Page` the runner gives a test is a
+thin forwarder: the waiting and settling, Crucible's selector grammar, the 5 s wait budget and the
+quiet-network wait are the binary's. On the Laravel application of D-064, 40 browser files, 230
+tests pass in 51.90 s with its 12 checks; PHP Crucible with `--parallel 4` took 58.92 s.
+
+### D-068: a test states what it waits for
+
+- A heading that starts with `Step` makes a step of the tests under it. Its tests run once every
+  test of the step above passed; otherwise they are skipped, naming that step. Steps share what
+  they make through the file's one scope.
+- `alone()` makes a file run while no other file runs: the runner asks the binary
+  (`suite:alone`) and waits.
+- `expect(fn () => ...)->eventually(seconds)->matcher(...)` asks the matcher again, reading the
+  closure anew, until it holds or the time runs out, then fails with the last answer; the wait
+  between tries grows from 1 ms to 100 ms.
+- `eventually(seconds, changes: $path)` sleeps until the path changes: the runner asks the binary
+  (`test:watch`, `test:wait`), which watches the path and its folder with kqueue on macOS and
+  inotify on Linux. Elsewhere, or with no binary to answer, the runner waits on its own clock.
+  Measured: a record renamed in after 300 ms is seen in 3 tries, 358 ms; on the clock, 10 tries,
+  384 ms.
+
+### D-069: selection, coverage and the cache are PHP's D-036 and D-041, in the published formats
+
+`--filter`, `--changed[=REF]`, `--related FILE` and `--coverage` read as PHP Crucible's manual
+reads them. A test file runs when what it reaches holds a change: the files its class names lead
+to through Composer's loaders (`runner/impact.php`), and the files a coverage run saw its tests
+execute. A deleted file, `composer.json`, `composer.lock`, the root `crucible.md`, the bootstrap or
+a declared `environment` file runs everything, and the run says why; a declared `impact` rule maps
+a folder the graph cannot see (stylesheets, components) to the tests it selects; any other change
+no graph reaches is named and selects nothing.
+
+`--coverage` opens one Xdebug or pcov window per test and writes `coverage-lines.json` and
+`coverage-map.json` (PHP's `spec/cache-formats.md`, version 2), the map a union, so a filtered run
+never shrinks it. A score is floored at two places; a declared target under its floor fails the
+run; a runner that leaves no coverage fails it. The line Xdebug reports past a file's last line is
+not counted (PHP's D-223).
+
+What the PHP side keeps lives under `.crucible.cache`, PHP Crucible's folder, in its published
+formats, with `manifest.json` naming the writer. A manifest another writer left removes what it
+lists before the run reads any of it, and the run says so, so the two tools can take turns in one
+project without either trusting the other's artifacts. `results.json`, the result cache, is kept
+in the rules' words, outside the manifest.
+
+### D-070: the JavaScript tier is the project's Vitest, folded into the run
+
+PHP's D-079, D-080 and D-125. A root `crucible.md` that declares `vitest` runs the project's
+`node_modules/.bin/vitest`, or the `binary` named, a runner that speaks its command line, with
+`run --reporter=json`; each result is a test of the run, `<file>::<full name>`, sharing the report
+and the exit code with the PHP tests. `--filter` reaches it as `--testNamePattern`; `--changed`
+and `--related` hand the changed modules to `vitest related`, and a deletion or a change to what
+configures the suite runs it whole. A Vitest that cannot start, writes no report, or exits
+non-zero with no failing test is a test that did not pass.
+
+### D-071: the checks a run declares run before its tests
+
+PHP's D-072, D-078 and D-204. The root `crucible.md` declares checks by name, each naming its
+tool: `command` (exit 0 passes; an optional `timeout` kills it and errors), `phpstan` (the
+project's PHPStan with that configuration must find nothing), `phpcpd` (the project's phpcpd-next
+over the paths must find exactly `clones`, so a clone removed is noticed as one added is). They run
+at once, before the tests, in every run; their `check:finish` events lead the stream; one that does
+not pass fails the run. A check never judges itself: it presents facts, and Crucible holds them to
+the one requirement its tool has.
+
+### D-072: `--observe-types` holds the phpdocs to what the tests passed
+
+PHP's D-163. Each runner loads the declared source with probes in it and writes what each function
+was called with and returned; the run merges them into `observed-types.json` (version 1) and fails
+on a phpdoc a call contradicts, naming the value. The phpdoc types are read with `toMatchShape`'s
+grammar, widened to PHPStan's (`&`, `T[]`, `class-string<T>`, `iterable<…>`). On the Laravel
+application of D-064 it read 1,161 functions and found four contradictions, all real.
+
+### D-073: the inline dialect
+
+PHP's D-014 and D-035. A `.php` file under a declared `source` folder that carries `#[Check` or a
+`@crucible` line is a test file: each documented function or method is one test, its checks or
+doctests the rows, with PHP Crucible's ids. As in PHP Crucible, an enum's are not read.
+
+### D-074: a project's own matchers
+
+`expect()->extend(name, fn)` adds a matcher, `$this` the expectation inside it; `not` refuses to
+turn an extended matcher around, so its opposite is a matcher of its own. A project's scope
+`crucible.md` is where its matchers live, read by every test beneath it. `->json()` after
+`expect()` is Pest's own: the value is a JSON string, and what it decodes to is expected next.
+
+### D-075: what both sides share, and how each speaks it
+
+- **The rules** (`crucible-rules`): outcomes and their severities, the history (8 runs kept, each
+  older one worth half), the orders (`default`, `defects`, `duration`, `random`, `reverse`,
+  `size`), sizes and the exit codes 0, 1 and 2.
+- **The event stream** (`crucible-events`): version 1, the envelope `ver`, `event`, `ts`, `seq`;
+  `ts` RFC 3339 with microseconds.
+- **The report** (`crucible-report`): `human`, `agent`, `json`, `markdown`, `junit`, `sarif`,
+  `ndjson`, `pdf`, each check a step and the tests one; the report names its tool, and both sides
+  name the published one, `cargo-crucible`, with this repository's address.
+- **The readers**: TeamCity, testdox (text, HTML, summary) and the Open Test Reporting log.
+- **The plugins**: report formats, subscribers and progress views as processes; the Rust side
+  reads them from Cargo metadata, the PHP side from the root `crucible.md`'s `plugins`.
+- **The history**: one store, in each side's words. The Rust side keeps
+  `target/crucible/history.json`; the PHP side `.crucible.cache/results.json`.
+
+The PHP side's `--order-by` takes the orders over its files, and refuses `size`, which PHP tests
+do not declare.
+
+### D-076: an Xdebug loaded in another mode is switched to coverage
+
+The PHP side asks `php` for a coverage driver in order: one it loads already in coverage mode;
+then coverage mode for an Xdebug its php.ini loads in another mode (`develop`, `debug`); then
+Xdebug loaded by name, then pcov by name. Before 1.0 the second candidate was missing, so an
+Xdebug already loaded in `develop` mode was loaded a second time by name, and every runner printed
+`Cannot load Xdebug - it was already loaded`. Measured on PHP 8.5.13 with Xdebug 3.5.3 in
+`develop` mode: `-d xdebug.mode=coverage` alone gives coverage, with no warning.
+
+### D-077: the PHP side runs on PHP 8.4, 8.5 and 8.6
+
+The floor is PHP 8.4 and the newest is 8.6, the three versions measured. PHP 8.3 is not one:
+the packages a PHP project tests with have left it. phpcpd-next requires PHP 8.4 or newer in every
+release, and Composer resolves Laravel 13.46.0 to Symfony 8.2, which needs 8.4.1, unless told the platform
+is 8.3. A floor that needs half the tools held back is not a floor worth claiming.
+
+The floor is said, not found: before any test file runs, the PHP side asks the `php` it was given
+for `PHP_VERSION_ID`, and a PHP older than 8.4 refuses the run with exit 2 and its version:
+`the PHP side runs on PHP 8.4 or newer, and php8.3 is PHP 8.3.37`. A run with only Vitest tests
+asks nothing of PHP. The floor is one constant, `crucible_php::PHP_FLOOR`.
+
+Measured 2026-12-12, with the PHP side's `php` the version under test, the whole workspace's 415
+tests and the 4 oracle tests:
+
+| PHP | Coverage driver | Tests | Oracle |
+|---|---|---|---|
+| 8.4.28 | Xdebug 3.5.3, loaded in `develop` mode (D-076 switches it) | 415 pass | 4 pass |
+| 8.4.28 | pcov 1.0.12 | 415 pass | |
+| 8.5.13 | Xdebug 3.5.3 | 415 pass | 4 pass |
+| 8.6.0 | Xdebug 3.6.0alpha1 | 415 pass | 4 pass |
+| 8.6.0 | pcov 1.0.12 | 415 pass | |
+
+CI runs the tests on 8.4, 8.5 and 8.6 with Xdebug, on 8.4 and 8.6 with pcov, and the oracle tests
+on all three.
+
+Rust 1.99.1, the declared `rust-version`, builds the workspace and passes its tests.
+
+### D-078: 1.0.0 on every crate
+
+Every crate carries the workspace's version, 1.0.0, and the Rust side's reports and events carry
+it as they carried 0.1.8 (D-062). A lib crate depends on another by path and version, so each one
+publishes. `cargo publish --workspace --dry-run` packages and verifies all six, each against the
+others as packaged. On crates.io, checked 2026-12-12, `crucible-core` belongs to another project,
+so the rules crate is `crucible-rules`; `crucible-events`, `crucible-report`, `crucible-php` and
+`crucible-rust` were free, and `cargo-crucible` is this repository's.
+
+### D-079: the documents are held to the code
+
+D-058 holds HELP.md's `## Options` table, the Rust side's, to its parser both ways. The PHP side's
+options are a table of their own, `## PHP options`, held the same way to the PHP side's parser and
+its usage line. `crucible-rust` keeps its own copy of MANUAL.md, since `manual` prints it and a
+published crate can include only its own files; a test holds that copy equal to the root's.

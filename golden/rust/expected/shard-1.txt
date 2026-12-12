@@ -1,0 +1,14 @@
+## exit 1
+## stdout
+crucible: cargo crucible
+executor: nextest (shard=1/2)
+
+PASS tests (passed, <t>, exit 0)
+
+PASS doctests (passed, <t>, exit 0)
+
+FAIL empty-test-suite (failed, <t>, exit n/a)
+  the run ran no test; --no-fail-on-empty-test-suite passes it
+
+result: status=failed steps=3 failed=1 errored=0 missing=0
+## stderr

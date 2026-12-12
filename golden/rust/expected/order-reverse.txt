@@ -1,0 +1,30 @@
+## exit 1
+## stdout
+crucible: cargo crucible
+executor: crucible (order=reverse)
+
+FAIL tests (failed, <t>, exit 101)
+  ---- tests::fails stdout ----
+  
+  thread 'tests::fails' (<tid>) panicked at src/lib.rs:17:9:
+  assertion `left == right` failed
+    left: 2
+   right: 3
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  
+  failures:
+      tests::fails
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>
+  
+  
+  running 1 test
+  test tests::adds ... ok
+  
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>
+
+PASS doctests (passed, <t>, exit 0)
+
+result: status=failed steps=2 failed=1 errored=0 missing=0
+## stderr

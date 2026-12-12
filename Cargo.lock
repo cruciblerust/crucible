@@ -350,17 +350,14 @@ dependencies = [
 
 [[package]]
 name = "cargo-crucible"
-version = "0.1.8"
+version = "1.0.0"
 dependencies = [
- "anyhow",
- "cargo_metadata",
- "clap",
- "laravel-rust",
- "libc",
- "proc-macro2",
- "serde",
+ "crucible-events",
+ "crucible-php",
+ "crucible-report",
+ "crucible-rules",
+ "crucible-rust",
  "serde_json",
- "syn 2.0.119",
  "tempfile",
 ]
 
@@ -633,6 +630,59 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "acdd7c62a3665c7f6830a51635d9ac9b23ed385797f70a83bb8bafe9c572ab2b"
 dependencies = [
  "winapi",
+]
+
+[[package]]
+name = "crucible-events"
+version = "1.0.0"
+dependencies = [
+ "crucible-rules",
+ "serde_json",
+]
+
+[[package]]
+name = "crucible-php"
+version = "1.0.0"
+dependencies = [
+ "crucible-events",
+ "crucible-rules",
+]
+
+[[package]]
+name = "crucible-report"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "crucible-events",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "crucible-rules"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "crucible-rust"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "cargo_metadata",
+ "clap",
+ "crucible-events",
+ "crucible-report",
+ "crucible-rules",
+ "laravel-rust",
+ "libc",
+ "proc-macro2",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
 ]
 
 [[package]]

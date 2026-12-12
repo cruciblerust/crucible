@@ -1,0 +1,803 @@
+//! The runner run by the project's `php` on the fixture suite: every test's
+//! id and outcome, and the stream around them.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use crucible_events::Frame;
+use crucible_php::{Asked, Declarations, Runner, discover};
+
+const RUNNER: &str = "tests/Unit/Runner.crucible.md";
+const PHPUNIT: &str = "tests/Unit/PhpUnit.crucible.md";
+const STEPS: &str = "tests/Unit/Steps.crucible.md";
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture")
+}
+
+/// A folder of the test's own, empty.
+fn scratch(test: &str) -> PathBuf {
+    let base = std::env::temp_dir().join(format!("crucible-php-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    base
+}
+
+/// The runner on `file` under `root`, installed in a folder of the test's own.
+fn output(test: &str, root: &Path, declared: &[&str], source: &[&str], file: &str) -> Output {
+    asked_output(test, root, declared, source, &Asked::default(), file)
+}
+
+fn asked_output(
+    test: &str,
+    root: &Path,
+    declared: &[&str],
+    source: &[&str],
+    asked: &Asked,
+    file: &str,
+) -> Output {
+    let base = scratch(test);
+    let runner = Runner::install(&base).unwrap();
+    let output = runner
+        .command(
+            "php",
+            root,
+            None,
+            &Declarations {
+                names: declared,
+                source,
+                ini: &[],
+                browser: None,
+            },
+            asked,
+            file,
+        )
+        .output()
+        .expect("php runs: the runner needs it on PATH");
+    std::fs::remove_dir_all(&base).unwrap();
+    output
+}
+
+/// The fixture file run with `--filter` `pattern`.
+fn filtered(test: &str, pattern: &str, file: &str) -> Vec<Frame> {
+    let asked = Asked {
+        filter: Some(pattern),
+        ..Asked::default()
+    };
+    frames(&asked_output(test, &fixture(), &[], &["src"], &asked, file))
+}
+
+fn left_out(frames: &[Frame]) -> u64 {
+    let finish = frames
+        .iter()
+        .find(|frame| frame.event == "suite:finish")
+        .expect("the suite finished");
+    finish.payload["left_out"]
+        .as_u64()
+        .expect("left_out is a count")
+}
+
+#[test]
+fn a_filter_runs_the_tests_whose_id_holds_the_text_in_any_case() {
+    let frames = filtered("filter-text", "ASKS each", RUNNER);
+    assert_eq!(
+        table(&[("it asks each item", "pass")]),
+        finished(&frames, RUNNER, "outcome")
+    );
+    // Every other test and row of the file.
+    assert_eq!(57, left_out(&frames));
+}
+
+#[test]
+fn a_filter_that_parses_as_a_pattern_is_one() {
+    let frames = filtered(
+        "filter-pattern",
+        "/reads (named rows|a list)#(one|0)$/",
+        RUNNER,
+    );
+    assert_eq!(
+        table(&[
+            ("it reads named rows#one", "pass"),
+            ("it reads a list#0", "pass")
+        ]),
+        finished(&frames, RUNNER, "outcome")
+    );
+}
+
+#[test]
+fn a_star_stands_for_any_run_of_characters_and_the_rest_is_text() {
+    let frames = filtered("filter-star", "it fails a shape*(it|missing)", RUNNER);
+    assert_eq!(table(&[]), finished(&frames, RUNNER, "outcome"));
+    let frames = filtered("filter-star-hit", "fails a shape*names", RUNNER);
+    assert_eq!(
+        table(&[("it fails a shape missing a key it names", "fail")]),
+        finished(&frames, RUNNER, "outcome")
+    );
+}
+
+#[test]
+fn a_test_whose_dependency_the_filter_left_out_is_skipped_and_says_so() {
+    let frames = filtered("filter-depends", "reads both steps", RUNNER);
+    assert_eq!(
+        table(&[("it reads both steps", "skip")]),
+        finished(&frames, RUNNER, "outcome")
+    );
+    let messages = finished(&frames, RUNNER, "message");
+    assert!(
+        messages["it reads both steps"].ends_with("which the filter left out"),
+        "{}",
+        messages["it reads both steps"]
+    );
+}
+
+fn frames(output: &Output) -> Vec<Frame> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| {
+            Frame::parse(line).unwrap_or_else(|e| {
+                panic!("{e}\nstderr: {}", String::from_utf8_lossy(&output.stderr))
+            })
+        })
+        .collect()
+}
+
+/// The frames the runner wrote for a fixture file, the fixture's `src`
+/// declared as its source, and its exit code.
+fn run(test: &str, declared: &[&str], file: &str) -> (Vec<Frame>, i32) {
+    let output = output(test, &fixture(), declared, &["src"], file);
+    (frames(&output), output.status.code().unwrap())
+}
+
+/// Each finished test's id after `file::`, with `field` of its finish.
+fn finished(frames: &[Frame], file: &str, field: &str) -> BTreeMap<String, String> {
+    frames
+        .iter()
+        .filter(|frame| frame.event == "test:finish")
+        .map(|frame| {
+            let id = frame.payload["id"].as_str().unwrap();
+            let id = id.strip_prefix(&format!("{file}::")).unwrap().to_owned();
+            let value = frame
+                .payload
+                .get(field)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            (id, value)
+        })
+        .collect()
+}
+
+/// Each test named holds the message given, the first that does not named.
+fn messages_hold(messages: &BTreeMap<String, String>, expected: &[(&str, &str)]) {
+    for (test, message) in expected {
+        assert_eq!(
+            Some(*message),
+            messages.get(*test).map(String::as_str),
+            "the message of {test}"
+        );
+    }
+}
+
+fn table(rows: &[(&str, &str)]) -> BTreeMap<String, String> {
+    rows.iter()
+        .map(|(id, value)| ((*id).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+#[test]
+fn each_test_ends_as_its_kind_says() {
+    let (frames, code) = run("kinds", &[], RUNNER);
+    assert_eq!(0, code);
+
+    let expected = table(&[
+        ("it passes", "pass"),
+        ("it fails", "fail"),
+        ("it errors", "error"),
+        ("it asserts nothing", "risky"),
+        ("it is skipped", "skip"),
+        ("it is skipped by a condition", "skip"),
+        ("it skips itself", "skip"),
+        ("it throws as declared", "pass"),
+        ("it fails when nothing is thrown", "fail"),
+        ("names itself without it", "pass"),
+        ("it reads named rows#one", "pass"),
+        ("it reads named rows#two", "pass"),
+        ("it reads a list#0", "pass"),
+        ("it reads a list#1", "pass"),
+        ("it calls a dataset closure#made", "pass"),
+        ("outer > it sees both hooks", "pass"),
+        ("it sees the file hook alone", "pass"),
+        ("it knows its own folder", "pass"),
+        ("it takes the trait its scope names", "pass"),
+        ("it prints", "pass"),
+        ("it throws through a matcher", "pass"),
+        (
+            "it is the running test to test() with no description",
+            "pass",
+        ),
+        ("it asks each item", "pass"),
+        ("it fails the first item that does not hold", "fail"),
+        ("it matches a shape", "pass"),
+        (
+            "it fails a shape at the first place it stops fitting",
+            "fail",
+        ),
+        ("it fails a shape missing a key it names", "fail"),
+        (
+            "asserted after > it is not risky when its teardown asserts",
+            "pass",
+        ),
+        ("it takes a matcher a file adds", "pass"),
+        ("it fails as the added matcher fails", "fail"),
+        ("it refuses to turn an added matcher around", "error"),
+        (
+            "it reaches a method the value answers through __call",
+            "pass",
+        ),
+        ("it decodes JSON and expects what it holds", "pass"),
+        (
+            "it reads json() as the matcher, never as the value's own method",
+            "fail",
+        ),
+        ("it opens a note", "pass"),
+        ("it tags the note", "pass"),
+        ("it reads both steps", "pass"),
+        ("it takes its row before the step#0", "pass"),
+        ("a block > it starts", "pass"),
+        ("a block > it goes on from its own block", "pass"),
+        ("it waits on a step that failed", "skip"),
+        ("it names a step that is not above it", "error"),
+        ("it names a step with rows", "error"),
+        ("it waits until it holds", "pass"),
+        (
+            "it fails with the last answer when the time runs out",
+            "fail",
+        ),
+        ("it waits on a closure alone", "error"),
+        ("it waits on a path with no one to watch it", "pass"),
+        ("only the Wiki module uses the Wiki module", "fail"),
+        ("the Wiki module is used inside the modules", "pass"),
+        ("a name spelled like a class is no use of it", "pass"),
+        ("a grouped import is a use", "fail"),
+        ("the Wiki module declares strict types", "pass"),
+        ("every module declares strict types", "fail"),
+        ("the Wiki handlers are final", "pass"),
+        ("every handler is final", "fail"),
+        ("a rule about no class", "fail"),
+        ("a rule with no expectation", "fail"),
+        ("a rule crucible does not judge", "error"),
+    ]);
+    assert_eq!(expected, finished(&frames, RUNNER, "outcome"));
+}
+
+#[test]
+fn the_stream_is_one_suite_numbered_without_a_gap() {
+    let (frames, _) = run("stream", &[], RUNNER);
+    assert_eq!("suite:start", frames.first().unwrap().event);
+    assert_eq!("suite:finish", frames.last().unwrap().event);
+    for (at, frame) in frames.iter().enumerate() {
+        assert_eq!(at as u64 + 1, frame.seq);
+    }
+}
+
+#[test]
+fn what_a_test_prints_comes_as_its_output() {
+    let (frames, _) = run("output", &[], RUNNER);
+    let output = frames
+        .iter()
+        .find(|frame| frame.event == "test:output")
+        .expect("the printing test's output");
+    assert_eq!(format!("{RUNNER}::it prints"), output.payload["id"]);
+    assert_eq!("said", output.payload["output"]);
+}
+
+#[test]
+fn a_failure_says_what_was_expected() {
+    let (frames, _) = run("failure", &[], RUNNER);
+    let messages = finished(&frames, RUNNER, "message");
+    messages_hold(
+        &messages,
+        &[
+            ("it fails", "Expected 1 to be identical to 2."),
+            (
+                "it fails the first item that does not hold",
+                "Expected \"two\" to be an int.",
+            ),
+            (
+                "it fails a shape at the first place it stops fitting",
+                "Expected the value to match array{id: int, tags: list<string>}.\n$.tags[1]: expected string, got 2",
+            ),
+            (
+                "it fails a shape missing a key it names",
+                "Expected the value to match array{id: int, email: non-empty-string}.\n$.email: missing, expected non-empty-string",
+            ),
+            (
+                "it fails as the added matcher fails",
+                "3 is odd\nExpected 1 to be identical to 0.",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_step_runs_once_the_step_above_it_passed() {
+    let (frames, code) = run("headings", &[], STEPS);
+    assert_eq!(0, code);
+    assert_eq!(
+        table(&[
+            ("it runs before any step", "pass"),
+            ("it opens the note", "pass"),
+            ("it tags the note", "pass"),
+            ("it checks the tag twice", "pass"),
+            ("it reads the tagged note", "pass"),
+            ("it fails while reading", "fail"),
+            ("it shares the note", "skip"),
+            ("it archives the note", "skip"),
+            ("it runs under a plain heading", "pass"),
+        ]),
+        finished(&frames, STEPS, "outcome")
+    );
+    let messages = finished(&frames, STEPS, "message");
+    assert_eq!(
+        "the step above, `Step 3: read it back`, did not pass",
+        messages["it shares the note"]
+    );
+    assert_eq!(
+        "the step above, `Step 4: share it`, did not pass",
+        messages["it archives the note"]
+    );
+}
+
+#[test]
+fn a_pest_dependency_says_why_it_did_not_run() {
+    let (frames, _) = run("depends", &[], RUNNER);
+    let messages = finished(&frames, RUNNER, "message");
+    assert_eq!(
+        "it depends on `it fails`, which did not pass",
+        messages["it waits on a step that failed"]
+    );
+    let missing = &messages["it names a step that is not above it"];
+    assert!(missing.contains("it names a step that is not above it depends on `it comes later`, and no test above it has that name"), "{missing}");
+    let rows = &messages["it names a step with rows"];
+    assert!(rows.contains("it names a step with rows depends on `it reads a list`, which runs once per dataset row: a step waits on one value"), "{rows}");
+}
+
+#[test]
+fn a_wait_fails_with_its_last_answer() {
+    let (frames, _) = run("eventually", &[], RUNNER);
+    let messages = finished(&frames, RUNNER, "message");
+    assert_eq!(
+        "After 0.05 s of asking: Expected 1 to be identical to 2.",
+        messages["it fails with the last answer when the time runs out"]
+    );
+    let alone = &messages["it waits on a closure alone"];
+    assert!(
+        alone.contains("eventually asks a closure anew on each try, and this is int"),
+        "{alone}"
+    );
+}
+
+#[test]
+fn a_file_that_runs_alone_says_so_before_its_tests() {
+    let output = case(
+        "alone",
+        "alone();\nit('runs', function (): void { expect(true)->toBeTrue(); });",
+        &[],
+        &[],
+    );
+
+    let frames = frames(&output);
+    let events: Vec<&str> = frames.iter().map(|frame| frame.event.as_str()).collect();
+    assert_eq!(
+        vec![
+            "suite:alone",
+            "suite:start",
+            "test:start",
+            "test:finish",
+            "suite:finish"
+        ],
+        events
+    );
+    assert_eq!("tests/Case.crucible.md", frames[0].payload["file"]);
+}
+
+#[test]
+fn an_arch_rule_names_each_class_that_breaks_it() {
+    let (frames, _) = run("arch", &[], RUNNER);
+    let messages = finished(&frames, RUNNER, "message");
+    assert_eq!(
+        "Expected Fixture\\Modules\\Wiki to be used only in Fixture\\Modules\\Wiki.\n\
+         Fixture\\Modules\\Chat\\Handlers\\Send uses Fixture\\Modules\\Wiki\\Page",
+        messages["only the Wiki module uses the Wiki module"]
+    );
+    assert_eq!(
+        "Expected Fixture\\Modules\\Chat\\Topic to be used only in Fixture\\Modules\\Wiki.\n\
+         Fixture\\Modules\\Chat\\Handlers\\Ping uses Fixture\\Modules\\Chat\\Topic",
+        messages["a grouped import is a use"]
+    );
+    assert_eq!(
+        "Expected Fixture\\Modules to use strict types.\n\
+         Fixture\\Modules\\Chat\\Handlers\\Send does not (src/Modules/Chat/Handlers/Send.php)",
+        messages["every module declares strict types"]
+    );
+    messages_hold(
+        &messages,
+        &[
+            (
+                "every handler is final",
+                "Expected Fixture\\Modules\\*\\Handlers\\* to be final.\nFixture\\Modules\\Chat\\Handlers\\Send is not",
+            ),
+            (
+                "a rule about no class",
+                "Nothing in the source matches Fixture\\Nowhere: a rule about no class enforces nothing.",
+            ),
+            (
+                "a rule with no expectation",
+                "An arch rule states what holds after ->expect(): this one states nothing.",
+            ),
+        ],
+    );
+    let unjudged = &messages["a rule crucible does not judge"];
+    assert!(
+        unjudged.contains("crucible does not judge toHaveSuffix yet: it judges toOnlyBeUsedIn, toUseStrictTypes and toBeFinal."),
+        "{unjudged}"
+    );
+}
+
+#[test]
+fn an_arch_rule_needs_the_source_declared() {
+    let output = case(
+        "no-source",
+        "arch('stays apart')->expect('App')->toBeFinal();",
+        &[],
+        &[],
+    );
+
+    let frames = frames(&output);
+    assert_eq!(
+        table(&[("stays apart", "error")]),
+        finished(&frames, "tests/Case.crucible.md", "outcome")
+    );
+    let message = &finished(&frames, "tests/Case.crucible.md", "message")["stays apart"];
+    assert!(
+        message.contains("An arch rule reads the source the run declares, the code the project owns, and this run declares none."),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_source_that_is_no_folder_refuses_the_run() {
+    let output = case("bad-source", PLAIN, &[], &["lib"]);
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("the source names lib, which is no folder under the root")
+    );
+}
+
+#[test]
+fn the_declared_phpunit_names_hold() {
+    let (frames, code) = run("phpunit", &["phpunit"], PHPUNIT);
+    assert_eq!(0, code);
+
+    let expected = table(&[
+        (
+            "it runs the class hook, then setUp, before the first test",
+            "pass",
+        ),
+        ("it tears down after each test", "pass"),
+        ("it counts what was asserted another way", "pass"),
+        ("it skips by the PHPUnit name", "skip"),
+        ("it passes each assertion", "pass"),
+        ("it fails an assertion with its message first", "fail"),
+        ("it fails by fail", "fail"),
+        ("it throws its failures as the PHPUnit names", "pass"),
+        ("it says an expectation's message first", "fail"),
+        ("it judges a constraint by its public matches", "pass"),
+        ("it turns a constraint around", "pass"),
+        (
+            "it fails a constraint with its description and what it adds",
+            "fail",
+        ),
+        (
+            "it fails a turned constraint with the one it turned",
+            "fail",
+        ),
+        (
+            "it keeps the comparison a replaced evaluate hands to fail",
+            "pass",
+        ),
+        ("it holds a replaced evaluate", "pass"),
+        ("it fails with what the exporter shows", "fail"),
+        ("it ends a description's own sentence once", "fail"),
+    ]);
+    assert_eq!(expected, finished(&frames, PHPUNIT, "outcome"));
+}
+
+#[test]
+fn a_phpunit_failure_says_its_message_then_what_did_not_hold() {
+    let (frames, _) = run("phpunit-messages", &["phpunit"], PHPUNIT);
+    let messages = finished(&frames, PHPUNIT, "message");
+    messages_hold(
+        &messages,
+        &[
+            (
+                "it fails an assertion with its message first",
+                "the counts\nExpected that 2 is identical to 1.",
+            ),
+            ("it fails by fail", "stop"),
+            (
+                "it says an expectation's message first",
+                "the one\nExpected 1 to be identical to 2.",
+            ),
+            (
+                "it fails a constraint with its description and what it adds",
+                "odd\nThis does not hold: 3 is even.\n3 leaves 1",
+            ),
+            (
+                "it fails a turned constraint with the one it turned",
+                "This does not hold: it is not so that a row 1 is in the table.",
+            ),
+            (
+                "it fails with what the exporter shows",
+                "This does not hold: an array has the subset [\"a\" => 2].",
+            ),
+            (
+                "it ends a description's own sentence once",
+                "This does not hold: it was said.",
+            ),
+        ],
+    );
+}
+
+/// A project of one test file extending `PHPUnit\Framework\TestCase`.
+fn phpunit_project(test: &str, body: &str) -> PathBuf {
+    let root = scratch(test);
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(
+        root.join("tests/Case.crucible.md"),
+        format!("# Case\n\n```php\n{body}\n```\n"),
+    )
+    .unwrap();
+    root
+}
+
+/// A project of one test document, `tests/Case.crucible.md` holding `body`, run with
+/// `declared` and `source`, then removed: what the runner wrote.
+fn case(test: &str, body: &str, declared: &[&str], source: &[&str]) -> Output {
+    let root = phpunit_project(test, body);
+    let output = output(
+        &format!("{test}-runner"),
+        &root,
+        declared,
+        source,
+        "tests/Case.crucible.md",
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+    output
+}
+
+/// A project of one file, `file` holding `content`, run with `source`, then removed.
+fn one_file(test: &str, file: &str, content: &str, source: &[&str]) -> Output {
+    let base = scratch(test);
+    let path = base.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, content).unwrap();
+    let output = output(&format!("{test}-runner"), &base, &[], source, file);
+    std::fs::remove_dir_all(&base).unwrap();
+    output
+}
+
+const PLAIN: &str = "abstract class Plain extends PHPUnit\\Framework\\TestCase {}\nuses(Plain::class);\nit('runs', function (): void { expect(true)->toBeTrue(); });";
+
+#[test]
+fn an_undeclared_name_is_never_aliased_and_its_miss_says_so() {
+    let output = case("undeclared", PLAIN, &[], &[]);
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Class \"PHPUnit\\Framework\\TestCase\" not found; crucible answers it when the run declares the phpunit names"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_unknown_declaration_refuses_the_run() {
+    let output = case("unknown", PLAIN, &["phpunit", "mockery"], &[]);
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("no foreign names are declared as mockery; crucible knows phpunit")
+    );
+}
+
+#[test]
+fn a_name_declared_before_the_bootstrap_refuses_the_run() {
+    let root = phpunit_project("declared", PLAIN);
+    std::fs::write(
+        root.join("prepend.php"),
+        "<?php namespace PHPUnit\\Framework; class Assert {}",
+    )
+    .unwrap();
+    let base = scratch("declared-runner");
+    let runner = Runner::install(&base).unwrap();
+    let output = std::process::Command::new("php")
+        .arg("-d")
+        .arg(format!(
+            "auto_prepend_file={}",
+            root.join("prepend.php").display()
+        ))
+        .arg(runner.dir().join("runner.php"))
+        .arg(runner.dir().join("rules.json"))
+        .arg("")
+        .arg(&root)
+        .arg("tests/Case.crucible.md")
+        .arg("phpunit")
+        .arg("")
+        .arg("")
+        .arg("")
+        .arg("")
+        .arg("")
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&base).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("PHPUnit\\Framework\\Assert already declared before the bootstrap")
+    );
+}
+
+#[test]
+fn a_class_teardown_that_throws_breaks_the_file_after_its_tests() {
+    let output = case(
+        "teardown",
+        "abstract class Leaky extends PHPUnit\\Framework\\TestCase { public static function tearDownAfterClass(): void { throw new RuntimeException('left open'); } }\nuses(Leaky::class);\nit('runs', function (): void { expect(true)->toBeTrue(); });",
+        &["phpunit"],
+        &[],
+    );
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    assert_eq!(
+        table(&[("it runs", "pass")]),
+        finished(&frames(&output), "tests/Case.crucible.md", "outcome")
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("tearDownAfterClass: RuntimeException: left open")
+    );
+}
+
+#[test]
+fn the_file_hooks_run_once_after_the_class_hook_and_around_every_test() {
+    let output = case(
+        "file-hooks",
+        "abstract class Opened extends PHPUnit\\Framework\\TestCase { public static function setUpBeforeClass(): void { $GLOBALS['order'][] = 'class'; } }\n\
+         uses(Opened::class);\n\
+         beforeAll(static function (): void { $GLOBALS['order'][] = 'file'; });\n\
+         afterAll(static function (): void { throw new RuntimeException('closed after ' . count($GLOBALS['order'])); });\n\
+         it('sees the hooks', function (): void { $GLOBALS['order'][] = 'test'; expect($GLOBALS['order'])->toBe(['class', 'file', 'test']); });\n\
+         it('sees them once', function (): void { $GLOBALS['order'][] = 'test'; expect($GLOBALS['order'])->toBe(['class', 'file', 'test', 'test']); });",
+        &["phpunit"],
+        &[],
+    );
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    assert_eq!(
+        table(&[("it sees the hooks", "pass"), ("it sees them once", "pass")]),
+        finished(&frames(&output), "tests/Case.crucible.md", "outcome")
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("afterAll: RuntimeException: closed after 4")
+    );
+}
+
+#[test]
+fn a_file_hook_inside_describe_is_refused() {
+    let output = case(
+        "file-hook-describe",
+        "describe('block', function (): void { beforeAll(static function (): void {}); });",
+        &[],
+        &[],
+    );
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    assert!(String::from_utf8_lossy(&output.stderr).contains(
+        "a file hook runs once for the whole file, so it is declared outside describe()"
+    ));
+}
+
+#[test]
+fn a_file_that_does_not_load_exits_two_with_no_events() {
+    let output = one_file(
+        "broken",
+        "tests/Broken.crucible.md",
+        "# Broken\n\n```php\nthis is not php;\n```\n",
+        &[],
+    );
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("tests/Broken.crucible.md did not load")
+    );
+}
+
+#[test]
+fn discovery_sees_the_fixture() {
+    assert_eq!(
+        vec![PHPUNIT, RUNNER, STEPS],
+        discover(&fixture(), &[PathBuf::from("tests")], &[]).unwrap()
+    );
+}
+
+const INLINE: &str = "inline/Temperature.php";
+
+#[test]
+fn the_tests_inside_a_source_file_run_as_crucible_names_them() {
+    let (frames, code) = run("inline", &[], INLINE);
+    assert_eq!(0, code, "{frames:?}");
+    assert_eq!(
+        table(&[
+            ("Temperature#crucible 1", "pass"),
+            ("Temperature::fahrenheit#freezing", "pass"),
+            ("Temperature::fahrenheit#check 2", "pass"),
+            ("Temperature::fahrenheit#a wrong claim", "fail"),
+            ("Temperature::fahrenheit#crucible 1", "pass"),
+            ("Temperature::fahrenheit#crucible 2", "fail"),
+            ("Temperature::kelvin#below absolute zero", "pass"),
+            ("Temperature::kelvin#the wrong exception", "fail"),
+            ("Temperature::kelvin#nothing thrown", "fail"),
+            ("Temperature::kelvin#it runs", "pass"),
+            ("Temperature::round#a private helper", "pass"),
+            ("Temperature::scale#an instance each", "pass"),
+            ("Temperature::scale#by name", "pass"),
+            ("Temperature::broken#check 1", "error"),
+            ("celsius#check 1", "pass"),
+            ("celsius#crucible 1", "pass"),
+        ]),
+        finished(&frames, INLINE, "outcome")
+    );
+    let messages = finished(&frames, INLINE, "message");
+    assert!(
+        messages["Temperature::fahrenheit#a wrong claim"].contains("to equal 33"),
+        "{messages:?}"
+    );
+    assert!(
+        messages["Temperature::kelvin#the wrong exception"]
+            .contains("to throw RangeException, it threw InvalidArgumentException"),
+        "{messages:?}"
+    );
+    assert!(
+        messages["Temperature::kelvin#nothing thrown"].contains("and it returned 273.15"),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn a_doctest_that_does_not_parse_stops_the_file_and_names_it() {
+    let output = one_file(
+        "inline-broken-root",
+        "app/Broken.php",
+        "<?php\n\nfinal class Broken\n{\n    /**\n     * @crucible expect(1)->toBe(\n     */\n    public static function one(): int { return 1; }\n}\n",
+        &["app"],
+    );
+
+    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("the @crucible doctest on Broken::one does not parse"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("in `expect(1)->toBe(`"), "{stderr}");
+}

@@ -1,0 +1,12 @@
+{
+    "description": "The oracle project ci.yml's oracle job builds: the real Laravel and Hallmark for crates/php/tests/oracle.rs, PHPStan and phpcpd-next for crates/cli/tests/checks.rs.",
+    "require-dev": {
+        "hallmark/hallmark": "1.2.0",
+        "laravel/framework": "13.46.0",
+        "phpcpd-next/phpcpd": "2.0.1",
+        "phpstan/phpstan": "2.4.0"
+    },
+    "config": {
+        "allow-plugins": false
+    }
+}

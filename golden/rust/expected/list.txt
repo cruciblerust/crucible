@@ -1,0 +1,6 @@
+## exit 0
+## stdout
+tests::adds
+tests::fails
+tests::later
+## stderr

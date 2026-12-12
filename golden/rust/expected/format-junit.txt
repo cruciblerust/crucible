@@ -1,0 +1,30 @@
+## exit 1
+## stdout
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="cargo crucible" tests="2" failures="1" errors="0" skipped="0" time="<t>">
+  <testsuite name="cargo crucible" tests="2" failures="1" errors="0" skipped="0" time="<t>">
+    <testcase name="tests" classname="cargo-crucible" time="<t>">
+      <failure message="failed (exit 100)">
+    failures:
+
+    failures:
+        tests::fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>
+
+  stderr ───
+
+    thread 'tests::fails' (<tid>) panicked at src/lib.rs:17:9:
+    assertion `left == right` failed
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+        FAIL [<t>] (2/2) probe tests::fails
+error: test run failed</failure>
+    </testcase>
+    <testcase name="doctests" classname="cargo-crucible" time="<t>"/>
+  </testsuite>
+</testsuites>
+## stderr

@@ -1,0 +1,31 @@
+## exit 1
+## stdout
+crucible: cargo crucible
+executor: nextest
+
+FAIL tests (failed, <t>, exit 100)
+      failures:
+  
+      failures:
+          tests::fails
+  
+      test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>
+  
+    stderr ───
+  
+      thread 'tests::fails' (<tid>) panicked at src/lib.rs:17:9:
+      assertion `left == right` failed
+        left: 2
+       right: 3
+      note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+    Cancelling due to test failure
+  ────────────
+          FAIL [<t>] (2/2) probe tests::fails
+  error: test run failed
+
+SKIP doctests (skipped, <t>, exit n/a)
+  the run stopped at the first failure
+
+result: status=failed steps=2 failed=1 errored=0 missing=0
+## stderr

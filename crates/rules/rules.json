@@ -1,0 +1,38 @@
+{
+    "version": 1,
+    "outcomes": [
+        { "name": "pass",       "severity": 0, "defect": false },
+        { "name": "fail",       "severity": 5, "defect": true },
+        { "name": "error",      "severity": 6, "defect": true },
+        { "name": "skip",       "severity": 1, "defect": false },
+        { "name": "incomplete", "severity": 3, "defect": false },
+        { "name": "risky",      "severity": 2, "defect": true }
+    ],
+    "history": {
+        "limit": 8,
+        "decay": 0.5
+    },
+    "orders": ["default", "defects", "duration", "random", "reverse", "size"],
+    "sizes": [
+        { "name": "small",   "rank": 1 },
+        { "name": "medium",  "rank": 2 },
+        { "name": "large",   "rank": 3 },
+        { "name": "unsized", "rank": 4 }
+    ],
+    "exit": [
+        { "code": 0, "means": "everything the run counts as success" },
+        { "code": 1, "means": "failures, errors, or anything a fail-on switch promoted" },
+        { "code": 2, "means": "the run could not proceed" }
+    ],
+    "events": {
+        "version": 1,
+        "envelope": ["ver", "event", "ts", "seq"],
+        "names": [
+            "run:start", "run:interrupt", "run:finish",
+            "suite:alone", "suite:start", "suite:finish",
+            "test:start", "test:finish", "test:output", "test:watch", "test:wait",
+            "check:finish", "step:finish",
+            "browser:ask", "browser:response"
+        ]
+    }
+}

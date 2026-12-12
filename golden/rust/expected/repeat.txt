@@ -1,0 +1,41 @@
+## exit 1
+## stdout
+crucible: cargo crucible
+executor: crucible (order=default, repeat=2)
+
+FAIL tests (failed, <t>, exit 101)
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  
+  failures:
+      tests::fails
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>
+  
+  
+  running 1 test
+  test tests::later ... ignored
+  
+  test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 2 filtered out; finished in <t>
+  
+  
+  running 1 test
+  test tests::later ... ignored
+  
+  test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 2 filtered out; finished in <t>
+
+PASS doctests (passed, <t>, exit 0)
+
+result: status=failed steps=2 failed=1 errored=0 missing=0
+## stderr
+## file ./e.ndjson
+{"ver":1,"event":"run:start","ts":"<ts>","seq":1,"crucible":"1.0.0"}
+{"ver":1,"event":"test:finish","ts":"<ts>","seq":2,"id":"tests::adds","outcome":"pass"}
+{"ver":1,"event":"test:finish","ts":"<ts>","seq":3,"id":"tests::adds","outcome":"pass"}
+{"ver":1,"event":"test:finish","ts":"<ts>","seq":4,"id":"tests::fails","outcome":"fail"}
+{"ver":1,"event":"test:finish","ts":"<ts>","seq":5,"id":"tests::fails","outcome":"fail"}
+{"ver":1,"event":"test:finish","ts":"<ts>","seq":6,"id":"tests::later","outcome":"skip"}
+{"ver":1,"event":"test:finish","ts":"<ts>","seq":7,"id":"tests::later","outcome":"skip"}
+{"ver":1,"event":"step:finish","ts":"<ts>","seq":8,"name":"tests","outcome":"fail","duration":<t>,"reason":"note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    tests::fails\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>\n\n\nrunning 1 test\ntest tests::later ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 2 filtered out; finished in <t>\n\n\nrunning 1 test\ntest tests::later ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 2 filtered out; finished in <t>\n"}
+{"ver":1,"event":"step:finish","ts":"<ts>","seq":9,"name":"doctests","outcome":"pass","duration":<t>}
+{"ver":1,"event":"run:finish","ts":"<ts>","seq":10,"duration":<t>,"counts":{"pass":2,"fail":2,"skip":2}}

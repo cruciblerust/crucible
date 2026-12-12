@@ -1,7 +1,9 @@
-# Crucible for Rust — Manual
+# Crucible — Manual
 
-**Status:** `0.1.6`, published on crates.io. This manual describes what the binary does today,
-and marks the next decisions separately. It is the document the website renders.
+**Status:** `1.0.0`. One tool for PHP and Rust: `cargo-crucible`, published on crates.io. This
+manual describes what the binary does today, and marks the next decisions separately. It is the
+document the website renders. Sections 3 to 8 are the Rust side, section 9 the PHP side, section
+10 what both sides share.
 
 ## 1. What Crucible is
 
@@ -20,11 +22,50 @@ Crucible is the loop around it:
 The same method as Crucible PHP: orchestrate the real thing, declare a foreign harness, and
 when uncertain, run more rather than silently select less.
 
+### One tool, two sides
+
+Crucible 1.0 runs a PHP project's tests too, with the same binary (D-062). The PHP side brings
+its own PHP runner, built in: a project's `.crucible.md` tests, and tests written for Pest, read
+as Pest means them, with no PHPUnit or Pest installed (section 9). Both sides share the rules, the
+event stream, the reports, the readers and the plugins (section 10), so a run on either side
+reads the same in a terminal, in CI and to an agent.
+
+That makes one tool for:
+
+- a Rust project, through `cargo crucible`, as before;
+- a PHP or Laravel project, through `cargo-crucible` in its root;
+- a system made of both, each side run by the same tool and read the same way;
+- moving a PHP application to Rust (Laravel to Laravel for Rust): the old suite and the new one
+  run under one tool, with one report, one history and one exit policy, while the code moves.
+
+### How a side is picked
+
+| Command | Side |
+|---|---|
+| `cargo crucible ...` | Rust, always |
+| `cargo-crucible ...` in a root with `crucible.md` or `composer.json` | PHP |
+| `cargo-crucible ...` in a root with only `Cargo.toml` | Rust |
+| `cargo-crucible ...` in a root with neither | PHP |
+
+The root is `--root DIR`, else the working directory (D-063). A project with both a
+`Cargo.toml` and a `composer.json` runs its Rust tests with `cargo crucible` and its PHP tests
+with `cargo-crucible`.
+
 ## 2. Requirements and install
 
 - Rust 1.99 or newer, with `cargo` on `PATH`.
 - Git, for `--changed`. Without it, the run selects the whole workspace.
 - `cargo-cpd` (optional), for `--check cpd`.
+
+For the PHP side:
+
+- PHP 8.4, 8.5 or 8.6, the `php` on `PATH` or the one `--php BIN` names (D-077). An older PHP
+  refuses the run by name, before any test file runs.
+- Xdebug or pcov (optional), for `--coverage`. An Xdebug loaded in another mode is switched to
+  coverage mode; one not loaded is loaded by name (D-076).
+- Node with the project's Playwright and its Chromium (optional), for browser tests; the
+  project's Vitest (optional), for its JavaScript tests.
+- PHPStan, phpcpd-next (optional), for the checks a run declares.
 
 From crates.io:
 
@@ -35,7 +76,7 @@ cargo install cargo-crucible
 From a checkout:
 
 ```bash
-cargo install --path crates/cargo-crucible
+cargo install --path crates/cli
 ```
 
 From the Git repository:
@@ -44,7 +85,8 @@ From the Git repository:
 cargo install --git https://github.com/cruciblerust/crucible cargo-crucible
 ```
 
-Both install the `cargo-crucible` binary, so Cargo exposes it as `cargo crucible`.
+Each installs the `cargo-crucible` binary, so Cargo exposes it as `cargo crucible`. The same
+binary is the PHP side: run `cargo-crucible` in a PHP project's root.
 
 ## 3. The loop
 
@@ -716,7 +758,181 @@ There is no Rust Pest dialect planned. Rust tests are functions; a new functiona
 would sit on top of a macro system that already has one, and it would not be drop-in with
 `#[test]`.
 
-## 9. Design record
+## 9. The PHP side
+
+`cargo-crucible` in a PHP project's root runs its tests with Crucible's own PHP runner, built
+into the binary and run by the project's `php` (D-064). No PHP Crucible, PHPUnit or Pest is
+installed or called.
+
+```bash
+cargo-crucible
+cargo-crucible tests/Unit
+cargo-crucible --changed
+cargo-crucible --related app/Models/User.php
+cargo-crucible --filter 'creates a user'
+cargo-crucible --coverage
+cargo-crucible --format agent
+cargo-crucible --report junit=junit.xml --testdox
+cargo-crucible --order-by defects
+cargo-crucible --root path/to/app --php php8.4 --jobs 4
+```
+
+Each PATH is a test file or a folder under the root, `tests` by default. Each file runs in a `php`
+of its own, `--jobs` at once (the machine's cores by default), the largest files first. The run
+names each test that neither passed nor skipped, with its message, then the counts.
+`--events FILE` writes the whole run as one event stream. What the PHP side keeps between runs
+lives in `.crucible.cache` under the root (D-069). Every option is in HELP.md, "PHP options".
+
+### What a run declares
+
+The project's root `crucible.md` holds the run's declarations: one ```` ```json ```` fence, the
+prose around it saying why (D-066). Nothing is inferred from what the project installs; without
+the document, or without the fence, a run declares nothing. The run's first line, and its
+`run:start` event, say what it declared.
+
+```json
+{
+  "bootstrap": "vendor/autoload.php",
+  "declare": ["phpunit"],
+  "source": ["app"],
+  "ini": {"memory_limit": "1536M"}
+}
+```
+
+| Key | What |
+|---|---|
+| `bootstrap` | the PHP file loaded before each test file; one not there refuses the run |
+| `declare` | the foreign names the runner answers (`phpunit`, D-065) |
+| `source` | the folders of code the project owns, which arch rules, inline tests and `--observe-types` read |
+| `ini` | the PHP settings each test file's `php` starts with |
+| `environment` | files the application reads as its environment; a change to one runs everything |
+| `coverage` | the targets `--coverage` judges, by name: `{"Auth": {"path": "app/Auth", "min": 100}}` |
+| `checks` | what every run checks before its tests, by name (D-071) |
+| `impact` | a folder or file the class graph cannot see, and the test paths a change under it selects: `{"resources": ["tests/Browser"]}` |
+| `vitest` | run the project's Vitest too: `{}` or `{"binary": "scripts/vc-test"}` (D-070) |
+| `browser` | drive Chromium through the project's Playwright; a page's requests are answered by this class in the test's process: `{"requestHandler": "Tests\\Browser\\Handler"}` (D-067) |
+| `plugins` | the report-format, subscriber and progress-view plugins, as section 6 describes them |
+
+A key the PHP side does not know, or a second fence, refuses the run, so a misspelled declaration
+never passes as none. The document is also the root folder's scope; a `php` fence there is read
+as every scope's is.
+
+### Test files
+
+A test file is Markdown, `*.crucible.md`. Its code is the lines inside ```` ```php ```` fences,
+each fence alone on its line at column 0; every other line is prose and runs as a blank line, so a
+line number in an error is the Markdown's. `__FILE__` and `__DIR__` are the Markdown file's.
+
+A folder's `crucible.md` is its scope: read before every test file beneath it, outermost first.
+`uses()` there with `->in(...)` gives the folders named a test case class, traits, or both;
+without `->in()` it gives its own folder. A test file's own `uses()` gives the file, and its class
+beats a scope's.
+
+The API: `it`, `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, `afterAll`, `uses`,
+`pest`, `dataset`, `expect`, `arch`, `alone`; after a test, `->with()`, `->throws()`, `->skip()`,
+`->group()`, `->depends()`. `expect()` holds the matchers, each one assertion, and `->not` turns
+the next one around; `->json()` is Pest's: the value is a JSON string, and what it decodes to is
+expected next. `expect()->extend(name, fn)` adds a matcher (D-074). `arch()` judges
+`toOnlyBeUsedIn`, `toUseStrictTypes` and `toBeFinal` over the declared source; any other arch rule
+errors with its name.
+
+A `.php` file under a declared `source` folder that carries `#[Check` or a `@crucible` line is a
+test file too: each documented function or method is one test (D-073).
+
+A test's id is `<file>::<describe > ... > name>`, where `it('x')` is named `it x`; a dataset row
+adds `#<key>`, or `#<index>` when the dataset has no keys. A test ends as:
+
+| Outcome | When |
+|---|---|
+| pass | the body returned and asserted at least once |
+| fail | a matcher did not hold, or `->throws()` saw nothing thrown |
+| error | anything else was thrown |
+| skip | `->skip()`, `markTestSkipped()`, or a test with no body |
+| risky | the body returned without asserting |
+
+### Order and waiting
+
+A test states what it waits for instead of sleeping a fixed time (D-068).
+
+- A heading that starts with `Step` makes a step of the tests under it, down to the next heading.
+  A step's tests run only once every test of the step above passed; otherwise they are skipped,
+  naming that step. What one step makes, the next reads through the file's one scope.
+- `alone()` makes a file run while no other file runs.
+- `expect(fn () => ...)->eventually(seconds)->matcher(...)` asks the matcher again until it holds
+  or the time runs out; `eventually(seconds, changes: $path)` sleeps until the path changes, with
+  kqueue on macOS and inotify on Linux.
+
+### The PHPUnit names vendor code calls
+
+They are no way to write a test: they exist because Laravel's TestCase extends
+`PHPUnit\Framework\TestCase`, and Laravel and the packages a project installs assert through
+`PHPUnit\Framework\Assert`: code the project cannot edit. A run that declares `phpunit` gets the
+runner's own classes under those names, aliased before the bootstrap (D-065). A name outside the
+set is an error, never a pass. Undeclared, no name is aliased, and an error that missed one says
+which declaration answers it.
+
+### Selection
+
+`--filter` runs the tests whose id matches: a pattern that parses as a regular expression is one,
+anything else is a case-insensitive part of the id, `*` standing for any run of characters. The
+tests it leaves out are counted, not reported; a filter that matches nothing fails the run.
+
+`--changed` (against `HEAD`, or `--changed=REF`) asks git what differs, untracked files with it;
+`--related FILE`, repeatable, names the changes itself. A test file runs when what it reaches holds
+a change: the files its class names lead to through Composer's loaders, and the files a coverage
+run saw its tests execute (D-069). A deleted file, `composer.json`, `composer.lock`, the root
+`crucible.md`, the bootstrap or a declared `environment` file runs everything, and the run says
+why. A change no graph reaches is named and selects nothing; a change that selects nothing is a run
+that exits 0.
+
+`--order-by` takes the rules' orders over the files (`default`, `defects`, `duration`, `random`,
+`reverse`; `--random-order-seed N` with `random`). `size` is refused: PHP tests declare none.
+
+### Coverage and types
+
+`--coverage` records the lines each test runs, one Xdebug or pcov window per test. It writes
+`coverage-lines.json` and `coverage-map.json` in PHP Crucible's published formats, then reports
+each source file under 100% with the lines no test ran, each declared target, and the total,
+floored at two places. A target under its floor fails the run; a runner that leaves no coverage
+fails it too.
+
+`--observe-types` loads the declared source with probes and fails the run on a phpdoc a call
+contradicts, naming the value (D-072).
+
+### Checks, browser and JavaScript
+
+The checks a run declares (`command`, `phpstan`, `phpcpd`) run at once before its tests, and one
+that does not pass fails the run (D-071). Browser tests drive Chromium through the project's own
+Playwright, the pages answered in the test's own process (D-067). A declared `vitest` folds the
+project's JavaScript tests into the same run, report and exit code (D-070).
+
+## 10. Shared by both sides
+
+What is not a language's is one lib (D-062, D-075), so it means the same on either side:
+
+- **Outcomes and exit codes.** pass, fail, error, skip, incomplete, risky; exit 0 for success, 1
+  for failures or anything a fail-on switch promoted, 2 when the run could not proceed.
+- **History and orders.** The outcomes of the last 8 runs per test, each older one worth half;
+  the `defects` order ranks by that score. The Rust side keeps `target/crucible/history.json`, the
+  PHP side `.crucible.cache/results.json`.
+- **The event stream.** One JSON object per line, version 1, each starting with `ver`, `event`,
+  `ts`, `seq`. The events: `run:start`, `run:interrupt`, `run:finish`, `suite:alone`,
+  `suite:start`, `suite:finish`, `test:start`, `test:finish`, `test:output`, `test:watch`,
+  `test:wait`, `check:finish`, `step:finish`, and the browser tier's `browser:ask` and
+  `browser:response`.
+- **Markdown test files.** A `*.crucible.md` file is a test file on both sides: in a Rust
+  package its Rust blocks run through rustdoc (section 6), in a PHP project its `php` fences run in
+  the runner (section 9).
+- **The reports.** `--format` and `--report FORMAT=PATH` with `human`, `agent`, `json`,
+  `markdown`, `junit`, `sarif`, `ndjson` and `pdf` (section 6); each check is a step, and the
+  tests are one. When stdout carries a report, the run's own text goes to stderr.
+- **The readers.** `--teamcity`, `--testdox`, `--testdox-text`, `--testdox-html`,
+  `--testdox-summary` and `--log-otr`, fed each test as it finishes.
+- **The plugins.** Report formats, subscribers (`--subscriber NAME`) and progress views
+  (`--view NAME`) are processes. The Rust side reads them from Cargo metadata, the PHP side from
+  the root `crucible.md`'s `plugins`.
+
+## 11. Design record
 
 The decisions live in `DESIGN.md`:
 
@@ -782,20 +998,38 @@ The decisions live in `DESIGN.md`:
 - **D-059** — a configuration that cannot be read refuses the run before its tests.
 - **D-060** — path coverage is Crucible's own, read with `syn` and recorded in a copy.
 - **D-061** — a rustc without llvm-tools gets the LLVM tools of its own LLVM version.
+- **D-062** — one tool for PHP and Rust, six crates over one lib.
+- **D-063** — one command, `cargo-crucible`; the project names the side.
+- **D-064** — the PHP side runs its own runner, and a test speaks Crucible.
+- **D-065** — the PHPUnit names exist only when the run declares them.
+- **D-066** — the root `crucible.md` declares the run.
+- **D-067** — the browser tier drives the project's own Playwright.
+- **D-068** — a test states what it waits for.
+- **D-069** — selection, coverage and the cache are PHP's D-036 and D-041, in the published formats.
+- **D-070** — the JavaScript tier is the project's Vitest, folded into the run.
+- **D-071** — the checks a run declares run before its tests.
+- **D-072** — `--observe-types` holds the phpdocs to what the tests passed.
+- **D-073** — the inline dialect.
+- **D-074** — a project's own matchers.
+- **D-075** — what both sides share, and how each speaks it.
+- **D-076** — an Xdebug loaded in another mode is switched to coverage.
+- **D-077** — the PHP side runs on PHP 8.4, 8.5 and 8.6; an older PHP is refused by name.
+- **D-078** — 1.0.0 on every crate.
+- **D-079** — the documents are held to the code.
 
-## 10. Current limits and next decisions
+## 12. Current limits and next decisions
 
 Not yet:
 
 - the Laravel for Rust adapter;
-- test-level impact selection (a change selects packages; the selectors of section 4 select
-  tests);
+- test-level impact selection on the Rust side (a change selects packages; the selectors of
+  section 4 select tests); the PHP side selects test files by its class graph (section 9);
 - a custom harness or a `#[crucible::test]` dialect.
 
 Those are decisions, not accidental omissions. The package-level selection is honest until a
 dep-info or test-level measurement says otherwise.
 
-## 11. Development
+## 13. Development
 
 ```bash
 cargo fmt --all --check
@@ -803,16 +1037,38 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The PHP side's tests run its fixture suite with the `php` on `PATH`; put a PHP 8.4, 8.5 or 8.6
+first on `PATH` to test that version.
+
 The workspace:
 
 ```text
-crates/cargo-crucible  the one package: CLI, selection, analyzer, reports
+crates/rules   crucible-rules   the rules, from rules.json, built in
+crates/events  crucible-events  the live event stream
+crates/report  crucible-report  the run report, its formats, readers and plugins
+crates/php     crucible-php     the PHP side: its runner, built in
+crates/rust    crucible-rust    the Rust side: cargo, nextest, llvm-cov, mutants, syn, Laravel
+crates/cli     cargo-crucible   the command, and the PHP side's run around the runner
+golden/rust                     the Rust side's 42 golden runs
 ```
 
 The tests cover the report formats and exit codes, the changed-file to package mapping, the
-workspace-file case, `--list` parsing and the cargo subcommand argument handling.
+workspace-file case, `--list` parsing, the cargo subcommand argument handling, which side a
+command line picks, and the PHP runner on its fixture suite. The golden runs hold the Rust side's
+output byte for byte:
 
-## 12. License
+```bash
+cargo build --workspace
+GOLDEN=$(mktemp -d)
+golden/rust/run.sh "$PWD/target/debug/cargo-crucible" crucible "$GOLDEN/out" "$GOLDEN/work"
+diff -r golden/rust/expected "$GOLDEN/out"
+```
+
+The tests that need a real oracle (the browser through Playwright, Vitest through a project that
+has it, the PHPUnit names under the real Laravel) are ignored by name unless `CRUCIBLE_ORACLE`
+names a project that has them; `cargo test -- --include-ignored` runs them.
+
+## 14. License
 
 MIT. The Crucible name and logo are trademarks of Luciano Federico Pereira and are not covered
 by the licence.

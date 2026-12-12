@@ -1,0 +1,495 @@
+//! crucible's PHP runner, built into the binary.
+//!
+//! The runner is PHP: it has to run inside the project's own `php` to load
+//! the project's classes. Its files are part of this crate, so a crucible
+//! binary carries the runner it was tested with. [`Runner::install`] writes
+//! them, with the rules, to a folder of their own once per build, and
+//! [`Runner::command`] starts one `php` on one test file. The runner writes
+//! the file's events to stdout, one JSON line each.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crucible_rules::RULES_JSON;
+
+/// What a test file's name ends with.
+pub const SUFFIX: &str = ".crucible.md";
+
+/// The oldest PHP the PHP side runs on, as `PHP_VERSION_ID` and as said (D-077).
+pub const PHP_FLOOR: (u32, &str) = (80400, "8.4");
+
+/// Whether `php` is a PHP the PHP side runs on: its version, or why not.
+///
+/// Asks it for `PHP_VERSION_ID` and `PHP_VERSION`, so a PHP older than the
+/// floor is refused by name before any test file runs, never by a syntax
+/// error halfway through the runner.
+pub fn php_version(php: &str) -> Result<String, String> {
+    let output = std::process::Command::new(php)
+        .args(["-n", "-r", "echo PHP_VERSION_ID, ' ', PHP_VERSION;"])
+        .output()
+        .map_err(|e| format!("{php} did not start: {e}"))?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    judge_version(php, said.trim())
+}
+
+/// The verdict on what `php` said its version is: `"<id> <version>"`.
+pub fn judge_version(php: &str, said: &str) -> Result<String, String> {
+    let (id, version) = said
+        .split_once(' ')
+        .and_then(|(id, version)| Some((id.parse::<u32>().ok()?, version)))
+        .ok_or_else(|| format!("{php} did not say its version: {said:?}"))?;
+    if id < PHP_FLOOR.0 {
+        return Err(format!(
+            "the PHP side runs on PHP {} or newer, and {php} is PHP {version}",
+            PHP_FLOOR.1
+        ));
+    }
+    Ok(version.to_owned())
+}
+
+/// The runner's files, by their path inside its folder: each embedded from
+/// `runner/` under the same path, so a path is written once.
+macro_rules! runner_files {
+    ($($path:literal),* $(,)?; $($other:expr),* $(,)?) => {
+        &[$(($path, include_str!(concat!("../runner/", $path))),)* $($other,)*]
+    };
+}
+
+const FILES: &[(&str, &str)] = runner_files![
+    "runner.php",
+    "impact.php",
+    "duplication.php",
+    "functions.php",
+    "src/Arch.php",
+    "src/ArchCall.php",
+    "src/AssertionFailed.php",
+    "src/Assertions.php",
+    "src/Binary.php",
+    "src/Browser/Browsing.php",
+    "src/Browser/HttpRequest.php",
+    "src/Browser/HttpResponse.php",
+    "src/Browser/KernelHandler.php",
+    "src/Browser/Names.php",
+    "src/Browser/Page.php",
+    "src/Browser/ProtocolError.php",
+    "src/Browser/RequestHandler.php",
+    "src/Browser/Selector.php",
+    "src/Coverage.php",
+    "src/Each.php",
+    "src/Events.php",
+    "src/Eventually.php",
+    "src/Expectation.php",
+    "src/Export.php",
+    "src/Filter.php",
+    "src/Graph.php",
+    "src/Inline.php",
+    "src/Markdown.php",
+    "src/Observe/Deferred.php",
+    "src/Observe/Docs.php",
+    "src/Observe/Files.php",
+    "src/Observe/Observer.php",
+    "src/Observe/Probes.php",
+    "src/Observe/Run.php",
+    "src/Observe/Values.php",
+    "src/PhpUnit/Assert.php",
+    "src/PhpUnit/AssertionFailedError.php",
+    "src/PhpUnit/ComparisonFailure.php",
+    "src/PhpUnit/Constraint.php",
+    "src/PhpUnit/Exception.php",
+    "src/PhpUnit/ExpectationFailedException.php",
+    "src/PhpUnit/Exporter.php",
+    "src/PhpUnit/LogicalNot.php",
+    "src/PhpUnit/Names.php",
+    "src/References.php",
+    "src/Registry.php",
+    "src/Runner.php",
+    "src/Running.php",
+    "src/Shape.php",
+    "src/Skipped.php",
+    "src/TestCall.php",
+    "src/TestCase.php",
+    "src/UsesCall.php",
+    ;
+    ("rules.json", RULES_JSON),
+];
+
+/// Exit code of a runner that could not read or load its file.
+pub const NOT_LOADED: i32 = 2;
+
+/// The runner as written to disk.
+#[derive(Debug, Clone)]
+pub struct Runner {
+    dir: PathBuf,
+}
+
+impl Runner {
+    /// Writes the runner into `base`, in a folder named by a fingerprint of
+    /// its files, and returns it. A folder already there is used as it is:
+    /// its name says its content. Two runs writing at once each write a
+    /// folder of their own and rename it into place; the second rename
+    /// finds the first's and keeps it.
+    pub fn install(base: &Path) -> io::Result<Self> {
+        let dir = base.join(format!("crucible-php-{:016x}", fingerprint()));
+        if dir.join("runner.php").is_file() {
+            return Ok(Self { dir });
+        }
+
+        // Named by process and by call, so no two writers share one.
+        static CALLS: AtomicU64 = AtomicU64::new(0);
+        let partial = base.join(format!(
+            "crucible-php-{:016x}.{}.{}",
+            fingerprint(),
+            std::process::id(),
+            CALLS.fetch_add(1, Ordering::Relaxed)
+        ));
+        for (path, content) in FILES {
+            let target = partial.join(path);
+            fs::create_dir_all(target.parent().expect("a runner file has a folder"))?;
+            fs::write(target, content)?;
+        }
+        if fs::rename(&partial, &dir).is_err() && dir.join("runner.php").is_file() {
+            fs::remove_dir_all(&partial)?;
+        }
+        if dir.join("runner.php").is_file() {
+            Ok(Self { dir })
+        } else {
+            Err(io::Error::other(format!(
+                "the runner did not land in {}",
+                dir.display()
+            )))
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// `php` running `file`, a path relative to `root`, with `bootstrap`
+    /// loaded first: the project's autoloader, so tests reach its classes,
+    /// what the run `declared`, and what it `asked`.
+    pub fn command(
+        &self,
+        php: &str,
+        root: &Path,
+        bootstrap: Option<&Path>,
+        declared: &Declarations,
+        asked: &Asked,
+        file: &str,
+    ) -> Command {
+        let mut command = Command::new(php);
+        for (name, value) in declared.ini.iter().chain(asked.ini) {
+            command.arg("-d").arg(format!("{name}={value}"));
+        }
+        command
+            .arg(self.dir.join("runner.php"))
+            .arg(self.dir.join("rules.json"))
+            .arg(bootstrap.map(Path::as_os_str).unwrap_or_default())
+            .arg(root)
+            .arg(file)
+            .arg(declared.names.join(","))
+            .arg(declared.source.join(","))
+            .arg(asked.filter.unwrap_or_default())
+            .arg(asked.coverage.map(Path::as_os_str).unwrap_or_default())
+            .arg(asked.observe.map(Path::as_os_str).unwrap_or_default())
+            .arg(declared.browser.unwrap_or_default())
+            .current_dir(root);
+        command
+    }
+}
+
+impl Runner {
+    /// `php` reading which of the test files reach a changed file: it takes
+    /// `{"tests": [...], "changed": [...]}` on stdin and answers
+    /// `{"selected": [...]}` (`runner/impact.php`).
+    pub fn impact(&self, php: &str, root: &Path, bootstrap: Option<&Path>) -> Command {
+        let mut command = Command::new(php);
+        command
+            .arg(self.dir.join("impact.php"))
+            .arg(root)
+            .arg(bootstrap.map(Path::as_os_str).unwrap_or_default())
+            .current_dir(root);
+        command
+    }
+
+    /// `php` asking the project's phpcpd-next for the clones `settings`
+    /// finds, a JSON object with `paths`: it answers `{"clones": N, "places":
+    /// [...]}` (`runner/duplication.php`).
+    pub fn duplication(
+        &self,
+        php: &str,
+        root: &Path,
+        bootstrap: Option<&Path>,
+        settings: &str,
+    ) -> Command {
+        let mut command = Command::new(php);
+        command
+            .arg(self.dir.join("duplication.php"))
+            .arg(root)
+            .arg(bootstrap.map(Path::as_os_str).unwrap_or_default())
+            .arg(settings)
+            .current_dir(root);
+        command
+    }
+}
+
+/// What one run asks of a runner, beside what the project declares.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Asked<'a> {
+    /// The pattern a test's id must match to run (`--filter`).
+    pub filter: Option<&'a str>,
+    /// Where the runner writes the lines each test ran (`--coverage`).
+    pub coverage: Option<&'a Path>,
+    /// Where the runner writes the types each source function was called
+    /// with and returned (`--observe-types`).
+    pub observe: Option<&'a Path>,
+    /// PHP settings that load the coverage driver, after the declared ones.
+    pub ini: &'a [(&'a str, &'a str)],
+}
+
+/// What a run declares to each runner; none of it is ever inferred.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Declarations<'a> {
+    /// The foreign-name declarations (`phpunit`).
+    pub names: &'a [&'a str],
+    /// The folders, relative to the root, holding the code the project owns,
+    /// which arch rules read.
+    pub source: &'a [&'a str],
+    /// The PHP settings `php` starts with.
+    pub ini: &'a [(&'a str, &'a str)],
+    /// The class that answers a page's requests, when the run drives a
+    /// browser: the runner then answers Crucible's browser names.
+    pub browser: Option<&'a str>,
+}
+
+/// FNV-1a over the runner's paths and content: changes whenever any file
+/// does, so a new build never runs an old runner.
+fn fingerprint() -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (path, content) in FILES {
+        for byte in path.bytes().chain([0]).chain(content.bytes()).chain([0]) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// The test files under `paths`, relative to `root`, with `/` between parts,
+/// sorted. A path that is a file is taken as it is; a folder is searched
+/// whole, for `*.crucible.md` files and, inside the declared `source`
+/// folders, for `.php` files with tests written inside them ([`inline`]).
+/// A path outside `root` is refused: ids are relative to the root.
+pub fn discover(root: &Path, paths: &[PathBuf], source: &[&str]) -> io::Result<Vec<String>> {
+    let source: Vec<PathBuf> = source.iter().map(|folder| root.join(folder)).collect();
+    let mut found = Vec::new();
+    for path in paths {
+        let path = if path.is_absolute() {
+            path.clone()
+        } else {
+            root.join(path)
+        };
+        if path.is_dir() {
+            walk(&path, &source, &mut found)?;
+        } else if path.is_file() {
+            found.push(path);
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} is no file or folder", path.display()),
+            ));
+        }
+    }
+
+    let mut relative = found
+        .iter()
+        .map(|path| {
+            path.strip_prefix(root)
+                .map(|inside| {
+                    inside
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
+                .map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("{} is outside {}", path.display(), root.display()),
+                    )
+                })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    relative.sort();
+    relative.dedup();
+    Ok(relative)
+}
+
+fn walk(dir: &Path, source: &[PathBuf], found: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if kind.is_dir() {
+            walk(&path, source, found)?;
+        } else if !kind.is_file() {
+            continue;
+        } else if name.ends_with(SUFFIX)
+            || (name.ends_with(".php")
+                && source.iter().any(|folder| path.starts_with(folder))
+                && inline(&fs::read_to_string(&path).unwrap_or_default()))
+        {
+            found.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Whether PHP source holds tests in Crucible's inline dialect, as Crucible's
+/// own pre-filter reads it: a check attribute, or a docblock line that is
+/// `@crucible` and an expression (`runner/src/Inline.php`). `@crucible-…` is
+/// another tag.
+pub fn inline(source: &str) -> bool {
+    source.contains("#[Check")
+        || source.contains("Crucible\\Attributes\\Check")
+        || source.lines().any(|line| {
+            let tag = line
+                .trim_start_matches([' ', '\t'])
+                .trim_start_matches('*')
+                .trim_start_matches([' ', '\t']);
+            tag.strip_prefix("@crucible")
+                .is_some_and(|rest| rest.starts_with([' ', '\t']) && !rest.trim().is_empty())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_php_older_than_the_floor_is_refused_by_name() {
+        assert_eq!(Ok("8.4.0".to_owned()), judge_version("php", "80400 8.4.0"));
+        assert_eq!(Ok("8.6.0".to_owned()), judge_version("php", "80600 8.6.0"));
+        assert_eq!(
+            Err("the PHP side runs on PHP 8.4 or newer, and php8.3 is PHP 8.3.37".to_owned()),
+            judge_version("php8.3", "80337 8.3.37")
+        );
+        assert!(
+            judge_version("php", "")
+                .unwrap_err()
+                .contains("did not say its version")
+        );
+    }
+
+    #[test]
+    fn the_php_on_path_is_one_the_side_runs_on() {
+        assert!(php_version("php").is_ok(), "{:?}", php_version("php"));
+        assert!(
+            php_version("no-such-php")
+                .unwrap_err()
+                .contains("did not start")
+        );
+    }
+
+    #[test]
+    fn every_runner_file_is_built_in() {
+        fn php_files(dir: &Path, found: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    php_files(&path, found);
+                } else if path.extension().is_some_and(|ext| ext == "php") {
+                    found.push(path);
+                }
+            }
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("runner");
+        let mut found = Vec::new();
+        php_files(&dir, &mut found);
+        let mut on_disk: Vec<String> = found
+            .iter()
+            .map(|path| {
+                path.strip_prefix(&dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        on_disk.sort();
+        let mut built_in: Vec<&str> = FILES
+            .iter()
+            .map(|(path, _)| *path)
+            .filter(|p| p.ends_with(".php"))
+            .collect();
+        built_in.sort_unstable();
+        assert_eq!(on_disk, built_in);
+    }
+
+    #[test]
+    fn discovery_finds_only_test_files_sorted_and_relative() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture");
+        let found = discover(
+            &fixture,
+            &[PathBuf::from("tests"), PathBuf::from("tests/Unit")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            vec![
+                "tests/Unit/PhpUnit.crucible.md",
+                "tests/Unit/Runner.crucible.md",
+                "tests/Unit/Steps.crucible.md"
+            ],
+            found
+        );
+    }
+
+    #[test]
+    fn a_source_file_with_inline_tests_is_found_only_inside_the_declared_source() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture");
+        let everything = [
+            PathBuf::from("tests"),
+            PathBuf::from("src"),
+            PathBuf::from("inline"),
+        ];
+        let declared = discover(&fixture, &everything, &["inline"]).unwrap();
+        assert!(
+            declared.contains(&"inline/Temperature.php".to_owned()),
+            "{declared:?}"
+        );
+        // Read with no inline tests in it: the source the arch rules read.
+        assert!(
+            !declared.iter().any(|file| file.starts_with("src/")),
+            "{declared:?}"
+        );
+        assert!(
+            !discover(&fixture, &everything, &[])
+                .unwrap()
+                .iter()
+                .any(|file| file.ends_with(".php"))
+        );
+    }
+
+    #[test]
+    fn inline_tests_are_a_check_or_a_doctest_line_and_no_other_tag() {
+        assert!(inline("#[Check(args: [1], returns: 2)]"));
+        assert!(inline("use LucianoPereira\\Crucible\\Attributes\\Check;"));
+        assert!(inline(
+            "    /**\n     * @crucible expect(1)->toBe(1)\n     */"
+        ));
+        assert!(!inline("     * @crucible-equivalent the mutant"));
+        assert!(!inline("     * @crucible"));
+        assert!(!inline("// says @crucible expect(1) mid-line"));
+    }
+
+    #[test]
+    fn a_path_outside_the_root_is_refused() {
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = crate_dir.join("tests/fixture/tests/Unit/Runner.crucible.md");
+        assert!(discover(&crate_dir.join("src"), &[file], &[]).is_err());
+    }
+}

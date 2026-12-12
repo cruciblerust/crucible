@@ -1,0 +1,17 @@
+## exit 0
+## stdout
+crucible: cargo crucible
+executor: nextest
+
+PASS tests (passed, <t>, exit 0)
+
+PASS doctests (passed, <t>, exit 0)
+
+PASS coverage (passed, <t>, exit 0)
+  lines 90.00% (9/10)
+
+PASS mutants (passed, <t>, exit 0)
+  MSI 100.0% over 5 covered mutants (5 caught, 0 timed out, 0 missed)
+
+result: status=passed steps=4 failed=0 errored=0 missing=0
+## stderr

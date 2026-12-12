@@ -1,0 +1,12 @@
+[package]
+name = "probe"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.crucible.plugins.tap]
+kind = "subscriber"
+argv = ["sh", "-c", "cat > target/golden-subscriber.ndjson"]
+
+[package.metadata.crucible.plugins.copy]
+kind = "report-format"
+argv = ["sh", "-c", "cat > {output}"]

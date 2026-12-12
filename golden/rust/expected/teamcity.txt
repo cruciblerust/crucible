@@ -1,0 +1,12 @@
+## exit 1
+## stdout
+##teamcity[testSuiteStarted name='Crucible' flowId='<pid>']
+##teamcity[testSuiteStarted name='src/lib.rs' locationHint='file://src/lib.rs' flowId='<pid>']
+##teamcity[testStarted name='adds' locationHint='file://src/lib.rs:11' flowId='<pid>']
+##teamcity[testFinished name='adds' duration='0' flowId='<pid>']
+##teamcity[testStarted name='fails' locationHint='file://src/lib.rs:16' flowId='<pid>']
+##teamcity[testFailed name='fails' message='failed' details='' duration='0' flowId='<pid>']
+##teamcity[testFinished name='fails' duration='0' flowId='<pid>']
+##teamcity[testSuiteFinished name='src/lib.rs' flowId='<pid>']
+##teamcity[testSuiteFinished name='Crucible' flowId='<pid>']
+## stderr

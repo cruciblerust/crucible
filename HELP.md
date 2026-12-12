@@ -1,7 +1,11 @@
-# Crucible for Rust — command-line options
+# Crucible — command-line options
 
-`cargo crucible` and `cargo-crucible` are the same program. Cargo calls the installed
-`cargo-crucible` binary and strips the subcommand name; a direct invocation works too.
+One program, `cargo-crucible`, for PHP and Rust. `cargo crucible` is always the Rust side: Cargo
+calls the installed `cargo-crucible` binary and strips the subcommand name. The bare
+`cargo-crucible` reads its project: a root with `crucible.md` or `composer.json` is the PHP side,
+a root with only `Cargo.toml` the Rust side, a root with neither the PHP side. `--root DIR` names
+the root, else it is the working directory. "Options" below are the Rust side's; "PHP options"
+are the PHP side's.
 
 ## Usage
 
@@ -86,6 +90,41 @@ cargo crucible [OPTIONS] [FILTER]
 | `--explain <rule>` | Print what one Laravel rule reports. An unknown rule is an error. |
 | `-h`, `--help` | Print this help. |
 | `-V`, `--version` | Print the version. |
+
+## PHP options
+
+```text
+cargo-crucible [OPTIONS] [PATH ...]
+```
+
+Each `PATH` is a test file or a folder under the root, `tests` by default. The rules, exit
+codes, report formats, readers and plugins are the Rust side's (see "Formats", "Event stream"
+and "Exit codes").
+
+| Option | Meaning |
+|---|---|
+| `--root DIR` | The project's root, which holds `crucible.md` or `composer.json`; the working directory by default |
+| `--php BIN` | The `php` each test file runs in; `php` by default |
+| `--jobs N` | Test files at once; the machine's cores by default |
+| `--events FILE` | Write the run's event stream to `FILE` |
+| `--filter PATTERN` | Run the tests whose id matches: a regular expression, else a case-insensitive part of the id, `*` any run of characters |
+| `--changed[=REF]` | Run the test files that reach what differs from `REF` (`HEAD` by default), the working tree and untracked files with it |
+| `--related FILE` | Run the test files that reach `FILE`; repeatable |
+| `--coverage` | Record the lines each test runs with Xdebug or pcov, write the published coverage formats and judge the declared targets |
+| `--observe-types` | Hold the declared source's phpdocs to what the tests passed and got back |
+| `--teamcity` | Write TeamCity service messages on stdout |
+| `--testdox` | Write the testdox documentation on stdout |
+| `--testdox-text FILE` | Write the testdox documentation as text to `FILE` |
+| `--testdox-html FILE` | Write the testdox documentation as HTML to `FILE` |
+| `--testdox-summary FILE` | Write the testdox tally alone to `FILE` |
+| `--log-otr FILE` | Write the Open Test Reporting log to `FILE` |
+| `--format FORMAT` | Print the run report on stdout as `human`, `agent`, `json`, `markdown`, `junit`, `sarif`, `ndjson` or `pdf`; the run's own text goes to stderr |
+| `--report FORMAT=PATH` | Also write the run report to `PATH`, in a format or a declared report-format plugin; repeatable |
+| `--order-by ORDER` | Run the files in `default`, `defects`, `duration`, `random` or `reverse` order |
+| `--random-order-seed N` | Seed `--order-by random`; the clock by default, and said |
+| `--subscriber NAME` | Feed a declared subscriber plugin the event stream; repeatable |
+| `--view NAME` | Show a declared progress-view plugin while the run runs |
+| `--help` | Print the usage |
 
 ## Formats
 
@@ -309,6 +348,9 @@ view never touch each other.
 | `0` | Every step passed. |
 | `1` | A step failed. |
 | `2` | The run could not proceed — metadata, git, an invocation error, or a tool a step needs is not installed. |
+
+The PHP side exits the same way: `1` when a test or a declared check did not pass, `2` when the
+run could not proceed (an unknown option or declaration, a bootstrap that is not there).
 
 A step says which of three things happened: `failed` when its tool ran and found something,
 `error` when Crucible or the tool broke while running, and `missing` when the tool is not

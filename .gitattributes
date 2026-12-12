@@ -1,0 +1,8 @@
+# Every text file is checked out with LF on every OS: the tests read HELP.md,
+# MANUAL.md and the fixtures and compare them to what the code holds, and the
+# golden runs compare bytes. Windows runners otherwise check out CRLF.
+* text=auto eol=lf
+
+# The golden runs' expected files are what the tools print, byte for byte,
+# trailing spaces included: whitespace checks do not apply to them.
+golden/rust/expected/** -whitespace

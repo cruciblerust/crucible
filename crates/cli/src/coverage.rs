@@ -1,0 +1,348 @@
+//! `--coverage`: the lines each test ran, as Crucible collects them (its
+//! MANUAL, "Coverage"; DESIGN D-041; `spec/cache-formats.md`).
+//!
+//! Each runner writes an artifact of its own (`runner/src/Coverage.php`) into
+//! `coverage.tmp` under the cache; the run then merges them. A runner that
+//! leaves none fails the run: a fraction of the suite is never judged as the
+//! whole. The merge is written as the cache formats Crucible publishes:
+//! `coverage-lines.json` (version 2), replaced, and `coverage-map.json`
+//! (version 2), the test files' edges unioned into what earlier runs saw,
+//! since a filtered run executes less and must not shrink the map.
+//!
+//! The report lists each source file under 100% with the lines no test ran,
+//! then each declared target, then the total. A score is floored at two
+//! places, never rounded up. A target under its floor fails the run. A source
+//! file no test loaded has no lines the driver reported, so it is named, not
+//! counted.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::{Map, Value, json};
+
+use crate::declared::Declared;
+
+/// The PHP settings that load a coverage driver for `php`: none when it
+/// loads one already; else coverage mode for an Xdebug its php.ini loads in
+/// another mode (`develop`, `debug`); else Xdebug in coverage mode, else
+/// pcov, each asked by its bare name as php finds it in its extension folder.
+pub fn driver(php: &str) -> Result<Vec<(String, String)>, String> {
+    let candidates: [&[(&str, &str)]; 4] = [
+        &[],
+        &[("xdebug.mode", "coverage")],
+        &[("zend_extension", "xdebug"), ("xdebug.mode", "coverage")],
+        &[("extension", "pcov"), ("pcov.enabled", "1")],
+    ];
+    for settings in candidates {
+        let mut probe = Command::new(php);
+        for (name, value) in settings {
+            probe.arg("-d").arg(format!("{name}={value}"));
+        }
+        let answer = probe
+            .arg("-r")
+            .arg(r#"echo (extension_loaded('xdebug') && in_array('coverage', explode(',', (string) ini_get('xdebug.mode')), true)) || function_exists('pcov\start') ? 'yes' : 'no';"#)
+            .output()
+            .map_err(|e| format!("{php} did not start: {e}"))?;
+        if String::from_utf8_lossy(&answer.stdout).trim() == "yes" {
+            return Ok(settings
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect());
+        }
+    }
+    Err(format!(
+        "coverage needs Xdebug or pcov, and {php} loads neither, by its php.ini or by name (`-d zend_extension=xdebug`, `-d extension=pcov`)"
+    ))
+}
+
+/// The folder the runners write their artifacts to, emptied.
+pub fn prepare(cache: &Path) -> Result<PathBuf, String> {
+    let dir = cache.join("coverage.tmp");
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Where the runner of `file` writes its artifact.
+pub fn artifact(dir: &Path, file: &str) -> PathBuf {
+    dir.join(format!("{}.json", file.replace('/', "__")))
+}
+
+/// The run's coverage, merged.
+#[derive(Default)]
+pub struct Merged {
+    /// test id ⇒ source file ⇒ lines it ran
+    tests: BTreeMap<String, BTreeMap<String, Vec<u64>>>,
+    /// source file ⇒ every line the driver reported
+    executable: BTreeMap<String, BTreeSet<u64>>,
+    /// test id ⇒ other project files it ran
+    loaded: BTreeMap<String, Vec<String>>,
+    hashes: BTreeMap<String, String>,
+}
+
+impl Merged {
+    /// Every runner's artifact, or which ones are missing.
+    pub fn read(dir: &Path, files: &[String]) -> Result<Self, String> {
+        let mut merged = Self::default();
+        let mut missing = Vec::new();
+        for file in files {
+            let Ok(text) = fs::read_to_string(artifact(dir, file)) else {
+                missing.push(file.as_str());
+                continue;
+            };
+            let part: Value =
+                serde_json::from_str(&text).map_err(|e| format!("the coverage of {file}: {e}"))?;
+            for (id, by_file) in object(&part["tests"]) {
+                let entry = merged.tests.entry(id.clone()).or_default();
+                for (source, lines) in object(by_file) {
+                    entry.insert(source.clone(), numbers(lines));
+                }
+            }
+            for (source, lines) in object(&part["executable"]) {
+                merged
+                    .executable
+                    .entry(source.clone())
+                    .or_default()
+                    .extend(numbers(lines));
+            }
+            for (id, others) in object(&part["loaded"]) {
+                merged.loaded.insert(id.clone(), texts(others));
+            }
+            for (path, hash) in object(&part["hashes"]) {
+                if let Some(hash) = hash.as_str() {
+                    merged.hashes.insert(path.clone(), hash.to_owned());
+                }
+            }
+        }
+        if missing.is_empty() {
+            Ok(merged)
+        } else {
+            Err(format!(
+                "no coverage came from {}: a run judged on part of its files is not judged",
+                missing.join(", ")
+            ))
+        }
+    }
+
+    /// Writes `coverage-lines.json` and unions this run's edges into `coverage-map.json`.
+    pub fn write(&self, cache: &Path, root: &Path) -> Result<(), String> {
+        let lines = json!({
+            "version": 2,
+            "tests": self.tests,
+            "executable": self.executable,
+            "loaded": self.loaded,
+            "hashes": self.hashes,
+        });
+        replace(&cache.join("coverage-lines.json"), &lines)?;
+
+        let path = cache.join("coverage-map.json");
+        let old = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let old = old
+            .filter(|map| map["version"] == 2)
+            .unwrap_or_else(|| json!({}));
+        let mut edges: BTreeMap<String, Vec<String>> = object(&old["edges"])
+            .map(|(test, files)| (test.clone(), texts(files)))
+            .collect();
+        let mut hashes: BTreeMap<String, String> = object(&old["hashes"])
+            .filter_map(|(file, hash)| hash.as_str().map(|hash| (file.clone(), hash.to_owned())))
+            .collect();
+        for (id, by_file) in &self.tests {
+            let test = id.split("::").next().unwrap_or(id).to_owned();
+            let known = edges.entry(test).or_default();
+            for source in by_file.keys() {
+                if !known.contains(source) {
+                    known.push(source.clone());
+                }
+            }
+        }
+        edges.retain(|test, _| root.join(test).is_file());
+        hashes.extend(self.hashes.clone());
+        replace(
+            &path,
+            &json!({ "version": 2, "edges": edges, "hashes": hashes }),
+        )
+    }
+
+    /// The report, and whether every target holds its floor.
+    pub fn report(
+        &self,
+        out: &mut impl Write,
+        root: &Path,
+        declared: &Declared,
+    ) -> io::Result<bool> {
+        let ran: BTreeMap<&str, BTreeSet<u64>> = self
+            .tests
+            .values()
+            .flat_map(|by_file| by_file.iter())
+            .fold(BTreeMap::new(), |mut ran, (file, lines)| {
+                ran.entry(file.as_str())
+                    .or_insert_with(BTreeSet::new)
+                    .extend(lines.iter().copied());
+                ran
+            });
+        let score = |file: &str| -> (usize, usize, Vec<u64>) {
+            let executable = &self.executable[file];
+            let covered = ran.get(file);
+            let missed: Vec<u64> = executable
+                .iter()
+                .copied()
+                .filter(|line| !covered.is_some_and(|c| c.contains(line)))
+                .collect();
+            (executable.len() - missed.len(), executable.len(), missed)
+        };
+
+        writeln!(out, "Coverage")?;
+        let (mut covered, mut total) = (0, 0);
+        for file in self.executable.keys() {
+            let (hit, all, missed) = score(file);
+            covered += hit;
+            total += all;
+            if !missed.is_empty() {
+                writeln!(out, "  {:>7}  {file}  {}", percent(hit, all), runs(&missed))?;
+            }
+        }
+
+        let mut holds = true;
+        for (name, target) in &declared.coverage {
+            let prefix = format!("{}/", target.path);
+            let (hit, all) = self
+                .executable
+                .keys()
+                .filter(|file| file.starts_with(&prefix))
+                .map(|file| score(file))
+                .fold((0, 0), |(h, a), (hit, all, _)| (h + hit, a + all));
+            let floored = floored(hit, all);
+            let verdict = if all == 0 {
+                holds = false;
+                "no line of it ran or loaded: a floor over nothing judges nothing".to_owned()
+            } else if floored < target.min {
+                holds = false;
+                format!("under its floor of {:.2}%", target.min)
+            } else {
+                format!("floor {:.2}%", target.min)
+            };
+            writeln!(
+                out,
+                "  {name:<14} {:>7}  {hit}/{all} lines, {verdict}",
+                percent(hit, all)
+            )?;
+        }
+        writeln!(
+            out,
+            "  {:<14} {:>7}  {covered}/{total} lines",
+            "total",
+            percent(covered, total)
+        )?;
+
+        let unloaded = unloaded(root, declared, &self.executable);
+        if !unloaded.is_empty() {
+            writeln!(
+                out,
+                "  {} source files no test loaded, not counted: {}",
+                unloaded.len(),
+                unloaded.join(", ")
+            )?;
+        }
+        Ok(holds)
+    }
+}
+
+/// The share, floored at two places.
+fn floored(hit: usize, all: usize) -> f64 {
+    if all == 0 {
+        return 0.0;
+    }
+    (hit as f64 * 10_000.0 / all as f64).floor() / 100.0
+}
+
+fn percent(hit: usize, all: usize) -> String {
+    format!("{:.2}%", floored(hit, all))
+}
+
+/// Lines as runs: `12..18, 30`.
+fn runs(lines: &[u64]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let start = lines[at];
+        let mut end = start;
+        while at + 1 < lines.len() && lines[at + 1] == end + 1 {
+            at += 1;
+            end = lines[at];
+        }
+        parts.push(if start == end {
+            start.to_string()
+        } else {
+            format!("{start}..{end}")
+        });
+        at += 1;
+    }
+    parts.join(", ")
+}
+
+/// The PHP files under the declared source no test loaded.
+fn unloaded(
+    root: &Path,
+    declared: &Declared,
+    seen: &BTreeMap<String, BTreeSet<u64>>,
+) -> Vec<String> {
+    fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|ext| ext == "php") {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for folder in &declared.source {
+        walk(&root.join(folder), &mut found);
+    }
+    let mut names: Vec<String> = found
+        .iter()
+        .filter_map(|path| path.strip_prefix(root).ok())
+        .map(|path| path.to_string_lossy().into_owned())
+        .filter(|file| !seen.contains_key(file))
+        .collect();
+    names.sort();
+    names
+}
+
+fn replace(path: &Path, value: &Value) -> Result<(), String> {
+    crate::cache::replace(path, &value.to_string())
+}
+
+fn object(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    value.as_object().into_iter().flat_map(Map::iter)
+}
+
+fn numbers(value: &Value) -> Vec<u64> {
+    value
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_u64).collect())
+        .unwrap_or_default()
+}
+
+fn texts(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}

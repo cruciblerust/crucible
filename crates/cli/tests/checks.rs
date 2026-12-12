@@ -1,0 +1,216 @@
+//! The checks the root `crucible.md` declares: run before the tests, each
+//! judged by its tool's one requirement, a failed one failing the run.
+//! PHPStan and phpcpd-next are the real packages, linked from the project
+//! `CRUCIBLE_ORACLE` names; without it those tests are ignored by name.
+//!
+//! Unix only: they run `sh`, `true` or shell scripts, and link the oracle with a symlink.
+#![cfg(unix)]
+
+use std::path::PathBuf;
+
+mod common;
+use common::{crucible, said, says};
+
+const PASSING: &str =
+    "# A\n\n```php\nit('holds', function (): void { expect(1)->toBe(1); });\n```\n";
+
+fn project(test: &str, checks: &str) -> PathBuf {
+    let root = common::root("checks", test, &["tests"]);
+    std::fs::write(root.join("tests/A.crucible.md"), PASSING).unwrap();
+    std::fs::write(
+        root.join("crucible.md"),
+        format!("# The run\n\n```json\n{{\"checks\": {checks}}}\n```\n"),
+    )
+    .unwrap();
+    root
+}
+
+#[test]
+fn a_command_passes_on_exit_zero_and_fails_with_what_it_printed() {
+    let root = project(
+        "commands",
+        r#"{"quiet": {"command": ["true"]}, "loud": {"command": ["sh", "-c", "echo it broke; exit 3"]}}"#,
+    );
+    let events = root.join("events.jsonl");
+    let output = crucible(&root, &["--events", events.to_str().unwrap()]);
+    let stream = std::fs::read_to_string(&events).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    let said = said(&output);
+
+    says(
+        &said,
+        &[
+            "crucible: 2 checks",
+            "FAIL  check loud, ",
+            "      exit 3\n      it broke\n",
+            "check quiet: pass, ",
+        ],
+    );
+    // The checks are said before the tests, and the tests still run.
+    assert!(
+        said.find("check quiet").unwrap() < said.find("1 tests in 1 files").unwrap(),
+        "{said}"
+    );
+    assert!(said.contains(": 1 pass"), "{said}");
+    assert!(said.contains("1 of 2 checks did not pass"), "{said}");
+    assert_eq!(Some(1), output.status.code(), "{said}");
+
+    // Their events lead the stream, after run:start.
+    let names: Vec<&str> = stream
+        .lines()
+        .map(|line| {
+            line.split("\"event\":\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        ["run:start", "check:finish", "check:finish"],
+        names[..3],
+        "{stream}"
+    );
+    assert!(
+        stream.contains(r#""name":"loud","outcome":"fail""#),
+        "{stream}"
+    );
+}
+
+#[test]
+fn a_command_past_its_timeout_is_killed_and_errors() {
+    let root = project(
+        "timeout",
+        r#"{"slow": {"command": ["sleep", "5"], "timeout": 0.2}}"#,
+    );
+    let output = crucible(&root, &[]);
+    std::fs::remove_dir_all(&root).unwrap();
+    let said = said(&output);
+
+    assert!(said.contains("ERROR check slow, 0.2"), "{said}");
+    assert!(said.contains("killed after 0.2 s, its timeout"), "{said}");
+    assert_eq!(Some(1), output.status.code(), "{said}");
+}
+
+#[test]
+fn a_check_that_names_no_tool_or_two_or_a_setting_its_tool_lacks_refuses_the_run() {
+    for (checks, why) in [
+        (
+            r#"{"x": {}}"#,
+            "the check `x` with 0 tools; a check names one: command, phpstan or phpcpd",
+        ),
+        (
+            r#"{"x": {"command": ["true"], "phpstan": "p.neon"}}"#,
+            "the check `x` with 2 tools",
+        ),
+        (
+            r#"{"x": {"command": []}}"#,
+            "the check `x` with a command that is no list of its words",
+        ),
+        (
+            r#"{"x": {"command": ["true"], "preset": "laravel"}}"#,
+            "the check `x` with `preset`, which its tool does not take",
+        ),
+        (
+            r#"{"x": {"phpcpd": ["app"]}}"#,
+            "the check `x` without `clones`",
+        ),
+        (
+            r#"{"x": {"command": ["true"], "timeout": 0}}"#,
+            "a timeout that is no number of seconds above 0",
+        ),
+    ] {
+        let root = project("refused", checks);
+        let output = crucible(&root, &[]);
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = said(&output);
+        assert!(said.contains(why), "{checks}: {said}");
+        assert_eq!(Some(2), output.status.code(), "{checks}: {said}");
+    }
+}
+
+const TWICE: &str = r#"<?php
+
+declare(strict_types=1);
+
+final class NAME
+{
+    /** @param list<int> $values */
+    public function spread(array $values): int
+    {
+        $total = 0;
+        $count = 0;
+        foreach ($values as $value) {
+            if ($value > 10) {
+                $total += $value * 2;
+                $count += 1;
+            } elseif ($value > 5) {
+                $total += $value * 3;
+                $count += 2;
+            } else {
+                $total += $value * 4;
+                $count += 3;
+            }
+        }
+
+        return $count === 0 ? 0 : intdiv($total, $count);
+    }
+}
+"#;
+
+/// A project with the oracle's `vendor` linked in and two classes that are
+/// one clone, `app/Wrong.php` passing a string where PHPStan wants an int.
+fn oracle(test: &str, checks: &str) -> PathBuf {
+    let oracle = PathBuf::from(
+        std::env::var("CRUCIBLE_ORACLE").expect("CRUCIBLE_ORACLE names the oracle project"),
+    );
+    let root = project(test, checks);
+    std::os::unix::fs::symlink(oracle.join("vendor"), root.join("vendor")).unwrap();
+    std::fs::create_dir_all(root.join("app")).unwrap();
+    std::fs::write(root.join("app/One.php"), TWICE.replace("NAME", "One")).unwrap();
+    std::fs::write(root.join("app/Two.php"), TWICE.replace("NAME", "Two")).unwrap();
+    std::fs::write(root.join("app/Wrong.php"), "<?php\n\ndeclare(strict_types=1);\n\nfunction wrong(): int\n{\n    return intdiv('9', 2);\n}\n").unwrap();
+    std::fs::write(
+        root.join("phpstan.neon"),
+        "parameters:\n    level: max\n    paths:\n        - app\n",
+    )
+    .unwrap();
+    root
+}
+
+#[test]
+#[ignore = "needs CRUCIBLE_ORACLE: a project with phpstan/phpstan and phpcpd-next/phpcpd installed"]
+fn phpstan_fails_on_each_finding_and_phpcpd_on_a_count_other_than_the_one_declared() {
+    let root = oracle(
+        "oracle",
+        r#"{"stan": {"phpstan": "phpstan.neon"}, "held": {"phpcpd": ["app"], "clones": 1, "minTokens": 40}, "fell": {"phpcpd": ["app"], "clones": 2, "minTokens": 40}}"#,
+    );
+    std::fs::write(
+        root.join("crucible.md"),
+        std::fs::read_to_string(root.join("crucible.md"))
+            .unwrap()
+            .replace(
+                "{\"checks\"",
+                "{\"bootstrap\": \"vendor/autoload.php\", \"checks\"",
+            ),
+    )
+    .unwrap();
+    let output = crucible(&root, &[]);
+    std::fs::remove_dir_all(&root).unwrap();
+    let said = said(&output);
+
+    says(
+        &said,
+        &[
+            "FAIL  check stan, ",
+            "      expected 0, found 1\n      app/Wrong.php:7  ",
+            "[argument.type]",
+            "check held: pass, ",
+        ],
+    );
+    // One clone fewer than declared fails too: the number is lowered with it.
+    assert!(said.contains("FAIL  check fell, "), "{said}");
+    assert!(said.contains("      expected 2, found 1\n      25 lines duplicated across app/One.php:3 ↔ app/Two.php:3\n"), "{said}");
+    assert_eq!(Some(1), output.status.code(), "{said}");
+}

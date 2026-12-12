@@ -1,0 +1,14 @@
+[package]
+name = "crucible-rules"
+description = "Crucible's rules, shared by its PHP and Rust sides: outcomes, history, orders, sizes, exit codes and the event envelope"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

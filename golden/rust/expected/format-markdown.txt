@@ -1,0 +1,40 @@
+## exit 1
+## stdout
+# cargo crucible
+
+**Status:** failed
+- **Executor:** nextest
+
+## Steps
+
+| Step | Outcome | Exit |
+| --- | --- | --- |
+| tests | failed | 100 |
+| doctests | passed | 0 |
+
+### tests
+
+```text
+
+    failures:
+
+    failures:
+        tests::fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out
+
+  stderr ───
+
+    thread 'tests::fails' panicked at src/lib.rs:17:9:
+    assertion `left == right` failed
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+        FAIL probe tests::fails
+error: test run failed
+```
+
+**Result:** status=failed steps=2 failed=1 errored=0 missing=0
+## stderr

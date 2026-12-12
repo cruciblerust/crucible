@@ -1,0 +1,122 @@
+## exit 0
+## stdout
+One agent-first loop over the real Rust test harness
+
+Usage: cargo crucible [OPTIONS] [FILTER]
+
+Arguments:
+  [FILTER]  A test-name filter, passed to cargo test
+
+Options:
+      --format <FORMAT>              Output format [default: human] [possible values: human, agent,
+                                     json, markdown, junit, sarif, ndjson, pdf]
+      --view <VIEW>                  Live progress view: auto, plain, console, map,
+                                     console-fullscreen, map-fullscreen, or a progress-view plugin's
+                                     name (D-050) [default: auto]
+      --subscriber <NAME>            Feed the live event stream to a subscriber plugin; repeatable
+                                     (D-050)
+      --executor <EXECUTOR>          Test executor. auto uses nextest when it is installed [default:
+                                     auto] [possible values: auto, cargo, nextest]
+      --doctor                       Check the toolchain and project instead of running tests
+      --watch                        Re-run when source files change. Ctrl-C stops it
+      --no-tests                     Run checks without running tests; needs --check or a configured
+                                     check
+      --report <FORMAT=PATH>         Write an extra report to a file, as FORMAT=PATH; repeatable
+      --log-events-json <FILE>       Write the live event stream as NDJSON to FILE (D-034)
+      --log-events-text <FILE>       Write the live event stream as `seq event` lines to FILE
+      --log-events-verbose <FILE>    Write the live event stream as `seq event key=value` lines to
+                                     FILE
+      --init                         Write a starter [package.metadata.crucible] table into
+                                     Cargo.toml (D-053)
+      --manual                       Print the manual; the same as `cargo crucible manual` (D-053)
+      --teamcity                     Replace the progress output with TeamCity service messages
+                                     (D-049)
+      --testdox                      Replace the progress output with the testdox documentation
+                                     (D-049)
+      --testdox-text <FILE>          Write the testdox documentation as text to FILE
+      --testdox-html <FILE>          Write the testdox documentation as an HTML page to FILE
+      --testdox-summary <FILE>       Write the testdox tally alone to FILE
+      --log-otr <FILE>               Write an Open Test Reporting event log to FILE
+      --completion <SHELL>           Print the tab-completion script for a shell and exit [possible
+                                     values: bash, zsh, fish]
+      --reproducible                 Leave out what the run's timing decides in what is written for
+                                     machines, and stamp times with SOURCE_DATE_EPOCH (the epoch
+                                     when unset), so two runs write the same bytes
+      --min <PERCENT>                Fail the coverage step below this line coverage, judged as
+                                     printed (two places); asks for the coverage check (D-035)
+      --coverage-branch              Also collect branch coverage, on a nightly toolchain; runs the
+                                     coverage check (D-036)
+      --coverage-condition           Also collect condition coverage, on a nightly toolchain; runs
+                                     the coverage check (D-055)
+      --path-coverage                Also collect path coverage, from an instrumented copy of the
+                                     workspace; runs the coverage check (D-060)
+      --coverage-cobertura <FILE>    Write llvm-cov's Cobertura XML to FILE; runs the coverage check
+      --coverage-html <DIR>          Write llvm-cov's HTML report into DIR; runs the coverage check
+      --coverage-text <FILE>         Write llvm-cov's text report to FILE; runs the coverage check
+      --coverage-lcov <FILE>         Write llvm-cov's LCOV to FILE; runs the coverage check
+      --coverage-clover <FILE>       Write a Clover XML report to FILE; runs the coverage check
+                                     (D-039)
+      --coverage-openclover <FILE>   Write an OpenClover XML report to FILE; runs the coverage check
+                                     (D-039)
+      --coverage-crap4j <FILE>       Write a Crap4J XML report to FILE; runs the coverage check
+                                     (D-040)
+      --coverage-xml <DIR>           Write PHPUnit's coverage XML into DIR; runs the coverage check
+                                     (D-051)
+      --retries <N>                  Retry failing tests N times; needs cargo nextest
+      --shard <M/N>                  Run the Mth of N hash-stable shards; needs cargo nextest
+      --test-threads <N>             Number of test threads; passed to cargo or nextest
+      --stop-on-failure              Stop at the first failure: nextest cancels the tests not yet
+                                     started, cargo finishes the failing test binary and skips the
+                                     rest
+      --fail-on-all-issues           Turn on every fail-on option
+      --fail-on-flaky                Fail the run when a test passed only on retry; needs cargo
+                                     nextest's retries
+      --fail-on-empty-test-suite     Fail the run when it ran no test; the default (D-057)
+      --no-fail-on-empty-test-suite  Pass a run that ran no test (D-057) [alias:
+                                     --do-not-fail-on-empty-test-suite]
+      --fail-on-skipped              Fail the run when a selected test is ignored (D-033)
+      --exclude-filter <NAME>        Leave out tests whose name contains NAME; repeatable. Passed as
+                                     `--skip`
+      --jobs <N>                     Number of build jobs; passed to cargo or nextest
+      --changed[=<REF>]              Select the packages touched since HEAD, or since REF with
+                                     --changed=REF. --dirty is the working-tree spelling [alias:
+                                     --dirty]
+      --related <FILE>               Select the packages containing these files; repeat or
+                                     comma-separate
+      --last-failed                  Select the packages that failed or errored in the last recorded
+                                     run
+      --check <CHECKS>               Run checks after the tests; repeat or comma-separate.
+                                     Supported: cpd, fmt, clippy, coverage, mutants, typecheck,
+                                     laravel
+      --list                         List tests instead of running them
+      --order-by <ORDER>             Run the tests in this order, each alone, through Crucible's
+                                     executor (D-047) [default: default] [possible values: default,
+                                     reverse, random, defects, duration, size]
+      --profile                      List the slowest tests, each with its share of the tests' time
+                                     (D-048)
+      --random-order-seed <N>        The seed for --order-by random, so an order can be replayed
+      --repeat <N>                   Run every selected test N times, pass or fail, through
+                                     Crucible's executor
+      --testsuite <SUITE>            Run only these suites: lib, bin:<n>, test:<n>, example:<n>,
+                                     bench:<n>, doc, md, or a runner's name; comma-separate (D-046)
+      --exclude-testsuite <SUITE>    Never run these suites; exclusion wins over --testsuite
+      --group <GROUP>                Run only tests marked with one of these groups
+      --exclude-group <GROUP>        Never run tests marked with one of these groups; exclusion wins
+      --run-test-id <ID>             Run the test with this id, as --list-tests-json gives it;
+                                     repeatable
+      --test-id-filter-file <FILE>   Run the ids listed in FILE, one per line, `#` starting a
+                                     comment
+      --test-files-file <FILE>       Run the tests declared in the files listed in FILE, one per
+                                     line
+      --list-suites                  List the test suites
+      --list-groups                  List the groups the tests are marked with
+      --todos                        List the todo tests: the open work
+      --assignee <NAME>              Narrow --todos to one assignee
+      --issue <ID>                   Narrow --todos to one issue
+      --list-tests-json              List the tests as one JSON document, each with its id, file,
+                                     name and line (D-045)
+      --rules                        List the Laravel rules and what each reports
+      --explain <RULE>               Explain one Laravel rule
+  -h, --help                         Print help
+  -V, --version                      Print version
+## stderr

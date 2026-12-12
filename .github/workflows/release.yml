@@ -1,0 +1,77 @@
+name: Release
+
+# Runs when a v* tag is pushed. Two jobs, and the split is the point:
+#
+#   verify — read-only. The tag must name the version every crate carries
+#            (the workspace's version), and each crate's package must ship
+#            what it needs and nothing that must not ship
+#            (.github/scripts/check-packages.sh). A version is immutable
+#            once crates.io has it, so this is the last moment to be wrong.
+#
+#   draft  — the ONLY job in this repository with write access, and it has
+#            it for one thing: creating a DRAFT release. A person publishes
+#            it, and publishes the crates. ci.yml's header says its read-only
+#            trade stops being safe the moment a step with a token is added;
+#            this is that step, so it lives here, alone, after verify.
+#
+# Every action is pinned to a commit SHA, as in ci.yml.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: The tag, the versions and the packages agree
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      # Compared as Cargo compares them: the tag v1.0 names 1.0.0.
+      - name: The tag names the version every crate carries
+        run: |
+          tagged="${GITHUB_REF_NAME#v}"
+          while [ "$(printf '%s' "$tagged" | tr -cd . | wc -c)" -lt 2 ]; do
+            tagged="$tagged.0"
+          done
+          versions="$(cargo metadata --no-deps --format-version 1 \
+            | python3 -c 'import json, sys; print("\n".join(sorted({p["name"] + " " + p["version"] for p in json.load(sys.stdin)["packages"]})))')"
+          echo "$versions"
+          wrong="$(printf '%s\n' "$versions" | awk -v t="$tagged" '$2 != t')"
+          if [ -n "$wrong" ]; then
+            echo "Tag $GITHUB_REF_NAME names $tagged, but these crates carry another version:"
+            echo "$wrong"
+            exit 1
+          fi
+          echo "Tag $GITHUB_REF_NAME and every crate agree: $tagged"
+
+      - name: Each package ships what it needs and nothing that must not ship
+        run: sh .github/scripts/check-packages.sh
+
+  draft:
+    name: Draft the GitHub release
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # gh ships on the runner; no third-party release action, so the only
+      # code holding this token is GitHub's own CLI.
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --verify-tag \
+            --title "Crucible $GITHUB_REF_NAME" \
+            --generate-notes \
+            --notes "What shipped, each entry traced to its decision record: [RELEASE.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/RELEASE.md). Install: \`cargo install cargo-crucible\`."

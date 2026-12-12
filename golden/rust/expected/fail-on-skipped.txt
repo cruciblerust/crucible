@@ -1,0 +1,14 @@
+## exit 1
+## stdout
+crucible: cargo crucible
+executor: nextest
+
+PASS tests (passed, <t>, exit 0)
+
+PASS doctests (passed, <t>, exit 0)
+
+FAIL skipped-tests (failed, <t>, exit n/a)
+  1 selected test is ignored (--fail-on-skipped)
+
+result: status=failed steps=3 failed=1 errored=0 missing=0
+## stderr

@@ -1,0 +1,753 @@
+## exit 0
+## stdout
+crucible: cargo crucible
+executor: nextest
+
+PASS tests (passed, <t>, exit 0)
+
+PASS doctests (passed, <t>, exit 0)
+
+PASS coverage (passed, <t>, exit 0)
+  lines 90.00% (9/10)
+
+result: status=passed steps=3 failed=0 errored=0 missing=0
+## stderr
+## file ./clover.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<coverage generated="<t>">
+  <project timestamp="<t>" name="Clover Coverage">
+    <package name="probe">
+      <file name="<work>/green/src/lib.rs">
+        <line num="1" type="method" name="add" visibility="public" complexity="1" crap="1" count="1"/>
+        <line num="11" type="method" name="tests::adds" visibility="private" complexity="1" crap="1" count="1"/>
+        <line num="16" type="method" name="tests::fails" visibility="private" complexity="1" crap="1" count="1"/>
+        <line num="22" type="method" name="tests::later" visibility="private" complexity="1" crap="2" count="0"/>
+        <line num="2" type="stmt" count="2"/>
+        <line num="3" type="stmt" count="2"/>
+        <line num="12" type="stmt" count="1"/>
+        <line num="13" type="stmt" count="1"/>
+        <line num="17" type="stmt" count="1"/>
+        <line num="18" type="stmt" count="1"/>
+        <metrics loc="23" ncloc="23" classes="0" methods="4" coveredmethods="3" conditionals="0" coveredconditionals="0" statements="6" coveredstatements="6" elements="10" coveredelements="9"/>
+      </file>
+    </package>
+    <metrics files="1" loc="23" ncloc="23" classes="0" methods="4" coveredmethods="3" conditionals="0" coveredconditionals="0" statements="6" coveredstatements="6" elements="10" coveredelements="9"/>
+  </project>
+</coverage>
+## file ./cobertura.xml
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM "https://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage branch-rate="0" branches-covered="0" branches-valid="0" complexity="0" line-rate="0.9" lines-covered="9" lines-valid="10" timestamp="<t>" version="2.0.3">
+    <sources>
+        <source><work>/green</source>
+    </sources>
+    <packages>
+        <package line-rate="0.9" branch-rate="0" name="src" complexity="0">
+            <classes>
+                <class branch-rate="0" complexity="0" filename="src/lib.rs" line-rate="0.9" name="src.lib.rs">
+                    <methods>
+                        <method name="probe::add" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="2" number="1" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="probe::tests::adds" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="1" number="11" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="probe::tests::fails" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="1" number="16" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="probe::tests::later" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="22" branch="false"/>
+                            </lines>
+                        </method>
+                    </methods>
+                    <lines>
+                        <line branch="false" hits="2" number="1"/>
+                        <line branch="false" hits="2" number="2"/>
+                        <line branch="false" hits="2" number="3"/>
+                        <line branch="false" hits="1" number="11"/>
+                        <line branch="false" hits="1" number="12"/>
+                        <line branch="false" hits="1" number="13"/>
+                        <line branch="false" hits="1" number="16"/>
+                        <line branch="false" hits="1" number="17"/>
+                        <line branch="false" hits="1" number="18"/>
+                        <line branch="false" hits="0" number="22"/>
+                    </lines>
+                </class>
+            </classes>
+        </package>
+    </packages>
+</coverage>## file ./coverage.txt
+    1|      2|pub fn add(a: i32, b: i32) -> i32 {
+    2|      2|    a + b
+    3|      2|}
+    4|       |
+    5|       |#[cfg(test)]
+    6|       |mod tests {
+    7|       |    use super::*;
+    8|       |
+    9|       |    #[cfg_attr(any(), crucible(group = "db"))]
+   10|       |    #[test]
+   11|      1|    fn adds() {
+   12|      1|        assert_eq!(add(1, 2), 3);
+   13|      1|    }
+   14|       |
+   15|       |    #[test]
+   16|      1|    fn fails() {
+   17|      1|        assert_eq!(add(1, 1), 2);
+   18|      1|    }
+   19|       |
+   20|       |    #[test]
+   21|       |    #[ignore]
+   22|      0|    fn later() {}
+   23|       |}## file ./crap4j.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<crap_result>
+  <project/>
+  <timestamp><ts></timestamp>
+  <stats>
+    <name>Method Crap Stats</name>
+    <methodCount>4</methodCount>
+    <crapMethodCount>0</crapMethodCount>
+    <crapLoad>0</crapLoad>
+    <totalCrap>5</totalCrap>
+    <crapMethodPercent>0</crapMethodPercent>
+  </stats>
+  <methods>
+      <method>
+        <package>probe</package>
+        <className></className>
+        <methodName>add</methodName>
+        <methodSignature>add()</methodSignature>
+        <fullMethod>add()</fullMethod>
+        <crap>1</crap>
+        <complexity>1</complexity>
+        <coverage>100</coverage>
+        <crapLoad>0</crapLoad>
+      </method>
+      <method>
+        <package>probe</package>
+        <className>tests</className>
+        <methodName>adds</methodName>
+        <methodSignature>private adds()</methodSignature>
+        <fullMethod>private adds()</fullMethod>
+        <crap>1</crap>
+        <complexity>1</complexity>
+        <coverage>100</coverage>
+        <crapLoad>0</crapLoad>
+      </method>
+      <method>
+        <package>probe</package>
+        <className>tests</className>
+        <methodName>fails</methodName>
+        <methodSignature>private fails()</methodSignature>
+        <fullMethod>private fails()</fullMethod>
+        <crap>1</crap>
+        <complexity>1</complexity>
+        <coverage>100</coverage>
+        <crapLoad>0</crapLoad>
+      </method>
+      <method>
+        <package>probe</package>
+        <className>tests</className>
+        <methodName>later</methodName>
+        <methodSignature>private later()</methodSignature>
+        <fullMethod>private later()</fullMethod>
+        <crap>2</crap>
+        <complexity>1</complexity>
+        <coverage>0</coverage>
+        <crapLoad>0</crapLoad>
+      </method>
+  </methods>
+</crap_result>
+## file ./html/html/control.js
+
+function next_uncovered(selector, reverse, scroll_selector) {
+  function visit_element(element) {
+    element.classList.add("seen");
+    element.classList.add("selected");
+
+    if (!scroll_selector) {
+      scroll_selector = "tr:has(.selected) td.line-number"
+    }
+
+    const scroll_to = document.querySelector(scroll_selector);
+    if (scroll_to) {
+      scroll_to.scrollIntoView({behavior: "smooth", block: "center", inline: "end"});
+    }
+  }
+
+  function select_one() {
+    if (!reverse) {
+      const previously_selected = document.querySelector(".selected");
+
+      if (previously_selected) {
+        previously_selected.classList.remove("selected");
+      }
+
+      return document.querySelector(selector + ":not(.seen)");
+    } else {
+      const previously_selected = document.querySelector(".selected");
+
+      if (previously_selected) {
+        previously_selected.classList.remove("selected");
+        previously_selected.classList.remove("seen");
+      }
+
+      const nodes = document.querySelectorAll(selector + ".seen");
+      if (nodes) {
+        const last = nodes[nodes.length - 1]; // last
+        return last;
+      } else {
+        return undefined;
+      }
+    }
+  }
+
+  function reset_all() {
+    if (!reverse) {
+      const all_seen = document.querySelectorAll(selector + ".seen");
+
+      if (all_seen) {
+        all_seen.forEach(e => e.classList.remove("seen"));
+      }
+    } else {
+      const all_seen = document.querySelectorAll(selector + ":not(.seen)");
+
+      if (all_seen) {
+        all_seen.forEach(e => e.classList.add("seen"));
+      }
+    }
+
+  }
+
+  const uncovered = select_one();
+
+  if (uncovered) {
+    visit_element(uncovered);
+  } else {
+    reset_all();
+
+    const uncovered = select_one();
+
+    if (uncovered) {
+      visit_element(uncovered);
+    }
+  }
+}
+
+function next_line(reverse) {
+  next_uncovered("td.uncovered-line", reverse)
+}
+
+function next_region(reverse) {
+  next_uncovered("span.red.region", reverse);
+}
+
+function next_branch(reverse) {
+  next_uncovered("span.red.branch", reverse);
+}
+
+document.addEventListener("keypress", function(event) {
+  const reverse = event.shiftKey;
+  if (event.code == "KeyL") {
+    next_line(reverse);
+  }
+  if (event.code == "KeyB") {
+    next_branch(reverse);
+  }
+  if (event.code == "KeyR") {
+    next_region(reverse);
+  }
+});
+## file ./html/html/coverage<work>/green/src/lib.rs.html
+<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta charset='UTF-8'><link rel='stylesheet' type='text/css' href='<up>/style.css'><script src='<up>/control.js'></script></head><body><h2>Coverage Report</h2><h4>Created: <ts></h4><span class='control'><a href='javascript:next_line()'>next uncovered line (L)</a>, <a href='javascript:next_region()'>next uncovered region (R)</a>, <a href='javascript:next_branch()'>next uncovered branch (B)</a></span><div class='centered'><table><div class='source-name-title'><pre><work>/green/src/lib.rs</pre></div><tr><td><pre>Line</pre></td><td><pre>Count</pre></td><td><pre>Source</pre></td></tr><tr><td class='line-number'><a name='L1' href='#L1'><pre>1</pre></a></td><td class='covered-line'><pre>2</pre></td><td class='code'><pre>pub fn add(a: i32, b: i32) -&gt; i32 {</pre></td></tr><tr><td class='line-number'><a name='L2' href='#L2'><pre>2</pre></a></td><td class='covered-line'><pre>2</pre></td><td class='code'><pre>    a + b</pre></td></tr><tr><td class='line-number'><a name='L3' href='#L3'><pre>3</pre></a></td><td class='covered-line'><pre>2</pre></td><td class='code'><pre>}</pre></td></tr><tr><td class='line-number'><a name='L4' href='#L4'><pre>4</pre></a></td><td class='skipped-line'></td><td class='code'><pre></pre></td></tr><tr><td class='line-number'><a name='L5' href='#L5'><pre>5</pre></a></td><td class='skipped-line'></td><td class='code'><pre>#[cfg(test)]</pre></td></tr><tr><td class='line-number'><a name='L6' href='#L6'><pre>6</pre></a></td><td class='skipped-line'></td><td class='code'><pre>mod tests {</pre></td></tr><tr><td class='line-number'><a name='L7' href='#L7'><pre>7</pre></a></td><td class='skipped-line'></td><td class='code'><pre>    use super::*;</pre></td></tr><tr><td class='line-number'><a name='L8' href='#L8'><pre>8</pre></a></td><td class='skipped-line'></td><td class='code'><pre></pre></td></tr><tr><td class='line-number'><a name='L9' href='#L9'><pre>9</pre></a></td><td class='skipped-line'></td><td class='code'><pre>    #[cfg_attr(any(), crucible(group = &quot;db&quot;))]</pre></td></tr><tr><td class='line-number'><a name='L10' href='#L10'><pre>10</pre></a></td><td class='skipped-line'></td><td class='code'><pre>    #[test]</pre></td></tr><tr><td class='line-number'><a name='L11' href='#L11'><pre>11</pre></a></td><td class='covered-line'><pre>1</pre></td><td class='code'><pre>    fn adds() {</pre></td></tr><tr><td class='line-number'><a name='L12' href='#L12'><pre>12</pre></a></td><td class='covered-line'><pre>1</pre></td><td class='code'><pre>        assert_eq!(add(1, 2), 3);</pre></td></tr><tr><td class='line-number'><a name='L13' href='#L13'><pre>13</pre></a></td><td class='covered-line'><pre>1</pre></td><td class='code'><pre>    }</pre></td></tr><tr><td class='line-number'><a name='L14' href='#L14'><pre>14</pre></a></td><td class='skipped-line'></td><td class='code'><pre></pre></td></tr><tr><td class='line-number'><a name='L15' href='#L15'><pre>15</pre></a></td><td class='skipped-line'></td><td class='code'><pre>    #[test]</pre></td></tr><tr><td class='line-number'><a name='L16' href='#L16'><pre>16</pre></a></td><td class='covered-line'><pre>1</pre></td><td class='code'><pre>    fn fails() {</pre></td></tr><tr><td class='line-number'><a name='L17' href='#L17'><pre>17</pre></a></td><td class='covered-line'><pre>1</pre></td><td class='code'><pre>        assert_eq!(add(1, 1), 2);</pre></td></tr><tr><td class='line-number'><a name='L18' href='#L18'><pre>18</pre></a></td><td class='covered-line'><pre>1</pre></td><td class='code'><pre>    }</pre></td></tr><tr><td class='line-number'><a name='L19' href='#L19'><pre>19</pre></a></td><td class='skipped-line'></td><td class='code'><pre></pre></td></tr><tr><td class='line-number'><a name='L20' href='#L20'><pre>20</pre></a></td><td class='skipped-line'></td><td class='code'><pre>    #[test]</pre></td></tr><tr><td class='line-number'><a name='L21' href='#L21'><pre>21</pre></a></td><td class='skipped-line'></td><td class='code'><pre>    #[ignore]</pre></td></tr><tr><td class='line-number'><a name='L22' href='#L22'><pre>22</pre></a></td><td class='uncovered-line'><pre>0</pre></td><td class='code'><pre>    <span class='region red'>fn later()</span> {<span class='region red'>}</span></pre></td></tr><tr><td class='line-number'><a name='L23' href='#L23'><pre>23</pre></a></td><td class='skipped-line'></td><td class='code'><pre>}</pre></td></tr></table></div></body></html>## file ./html/html/index.html
+<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta charset='UTF-8'><link rel='stylesheet' type='text/css' href='style.css'><script src='control.js'></script></head><body><h2>Coverage Report</h2><h4>Created: <ts></h4><p>Click <a href='http://clang.llvm.org/docs/SourceBasedCodeCoverage.html#interpreting-reports'>here</a> for information about interpreting this report.</p><div class='centered'><table><tr><td class='column-entry-bold'>Filename</td><td class='column-entry-bold'>Function Coverage</td><td class='column-entry-bold'>Line Coverage</td><td class='column-entry-bold'>Region Coverage</td><td class='column-entry-bold'>Branch Coverage</td></tr><tr class='light-row'><td><pre><a href='coverage<work>/green/src/lib.rs.html'><work>/green/src/lib.rs</a></pre></td><td class='column-entry-red'><pre>  75.00% (3/4)</pre></td><td class='column-entry-yellow'><pre>  90.00% (9/10)</pre></td><td class='column-entry-yellow'><pre>  88.24% (15/17)</pre></td><td class='column-entry-gray'><pre>- (0/0)</pre></td></tr><tr class='light-row-bold'><td><pre>Totals</pre></td><td class='column-entry-red'><pre>  75.00% (3/4)</pre></td><td class='column-entry-yellow'><pre>  90.00% (9/10)</pre></td><td class='column-entry-yellow'><pre>  88.24% (15/17)</pre></td><td class='column-entry-gray'><pre>- (0/0)</pre></td></tr></table></div><h5>Generated by llvm-cov -- llvm version 23.1.5-rust-1.100.1-stable</h5></body></html>## file ./html/html/style.css
+.red {
+  background-color: #f004;
+}
+.cyan {
+  background-color: cyan;
+}
+html {
+  scroll-behavior: smooth;
+}
+body {
+  font-family: -apple-system, sans-serif;
+}
+pre {
+  margin-top: 0px !important;
+  margin-bottom: 0px !important;
+}
+.source-name-title {
+  padding: 5px 10px;
+  border-bottom: 1px solid #8888;
+  background-color: #0002;
+  line-height: 35px;
+}
+.centered {
+  display: table;
+  margin-left: left;
+  margin-right: auto;
+  border: 1px solid #8888;
+  border-radius: 3px;
+}
+.expansion-view {
+  margin-left: 0px;
+  margin-top: 5px;
+  margin-right: 5px;
+  margin-bottom: 5px;
+  border: 1px solid #8888;
+  border-radius: 3px;
+}
+table {
+  border-collapse: collapse;
+}
+.light-row {
+  border: 1px solid #8888;
+  border-left: none;
+  border-right: none;
+}
+.light-row-bold {
+  border: 1px solid #8888;
+  border-left: none;
+  border-right: none;
+  font-weight: bold;
+}
+.column-entry {
+  text-align: left;
+}
+.column-entry-bold {
+  font-weight: bold;
+  text-align: left;
+}
+.column-entry-yellow {
+  text-align: left;
+  background-color: #ff06;
+}
+.column-entry-red {
+  text-align: left;
+  background-color: #f004;
+}
+.column-entry-gray {
+  text-align: left;
+  background-color: #fff4;
+}
+.column-entry-green {
+  text-align: left;
+  background-color: #0f04;
+}
+.line-number {
+  text-align: right;
+}
+.covered-line {
+  text-align: right;
+  color: #06d;
+}
+.uncovered-line {
+  text-align: right;
+  color: #d00;
+}
+.uncovered-line.selected {
+  color: #f00;
+  font-weight: bold;
+}
+.region.red.selected {
+  background-color: #f008;
+  font-weight: bold;
+}
+.branch.red.selected {
+  background-color: #f008;
+  font-weight: bold;
+}
+.tooltip {
+  position: relative;
+  display: inline;
+  background-color: #bef;
+  text-decoration: none;
+}
+.tooltip span.tooltip-content {
+  position: absolute;
+  width: 100px;
+  margin-left: -50px;
+  color: #FFFFFF;
+  background: #000000;
+  height: 30px;
+  line-height: 30px;
+  text-align: center;
+  visibility: hidden;
+  border-radius: 6px;
+}
+.tooltip span.tooltip-content:after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -8px;
+  width: 0; height: 0;
+  border-top: 8px solid #000000;
+  border-right: 8px solid transparent;
+  border-left: 8px solid transparent;
+}
+:hover.tooltip span.tooltip-content {
+  visibility: visible;
+  opacity: 0.8;
+  bottom: 30px;
+  left: 50%;
+  z-index: 999;
+}
+th, td {
+  vertical-align: top;
+  padding: 2px 8px;
+  border-collapse: collapse;
+  border-right: 1px solid #8888;
+  border-left: 1px solid #8888;
+  text-align: left;
+}
+td pre {
+  display: inline-block;
+  text-decoration: inherit;
+}
+td:first-child {
+  border-left: none;
+}
+td:last-child {
+  border-right: none;
+}
+tr:hover {
+  background-color: #eee;
+}
+tr:last-child {
+  border-bottom: none;
+}
+tr:has(> td >a:target), tr:has(> td.uncovered-line.selected) {
+  background-color: #8884;
+}
+a {
+  color: inherit;
+}
+.control {
+  position: fixed;
+  top: 0em;
+  right: 0em;
+  padding: 1em;
+  background: #FFF8;
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    background-color: #222;
+    color: whitesmoke;
+  }
+  tr:hover {
+    background-color: #111;
+  }
+  .covered-line {
+    color: #39f;
+  }
+  .uncovered-line {
+    color: #f55;
+  }
+  .tooltip {
+    background-color: #068;
+  }
+  .control {
+    background: #2228;
+  }
+  tr:has(> td >a:target), tr:has(> td.uncovered-line.selected) {
+    background-color: #8884;
+  }
+}
+## file ./lcov.info
+SF:<work>/green/src/lib.rs
+FN:11,_RNvNtCskyy7o9rk2YS_5probe5testss_4adds
+FN:16,_RNvNtCskyy7o9rk2YS_5probe5testss_5fails
+FN:22,_RNvNtCskyy7o9rk2YS_5probe5testss_5later
+FN:1,_RNvCskyy7o9rk2YS_5probe3add
+FNDA:1,_RNvNtCskyy7o9rk2YS_5probe5testss_4adds
+FNDA:1,_RNvNtCskyy7o9rk2YS_5probe5testss_5fails
+FNDA:0,_RNvNtCskyy7o9rk2YS_5probe5testss_5later
+FNDA:2,_RNvCskyy7o9rk2YS_5probe3add
+FNF:4
+FNH:3
+DA:1,2
+DA:2,2
+DA:3,2
+DA:11,1
+DA:12,1
+DA:13,1
+DA:16,1
+DA:17,1
+DA:18,1
+DA:22,0
+BRF:0
+BRH:0
+LF:10
+LH:9
+end_of_record## file ./openclover.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<coverage clover="3.2.0" generated="<t>">
+  <project timestamp="<t>" name="OpenClover Coverage">
+    <metrics files="1" loc="23" ncloc="23" classes="0" complexity="4" elements="10" coveredelements="9" conditionals="0" coveredconditionals="0" statements="6" coveredstatements="6" methods="4" coveredmethods="3"/>
+    <package name="probe">
+      <metrics complexity="4" elements="10" coveredelements="9" conditionals="0" coveredconditionals="0" statements="6" coveredstatements="6" methods="4" coveredmethods="3"/>
+      <file name="lib.rs" path="<work>/green/src/lib.rs">
+        <metrics loc="23" ncloc="23" classes="0" complexity="4" elements="10" coveredelements="9" conditionals="0" coveredconditionals="0" statements="6" coveredstatements="6" methods="4" coveredmethods="3"/>
+        <line num="1" type="method" complexity="1" count="1" signature="add()" visibility="public"/>
+        <line num="11" type="method" complexity="1" count="1" signature="private tests::adds()" visibility="private"/>
+        <line num="16" type="method" complexity="1" count="1" signature="private tests::fails()" visibility="private"/>
+        <line num="22" type="method" complexity="1" count="0" signature="private tests::later()" visibility="private"/>
+        <line num="2" type="stmt" count="2"/>
+        <line num="3" type="stmt" count="2"/>
+        <line num="12" type="stmt" count="1"/>
+        <line num="13" type="stmt" count="1"/>
+        <line num="17" type="stmt" count="1"/>
+        <line num="18" type="stmt" count="1"/>
+      </file>
+    </package>
+  </project>
+</coverage>
+## file ./xml/b24749917179fb5e3e613ed2a703fcdcc6cdf9da.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <file name="lib.rs" path="src" hash="8a0508b159ec6feb9c1d55975f0169e15d8d067c">
+    <function name="add" signature="add()" start="1" end="3" crap="1" executable="3" executed="3" coverage="100"/>
+    <function name="tests::adds" signature="private tests::adds()" start="11" end="13" crap="1" executable="3" executed="3" coverage="100"/>
+    <function name="tests::fails" signature="private tests::fails()" start="16" end="18" crap="1" executable="3" executed="3" coverage="100"/>
+    <function name="tests::later" signature="private tests::later()" start="22" end="22" crap="2" executable="1" executed="0" coverage="0"/>
+    <coverage>
+      <line nr="1" count="2"/>
+      <line nr="2" count="2"/>
+      <line nr="3" count="2"/>
+      <line nr="11" count="1"/>
+      <line nr="12" count="1"/>
+      <line nr="13" count="1"/>
+      <line nr="16" count="1"/>
+      <line nr="17" count="1"/>
+      <line nr="18" count="1"/>
+    </coverage>
+    <source>
+      <line no="1">
+        <token name="T_STRING">pub</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">fn</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">add</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_STRING">a</token>
+        <token name="T_COLON">:</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">i32</token>
+        <token name="T_COMMA">,</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">b</token>
+        <token name="T_COLON">:</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">i32</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_MINUS">-</token>
+        <token name="T_GT">&gt;</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">i32</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_OPEN_CURLY">{</token>
+      </line>
+      <line no="2">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_STRING">a</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_PLUS">+</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">b</token>
+      </line>
+      <line no="3">
+        <token name="T_CLOSE_CURLY">}</token>
+      </line>
+      <line no="4"/>
+      <line no="5">
+        <token name="T_UNKNOWN">#</token>
+        <token name="T_OPEN_SQUARE">[</token>
+        <token name="T_STRING">cfg</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_STRING">test</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_CLOSE_SQUARE">]</token>
+      </line>
+      <line no="6">
+        <token name="T_STRING">mod</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">tests</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_OPEN_CURLY">{</token>
+      </line>
+      <line no="7">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_STRING">use</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">super</token>
+        <token name="T_COLON">:</token>
+        <token name="T_COLON">:</token>
+        <token name="T_MULT">*</token>
+        <token name="T_SEMICOLON">;</token>
+      </line>
+      <line no="8"/>
+      <line no="9">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_UNKNOWN">#</token>
+        <token name="T_OPEN_SQUARE">[</token>
+        <token name="T_STRING">cfg_attr</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_STRING">any</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_COMMA">,</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">crucible</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_STRING">group</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_EQUAL">=</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_CONSTANT_ENCAPSED_STRING">&quot;db&quot;</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_CLOSE_SQUARE">]</token>
+      </line>
+      <line no="10">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_UNKNOWN">#</token>
+        <token name="T_OPEN_SQUARE">[</token>
+        <token name="T_STRING">test</token>
+        <token name="T_CLOSE_SQUARE">]</token>
+      </line>
+      <line no="11">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_STRING">fn</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">adds</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_OPEN_CURLY">{</token>
+      </line>
+      <line no="12">
+        <token name="T_WHITESPACE">        </token>
+        <token name="T_STRING">assert_eq</token>
+        <token name="T_EXCLAMATION_MARK">!</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_STRING">add</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_LNUMBER">1</token>
+        <token name="T_COMMA">,</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_LNUMBER">2</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_COMMA">,</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_LNUMBER">3</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_SEMICOLON">;</token>
+      </line>
+      <line no="13">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_CLOSE_CURLY">}</token>
+      </line>
+      <line no="14"/>
+      <line no="15">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_UNKNOWN">#</token>
+        <token name="T_OPEN_SQUARE">[</token>
+        <token name="T_STRING">test</token>
+        <token name="T_CLOSE_SQUARE">]</token>
+      </line>
+      <line no="16">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_STRING">fn</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">fails</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_OPEN_CURLY">{</token>
+      </line>
+      <line no="17">
+        <token name="T_WHITESPACE">        </token>
+        <token name="T_STRING">assert_eq</token>
+        <token name="T_EXCLAMATION_MARK">!</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_STRING">add</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_LNUMBER">1</token>
+        <token name="T_COMMA">,</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_LNUMBER">1</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_COMMA">,</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_LNUMBER">2</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_SEMICOLON">;</token>
+      </line>
+      <line no="18">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_CLOSE_CURLY">}</token>
+      </line>
+      <line no="19"/>
+      <line no="20">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_UNKNOWN">#</token>
+        <token name="T_OPEN_SQUARE">[</token>
+        <token name="T_STRING">test</token>
+        <token name="T_CLOSE_SQUARE">]</token>
+      </line>
+      <line no="21">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_UNKNOWN">#</token>
+        <token name="T_OPEN_SQUARE">[</token>
+        <token name="T_STRING">ignore</token>
+        <token name="T_CLOSE_SQUARE">]</token>
+      </line>
+      <line no="22">
+        <token name="T_WHITESPACE">    </token>
+        <token name="T_STRING">fn</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_STRING">later</token>
+        <token name="T_OPEN_BRACKET">(</token>
+        <token name="T_CLOSE_BRACKET">)</token>
+        <token name="T_WHITESPACE"> </token>
+        <token name="T_OPEN_CURLY">{</token>
+        <token name="T_CLOSE_CURLY">}</token>
+      </line>
+      <line no="23">
+        <token name="T_CLOSE_CURLY">}</token>
+      </line>
+      <line no="24"/>
+    </source>
+  </file>
+</phpunit>
+## file ./xml/index.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <build time="<ts>" coverage="crucible 1.0.0">
+    <runtime name="Rust" version="1.100.1" url="https://www.rust-lang.org/"/>
+    <driver name="llvm-cov" version="0.9.4"/>
+  </build>
+  <project source="<work>/green">
+    <directory name="/">
+      <totals>
+        <lines total="23" comments="0" code="23" executable="10" executed="9" percent="90.00"/>
+        <methods count="0" tested="0" percent="0.00"/>
+        <functions count="4" tested="3" percent="75.00"/>
+        <classes count="0" tested="0" percent="0.00"/>
+        <traits count="0" tested="0" percent="0.00"/>
+      </totals>
+    <file name="src/lib.rs" href="b24749917179fb5e3e613ed2a703fcdcc6cdf9da.xml" hash="8a0508b159ec6feb9c1d55975f0169e15d8d067c"/>
+    </directory>
+  </project>
+</phpunit>

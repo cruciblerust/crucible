@@ -1,0 +1,19 @@
+## exit 1
+## stdout
+{
+  "command": "cargo crucible",
+  "executor": "nextest",
+  "steps": [
+    {
+      "name": "tests",
+      "outcome": "failed",
+      "exit_code": 100,
+      "detail": "\n    failures:\n\n    failures:\n        tests::fails\n\n    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out\n\n  stderr ───\n\n    thread 'tests::fails' panicked at src/lib.rs:17:9:\n    assertion `left == right` failed\n      left: 2\n     right: 3\n    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n────────────\n     Summary 2 tests run: 1 passed, 1 failed, 1 skipped\n        FAIL probe tests::fails\nerror: test run failed"
+    },
+    {
+      "name": "doctests",
+      "outcome": "passed",
+      "exit_code": 0
+    }
+  ]
+}## stderr

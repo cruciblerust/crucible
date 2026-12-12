@@ -1,4 +1,4 @@
-# Crucible for Rust — site
+# Crucible — site
 
 The landing page (`index.html`) and the docs shell (`docs.html`) for
 [cruciblerust.github.io/crucible](https://cruciblerust.github.io/crucible/).

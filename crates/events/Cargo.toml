@@ -1,0 +1,14 @@
+[package]
+name = "crucible-events"
+description = "Crucible's live event stream, shared by its PHP and Rust sides: one JSON object per line, written and read"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+crucible-rules = { path = "../rules", version = "1.0.0" }
+serde_json.workspace = true

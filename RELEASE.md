@@ -1,4 +1,54 @@
-# Crucible for Rust — Released
+# Crucible — Released
+
+## v1.0.0 — unreleased
+
+One tool for PHP and Rust (D-062). `cargo-crucible` 1.0.0 and its five libs, `crucible-rules`,
+`crucible-events`, `crucible-report`, `crucible-php` and `crucible-rust`, all 1.0.0.
+
+Added:
+
+- **The PHP side** (D-064): `cargo-crucible` in a PHP project's root runs its tests with a PHP
+  runner built into the binary, run by the project's `php`, one process per file, `--jobs` at
+  once. `*.crucible.md` test files, Crucible's API, tests written for Pest read as Pest means them;
+  no PHPUnit or Pest installed. On PHP 8.4, 8.5 and 8.6; an older PHP refuses the run by name
+  (D-077).
+- The root `crucible.md` declares the run in one `json` fence (D-066): `bootstrap`, `declare`,
+  `source`, `ini`, `environment`, `coverage`, `checks`, `impact`, `vitest`, `browser`, `plugins`.
+  An unknown key refuses the run.
+- The PHPUnit names that Laravel and vendor code call, answered only when declared (D-065).
+- Steps, `alone()` and `eventually()`, a wait woken by a change to a path (D-068).
+- Selection by the class graph and the coverage map, `--filter`, `--changed`, `--related`;
+  `--coverage` with Xdebug or pcov in PHP Crucible's published cache formats, judged against
+  declared floors (D-069).
+- Browser tests through the project's own Playwright (D-067); the project's Vitest folded into
+  the run (D-070); declared checks, `command`, `phpstan` and `phpcpd`, run before the tests
+  (D-071); `--observe-types` (D-072); the inline dialect (D-073); `expect()->extend()` (D-074).
+- On the PHP side, the lib's reports, readers, orders and plugins: `--format`, `--report`,
+  `--teamcity`, `--testdox`, `--testdox-text`, `--testdox-html`, `--testdox-summary`, `--log-otr`,
+  `--order-by`, `--random-order-seed`, `--subscriber`, `--view` (D-075).
+- HELP.md's `## PHP options`, held to the PHP side's parser and usage line by a test (D-079).
+
+Changed:
+
+- The workspace is six crates over one lib (D-062); the rules, the event stream, the report and
+  its formats, the readers, the plugins and the history are the lib's, shared by both sides.
+- `cargo-crucible` reads its project (D-063): `cargo crucible` is always the Rust side, the bare
+  command the side its root is. In a root with only `Cargo.toml` it is the Rust side, as before.
+- The reports and events name version 1.0.0. Apart from that, the Rust side's output is 0.1.8's
+  byte for byte on the 42 golden runs (`golden/rust`); its options are 0.1.8's.
+- Install from a checkout with `cargo install --path crates/cli`.
+- GAPS.md is gone: it had no item left.
+
+Fixed:
+
+- The tests pass on Windows, where 0.1.8's release run failed two: the repository checks out
+  every text file with LF on every OS (`.gitattributes`), so HELP.md's table is found, and the LLVM
+  tools' paths are expected as the platform joins them.
+- The PHP side's reports name the published tool, `cargo-crucible`, and link to this repository
+  in JUnit's `classname` and SARIF's driver, as the Rust side's do; its cache manifest's writer is
+  `cargo-crucible 1.0.0`.
+- An Xdebug loaded in another mode (`develop`, `debug`) gets `xdebug.mode=coverage` alone,
+  instead of being loaded a second time by name with a warning from every runner (D-076).
 
 ## v0.1.8 — 2026-12-12
 
