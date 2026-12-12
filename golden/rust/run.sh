@@ -3,11 +3,17 @@
 # probe project once per option. Each run's stdout, stderr and exit code, and every file it
 # writes, land in OUT, one file per run. Only what changes between two runs of one binary is
 # masked: durations, the process id TeamCity's flowId carries, timestamps, the work folder,
-# the machine's name, which the OTR log carries, and the climb back to the root that
-# llvm-cov's HTML writes, as deep as WORK is. WORK is an empty folder the probe is copied into.
+# the machine's name, which the OTR log carries, git's version, which --doctor prints, and the
+# climb back to the root that llvm-cov's HTML writes, as deep as WORK is. WORK is an empty
+# folder the probe is copied into.
+#
+# The runs are made as in a plain terminal: the variables CI sets are cleared, so a CI runner
+# records what a desk does. CARGO_TERM_COLOR=always colours nextest's blank lines, and CI=true
+# changes the symbol names llvm-cov reports.
 #
 #     golden/rust/run.sh BIN SUBCOMMAND OUT WORK
 set -u
+unset CI GITHUB_ACTIONS CARGO_TERM_COLOR CARGO_INCREMENTAL
 BIN=$1 SUB=$2 OUT=$3 WORK=$4
 HERE=$(cd "$(dirname "$0")" && pwd)
 rm -rf "$OUT" "$WORK"; mkdir -p "$OUT" "$WORK"
@@ -17,6 +23,7 @@ mask() {
     sed -E \
         -e "s#$WORK#<work>#g" \
         -e 's#<hostName>[^<]*</hostName>#<hostName><host></hostName>#g' \
+        -e 's#git version [0-9][^ ]*#git version <v>#g' \
         -e 's#(\.\./){3,}#<up>/#g' \
         -e "s#${WORK#/}#<work>#g" \
         -e 's#<build time="[^"]*"#<build time="<ts>"#g' \

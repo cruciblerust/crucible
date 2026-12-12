@@ -275,7 +275,7 @@ impl Ran {
 fn read(decoded: &Value, root: &Path, filter: Option<&str>) -> Ran {
     let prefixes: Vec<String> = [
         root.to_owned(),
-        root.canonicalize().unwrap_or_else(|_| root.to_owned()),
+        crate::paths::canonical(root).unwrap_or_else(|_| root.to_owned()),
     ]
     .iter()
     .map(|path| format!("{}/", path.display()))

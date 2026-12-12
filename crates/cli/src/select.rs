@@ -43,8 +43,7 @@ pub struct Selection {
 /// inside it sees the whole change.
 pub fn changed(root: &Path, reference: &str) -> Result<Change, String> {
     let top = git(root, &["rev-parse", "--show-toplevel"])?;
-    let top = PathBuf::from(top.trim())
-        .canonicalize()
+    let top = crate::paths::canonical(&PathBuf::from(top.trim()))
         .map_err(|e| format!("git's top folder: {e}"))?;
     let inside = root.strip_prefix(&top).map_err(|_| {
         format!(
@@ -102,7 +101,7 @@ pub fn related(root: &Path, paths: &[PathBuf]) -> Change {
         } else {
             root.join(path)
         };
-        let absolute = absolute.canonicalize().unwrap_or(absolute);
+        let absolute = crate::paths::canonical(&absolute).unwrap_or(absolute);
         let Ok(relative) = absolute.strip_prefix(root) else {
             change.outside += 1;
             continue;

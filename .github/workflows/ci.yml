@@ -185,7 +185,7 @@ jobs:
           coverage: xdebug
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
   msrv:
     name: MSRV (1.99)
@@ -218,7 +218,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: '1.100.1'
-          components: llvm-tools-preview
+          components: llvm-tools-preview, rustfmt, clippy
+
+      # --doctor checks every tool, and --coverage-branch runs on nightly.
+      - name: Nightly, for branch coverage
+        run: rustup toolchain install nightly --profile minimal --component llvm-tools-preview
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 

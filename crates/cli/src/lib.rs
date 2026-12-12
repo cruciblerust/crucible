@@ -52,6 +52,7 @@ mod declared;
 mod observe;
 pub mod one;
 mod order;
+mod paths;
 mod plugins;
 mod readers;
 mod run_report;
@@ -1069,10 +1070,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             path => options.paths.push(PathBuf::from(path)),
         }
     }
-    options.root = options
-        .root
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", options.root.display()))?;
+    options.root =
+        paths::canonical(&options.root).map_err(|e| format!("{}: {e}", options.root.display()))?;
     if options.paths.is_empty() {
         options.paths.push(PathBuf::from("tests"));
     }

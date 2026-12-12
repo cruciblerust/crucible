@@ -6,7 +6,7 @@ PASS cargo (passed, <t>, exit 0)
   cargo 1.100.1 (3acc79c0c 2026-11-05)
 
 PASS git (passed, <t>, exit 0)
-  git version 2.47.3
+  git version <v>
 
 PASS metadata (passed, <t>, exit 0)
   1 package(s)
