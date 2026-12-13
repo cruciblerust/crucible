@@ -90,11 +90,14 @@ $places = [];
 foreach ($clones->clones() as $clone) {
     $where = [];
     foreach ($clone->files() as $file) {
-        $name = $file->name;
-        if ($folder !== null && str_starts_with($name, $folder . '/') && str_ends_with($name, COMPILED)) {
-            $name = substr($name, strlen($folder) + 1, -strlen('.php'));
-        } elseif (str_starts_with($name, $root . '/')) {
-            $name = substr($name, strlen($root) + 1);
+        // `/` between folders on every system: phpcpd names a file with Windows' `\`.
+        $name = str_replace('\\', '/', $file->name);
+        $in   = $folder === null ? null : str_replace('\\', '/', $folder);
+        $at   = str_replace('\\', '/', $root);
+        if ($in !== null && str_starts_with($name, $in . '/') && str_ends_with($name, COMPILED)) {
+            $name = substr($name, strlen($in) + 1, -strlen('.php'));
+        } elseif (str_starts_with($name, $at . '/')) {
+            $name = substr($name, strlen($at) + 1);
         }
         $where[] = $name . ':' . $file->startLine;
     }
