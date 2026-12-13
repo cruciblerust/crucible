@@ -83,7 +83,8 @@ final class Arch
 
         $classes = [];
         foreach ($files as $path) {
-            $relative = substr($path, strlen(self::$root) + 1);
+            // A path as the run names it, `/` between folders on every system.
+            $relative = str_replace('\\', '/', substr($path, strlen(self::$root) + 1));
             foreach (self::read((string) file_get_contents($path), $relative) as $class) {
                 $classes[strtolower($class['name'])] = $class;
             }

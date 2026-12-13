@@ -41,3 +41,14 @@ pub fn says(said: &str, lines: &[&str]) {
         assert!(said.contains(line), "no {line:?} in:\n{said}");
     }
 }
+
+/// Composer, as each system names it: `composer.bat` on Windows, where the
+/// command is a batch file `Command` does not find under its bare name.
+#[allow(dead_code)]
+pub fn composer() -> std::process::Command {
+    std::process::Command::new(if cfg!(windows) {
+        "composer.bat"
+    } else {
+        "composer"
+    })
+}

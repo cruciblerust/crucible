@@ -2,7 +2,6 @@
 //! it, and a phpdoc a test's call contradicts fails the run with the value.
 
 use std::path::PathBuf;
-use std::process::Command;
 
 mod common;
 use common::crucible;
@@ -113,7 +112,7 @@ fn project(test: &str) -> PathBuf {
         "# The run\n\n```json\n{\"bootstrap\": \"vendor/autoload.php\", \"source\": [\"app\"]}\n```\n",
     )
     .unwrap();
-    let dumped = Command::new("composer")
+    let dumped = common::composer()
         .arg("dump-autoload")
         .arg("--quiet")
         .current_dir(&root)

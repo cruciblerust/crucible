@@ -37,9 +37,10 @@ fn an_artifact_written_is_listed_in_the_manifest_with_its_version_and_hash() {
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(cache.join("manifest.json")).unwrap())
             .unwrap();
-    let shasum = Command::new("shasum")
-        .arg("-a")
-        .arg("256")
+    // PHP's SHA-256, a second opinion on every system CI runs.
+    let shasum = Command::new("php")
+        .arg("-r")
+        .arg("echo hash_file('sha256', $argv[1]);")
         .arg(cache.join("observed-types.json"))
         .output()
         .unwrap();

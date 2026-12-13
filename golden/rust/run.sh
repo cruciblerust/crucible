@@ -61,7 +61,7 @@ run() {
         echo "## exit $(cat "$WORK/code")"
         echo "## stdout"; mask < "$WORK/stdout"
         echo "## stderr"; mask < "$WORK/stderr"
-        for f in $(cd "$p/target/golden-files" && find . -type f | sort) ; do
+        for f in $(cd "$p/target/golden-files" && find . -type f | LC_ALL=C sort) ; do
             echo "## file $f" | mask
             case "$f" in *.pdf) od -An -c "$p/target/golden-files/$f" ;; *) mask < "$p/target/golden-files/$f" ;; esac
         done

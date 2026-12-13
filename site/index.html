@@ -724,23 +724,21 @@ timeout = 300</pre>
   <div class="wrap">
     <div class="eyebrow reveal">Status</div>
     <h2 class="reveal">What 1.0 holds</h2>
-    <div class="features" style="margin-top:24px">
-      <div class="feature reveal">
-        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>The Rust side</h3><p>cargo-crucible 0.1.8's command line and output, byte for byte but for the version, held by 42 golden runs: <code class="inline">cargo crucible</code>, <code class="inline">--list</code>, <code class="inline">--changed</code>, <code class="inline">--changed=ref</code>, <code class="inline">--related</code>, <code class="inline">--last-failed</code>, <code class="inline">--executor nextest</code> with retries and shards, <code class="inline">--executor cargo</code> runs in the history, <code class="inline">--order-by</code> with a seeded random order, defects, duration and size, <code class="inline">--repeat</code>, <code class="inline">--profile</code>, test ids and <code class="inline">--run-test-id</code>, suites and groups, <code class="inline">--list-suites</code>, <code class="inline">--list-groups</code> and <code class="inline">--todos</code>, <code class="inline">--test-threads</code>/<code class="inline">--jobs</code>, <code class="inline">--exclude-filter</code>, <code class="inline">--check cpd,fmt,clippy,coverage,mutants,typecheck,laravel</code>, PHP Crucible's exit policy with <code class="inline">--stop-on-failure</code>, <code class="inline">--fail-on-empty-test-suite</code>, <code class="inline">--fail-on-flaky</code>, <code class="inline">--fail-on-skipped</code> and <code class="inline">--fail-on-all-issues</code>, the live event stream (<code class="inline">--log-events-json</code>), TeamCity, testdox and OTR output, <code class="inline">.crucible.md</code> tests and runners, coverage with <code class="inline">--min</code>, <code class="inline">--coverage-branch</code>, Clover, OpenClover, Crap4J, Cobertura, HTML, text, LCOV and PHPUnit XML reports, PHP's mutation score and <code class="inline">--changed</code> mutants, <code class="inline">--reproducible</code>, report, subscriber and view plugins, <code class="inline">--completion bash|zsh|fish</code>, <code class="inline">--init</code> and <code class="inline">manual</code>, a missing tool reported as missing, automatic doctests with nextest, checks configured in Cargo metadata with their own working directory, structured findings in every report, <code class="inline">--doctor</code>, <code class="inline">--watch</code>, <code class="inline">--no-tests</code> analysis-only runs, a dependency-free live view, test map and POSIX/Windows fullscreen, watch keys, rule ignores, <code class="inline">--rules</code> and <code class="inline">--explain</code>, extra report files, eight formats, 0/1/2. The suite is clippy-fmt clean.</p></div>
-      </div>
-      <div class="feature reveal">
-        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>The PHP side</h3><p>Its own runner on PHP 8.4, 8.5 and 8.6: <code class="inline">.crucible.md</code> files, Crucible's API with Pest's meanings, steps, <code class="inline">alone()</code> and <code class="inline">eventually()</code>, the PHPUnit names when declared, the inline dialect, arch rules, <code class="inline">--filter</code>, <code class="inline">--changed</code> and <code class="inline">--related</code> through the class graph and the coverage map, <code class="inline">--coverage</code> with declared floors in PHP Crucible's cache formats, <code class="inline">--observe-types</code>, browser tests through Playwright, Vitest, declared checks, the shared reports, readers, orders and plugins.</p></div>
-      </div>
-      <div class="feature reveal">
-        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 10 17 20 6" pathLength="1"/></svg>
-        <div><h3>Stable in 1.x</h3><p>Each side's command line, the exit codes 0/1/2, the event stream (version 1), the eight report formats, the cache formats and the root <code class="inline">crucible.md</code> declarations. HELP.md's two options tables are held to the two parsers by tests.</p></div>
-      </div>
-      <div class="feature reveal">
-        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18" pathLength="1"/></svg>
-        <div><h3>Next</h3><p>More Laravel rules (registration, resources, lifecycle) and test-level impact selection.</p></div>
-      </div>
+    <div class="table-scroll reveal" style="margin-top:24px">
+      <table class="options-table">
+        <thead>
+          <tr><th>Part</th><th>In 1.0.0</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Rust side</td><td>cargo-crucible 0.1.8's commands and output, unchanged; 42 golden runs hold them</td></tr>
+          <tr><td>PHP side</td><td>Its own runner: <code class="inline">.crucible.md</code> files, Pest-style API, PHPUnit names, arch rules, impact selection</td></tr>
+          <tr><td>PHP</td><td>8.4, 8.5, 8.6, with Xdebug or pcov; older refuses by name</td></tr>
+          <tr><td>Rust</td><td>1.99 or newer</td></tr>
+          <tr><td>Systems</td><td>Linux, macOS, Windows</td></tr>
+          <tr><td>Stable in 1.x</td><td>Command lines, exit codes 0/1/2, event stream v1, 8 report formats, cache, <code class="inline">crucible.md</code></td></tr>
+          <tr><td>Next</td><td>More Laravel rules; test-level impact selection</td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </section>

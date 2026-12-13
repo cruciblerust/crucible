@@ -416,7 +416,7 @@ mod tests {
                 path.strip_prefix(&dir)
                     .unwrap()
                     .to_string_lossy()
-                    .into_owned()
+                    .replace('\\', "/")
             })
             .collect();
         on_disk.sort();

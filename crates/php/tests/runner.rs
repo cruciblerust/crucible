@@ -649,8 +649,17 @@ fn a_name_declared_before_the_bootstrap_refuses_the_run() {
     std::fs::remove_dir_all(&base).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
 
-    assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
-    assert!(output.stdout.is_empty());
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        Some(crucible_php::NOT_LOADED),
+        output.status.code(),
+        "{said}"
+    );
+    assert!(output.stdout.is_empty(), "{said}");
     assert!(
         String::from_utf8_lossy(&output.stderr)
             .contains("PHPUnit\\Framework\\Assert already declared before the bootstrap")

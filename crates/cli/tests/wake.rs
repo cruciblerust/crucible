@@ -1,6 +1,9 @@
 //! The crucible binary on a project of the test's own: a wait that names a
 //! path sleeps until the path changes, where a wait without one asks again on
 //! its own clock.
+//!
+//! Unix only: the writer is a background shell job, `cmd &`.
+#![cfg(unix)]
 
 use std::process::Command;
 

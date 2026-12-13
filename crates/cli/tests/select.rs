@@ -49,7 +49,7 @@ fn project(test: &str, declared: &str, tests: &[(&str, &str)]) -> PathBuf {
         )
         .unwrap();
     }
-    let dumped = Command::new("composer")
+    let dumped = common::composer()
         .arg("dump-autoload")
         .arg("--quiet")
         .current_dir(&root)

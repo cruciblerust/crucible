@@ -1,6 +1,8 @@
 ## exit 1
 ## stdout
 ## stderr
+## file ./dox-summary.txt
+Tests: 2. Passed: 1, Failed: 1, Errors: 0, Skipped: 0, Incomplete: 0, Risky: 0. Time: <t>
 ## file ./dox.html
 <!DOCTYPE html>
 <html lang="en">
@@ -16,8 +18,6 @@
 </pre>
 </body>
 </html>
-## file ./dox-summary.txt
-Tests: 2. Passed: 1, Failed: 1, Errors: 0, Skipped: 0, Incomplete: 0, Risky: 0. Time: <t>
 ## file ./dox.txt
 src/lib.rs
  [x] Adds
