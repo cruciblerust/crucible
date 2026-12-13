@@ -1,6 +1,6 @@
 # Crucible — Released
 
-## v1.0.0 — unreleased
+## v1.0.0 — 2026-12-13
 
 One tool for PHP and Rust (D-062). `cargo-crucible` 1.0.0 and its five libs, `crucible-rules`,
 `crucible-events`, `crucible-report`, `crucible-php` and `crucible-rust`, all 1.0.0.
