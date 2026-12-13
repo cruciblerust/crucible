@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn cargo_crucible_is_always_the_rust_side() {
-        let php = project("cargo", &["crucible.md", "composer.json"]);
+        let php = project("always", &["crucible.md", "composer.json"]);
         assert_eq!(
             Side::Rust,
             side(&args(&["cargo-crucible", "crucible"]), &php)
