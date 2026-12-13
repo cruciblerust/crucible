@@ -20,6 +20,18 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
+/// A relative path as the run names it, to PHP and in its messages: `/`
+/// between folders on every system, never Windows' `\\`, which PHP and JSON
+/// would read as an escape (`resources\\unique.txt`).
+pub fn slashed(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.into_owned()
+    }
+}
+
 /// The path a verbatim one names: `\\?\C:\a` is `C:\a`, `\\?\UNC\host\share`
 /// is `\\host\share`. `None` when `text` is not verbatim, or is a verbatim
 /// form with no plain spelling (a device or volume path), kept as it is.
@@ -50,6 +62,19 @@ mod tests {
         assert_eq!(None, without_verbatim(r"C:\already\plain"));
         assert_eq!(None, without_verbatim("/home/me/root"));
         assert_eq!(None, without_verbatim(r"\\?\Volume{0b1c}\root"));
+    }
+
+    #[test]
+    fn a_relative_path_is_slashed() {
+        assert_eq!(
+            "resources/css/app.css",
+            slashed(Path::new("resources/css/app.css"))
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            "resources/unique.txt",
+            slashed(Path::new(r"resources\unique.txt"))
+        );
     }
 
     #[test]

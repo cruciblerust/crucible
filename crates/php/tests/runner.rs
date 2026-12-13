@@ -629,8 +629,9 @@ fn a_name_declared_before_the_bootstrap_refuses_the_run() {
     let runner = Runner::install(&base).unwrap();
     let output = std::process::Command::new("php")
         .arg("-d")
+        // Quoted: Windows' short temp path, RUNNER~1, is not a bare ini value.
         .arg(format!(
-            "auto_prepend_file={}",
+            "auto_prepend_file=\"{}\"",
             root.join("prepend.php").display()
         ))
         .arg(runner.dir().join("runner.php"))

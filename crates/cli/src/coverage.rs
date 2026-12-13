@@ -313,7 +313,7 @@ fn unloaded(
     let mut names: Vec<String> = found
         .iter()
         .filter_map(|path| path.strip_prefix(root).ok())
-        .map(|path| path.to_string_lossy().into_owned())
+        .map(crate::paths::slashed)
         .filter(|file| !seen.contains_key(file))
         .collect();
     names.sort();

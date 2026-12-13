@@ -30,7 +30,8 @@ final class Run
             class_exists($class);
         }
 
-        $root    = realpath($root) ?: $root;
+        // `/` between folders on every system: Windows' realpath gives `\`.
+        $root    = str_replace('\\', '/', realpath($root) ?: $root);
         $roots   = array_map(static fn (string $folder): string => rtrim($root . '/' . $folder, '/') . '/', $folders);
         $probes  = new Probes();
         $rewrite = static function (string $path) use ($roots, $probes): ?string {
@@ -80,7 +81,7 @@ final class Run
     {
         $path = str_starts_with($path, 'file://') ? substr($path, 7) : $path;
         // Composer names a file by way of its own folder: `vendor/composer/../../app/…`.
-        $path = realpath($path) ?: $path;
+        $path = str_replace('\\', '/', realpath($path) ?: $path);
         foreach ($roots as $root) {
             if (str_starts_with($path, $root)) {
                 return true;

@@ -94,7 +94,7 @@ final class Observer
      */
     public static function write(string $path, string $root): void
     {
-        $root = realpath($root) ?: $root;
+        $root = str_replace('\\', '/', realpath($root) ?: $root);
         $out  = [];
         ksort(self::$functions);
         foreach (self::$functions as $key => &$function) {
@@ -111,7 +111,8 @@ final class Observer
                     }
                 }
             }
-            $file      = str_starts_with($function['file'], $root . '/') ? substr($function['file'], strlen($root) + 1) : $function['file'];
+            $named     = str_replace('\\', '/', $function['file']);
+            $file      = str_starts_with($named, $root . '/') ? substr($named, strlen($root) + 1) : $named;
             $out[$key] = [
                 'file'           => $file,
                 'line'           => $function['line'],

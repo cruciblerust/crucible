@@ -131,10 +131,13 @@ final class Coverage
 
     private function relative(string $path): ?string
     {
-        if (!str_starts_with($path, $this->root . '/')) {
+        // `/` between folders on every system: the driver names a file with Windows' `\`.
+        $path = str_replace('\\', '/', $path);
+        $root = str_replace('\\', '/', $this->root);
+        if (!str_starts_with($path, $root . '/')) {
             return null;
         }
-        $file = substr($path, strlen($this->root) + 1);
+        $file = substr($path, strlen($root) + 1);
 
         return str_starts_with($file, 'vendor/') ? null : $file;
     }

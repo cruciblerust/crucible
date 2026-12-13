@@ -59,7 +59,7 @@ pub fn changed(root: &Path, reference: &str) -> Result<Change, String> {
             change.outside += 1;
             return;
         };
-        let relative = relative.to_string_lossy().into_owned();
+        let relative = crate::paths::slashed(relative);
         if deleted {
             change.deleted.insert(relative);
         } else {
@@ -106,7 +106,7 @@ pub fn related(root: &Path, paths: &[PathBuf]) -> Change {
             change.outside += 1;
             continue;
         };
-        let relative = relative.to_string_lossy().into_owned();
+        let relative = crate::paths::slashed(relative);
         if absolute.exists() {
             change.files.insert(relative);
         } else {
