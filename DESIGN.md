@@ -266,7 +266,9 @@ that accept it. cpd can therefore be wired without either project depending on t
 third-party tool uses the same table.
 
 Rejected for now: a Rust dylib/ABI plugin system, a shared plugin crate, and a second config
-language. All three add coupling or a parser without improving the process contract.
+language. All three add coupling or a parser without improving the process contract. D-080 later
+adds an optional `crucible.toml` ahead of Cargo metadata for project settings; Cargo metadata
+remains the fallback and the configured-table shape is unchanged.
 
 A configured check runs from the root unless it sets `working_dir`, a directory relative to the
 root, for a tool that must run inside one package or a non-Rust folder. A `working_dir` that is
@@ -1722,3 +1724,22 @@ D-058 holds HELP.md's `## Options` table, the Rust side's, to its parser both wa
 options are a table of their own, `## PHP options`, held the same way to the PHP side's parser and
 its usage line. `crucible-rust` keeps its own copy of MANUAL.md, since `manual` prints it and a
 published crate can include only its own files; a test holds that copy equal to the root's.
+
+### D-080: project configuration in `crucible.toml` and configurable cache paths
+
+The Rust side reads an optional `<root>/crucible.toml`, falling back to
+`<root>/tests/crucible.toml`, then Cargo metadata (`[workspace.metadata.crucible]` and the root
+package's table). The file uses the same tables already carried in metadata (`checks`, `plugins`,
+`runners`, `laravel`) plus `cacheDirectory`; a file replaces Cargo metadata configuration, and
+`--config FILE` names another file while `--no-config` ignores files and metadata to use defaults.
+The TOML parser is `toml` 0.8; invalid TOML or a bad `cacheDirectory` refuses the run before tests.
+
+`cacheDirectory` is relative to the root unless absolute and defaults to `target/crucible`. It
+holds `history.json`, `last-failed.json`, `mutants-fingerprint`, `mutants-previous.json` and
+`changed.diff`. Cargo metadata's `cacheDirectory` remains the fallback when no file exists.
+
+The PHP side's `crucible.md` declarations gain `cacheDirectory` (default `.crucible.cache`) and
+`tests` (default test paths when no paths are given), and the PHP CLI gains `--config FILE` and
+`--no-config` with the same precedence. `--init` now writes a starter `crucible.toml` into the
+root instead of appending a metadata table to `Cargo.toml`; an existing file exits 1. This
+supersedes D-018's "no separate config file" and D-053's append behavior.

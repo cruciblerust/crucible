@@ -3,6 +3,7 @@ mod checks;
 mod clover;
 mod command;
 mod completion;
+mod config;
 mod coverage;
 mod coverage_xml;
 mod cpd;
@@ -37,12 +38,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, ValueEnum};
 
-use checks::{CheckFormat, load as load_checks, summarize_crucible_json};
+use checks::{CheckFormat, load_with as load_checks_with, summarize_crucible_json};
 use command::{CommandOutput, Stream, run_streaming, run_with_env_timeout};
+use config::Config;
 use cpd::summarize as cpd_summary;
 use doctor::diagnose;
 use events::{EventLog, Rendering};
-use laravel::{analyze as analyze_laravel, is_laravel_app};
+use laravel::{analyze_with as analyze_laravel, is_laravel_app};
 use progress::{Event, NextestStream, Phase, Progress, SharedLog, cargo_event};
 use report::{Finding, Format, Outcome, Render, Report, Step};
 use runner::{
@@ -131,9 +133,17 @@ struct Cli {
     #[arg(long, value_name = "FILE", conflicts_with_all = EVENT_LOG_CONFLICTS)]
     log_events_verbose: Option<PathBuf>,
 
-    /// Write a starter [package.metadata.crucible] table into Cargo.toml (D-053).
+    /// Write a starter crucible.toml into the project root (D-053).
     #[arg(long, exclusive = true)]
     init: bool,
+
+    /// Read configuration from FILE instead of crucible.toml.
+    #[arg(long, value_name = "FILE", conflicts_with = "no_config")]
+    config: Option<PathBuf>,
+
+    /// Ignore crucible.toml, tests/crucible.toml and Cargo metadata configuration.
+    #[arg(long, conflicts_with = "config")]
+    no_config: bool,
 
     /// Print the manual; the same as `cargo crucible manual` (D-053).
     #[arg(long, exclusive = true)]
@@ -605,12 +615,14 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
+    let config = Config::load(&root, cli.config.as_deref(), cli.no_config)?;
+
     if cli.list {
-        return run_list(&root, format, cli.reproducible);
+        return run_list(&root, format, cli.reproducible, &config);
     }
 
     if cli.list_tests_json || cli.list_suites || cli.list_groups || cli.todos {
-        print!("{}", catalog_listing(&cli, &root, format)?);
+        print!("{}", catalog_listing(&cli, &root, format, &config)?);
         return Ok(());
     }
 
@@ -620,7 +632,7 @@ fn run() -> Result<()> {
     {
         std::collections::BTreeMap::new()
     } else {
-        match plugins::load(&root) {
+        match plugins::load_with(&root, &config) {
             Ok(plugins) => plugins,
             Err(error) if !needs_plugins(&cli) => {
                 let _ = error;
@@ -712,15 +724,15 @@ fn run() -> Result<()> {
 
     if cli.watch {
         if live {
-            let report = tui::watch(&cli, &root, capabilities, kind, fullscreen)?;
+            let report = tui::watch(&cli, &root, &config, capabilities, kind, fullscreen)?;
             emit(&report, format, &cli.reports)?;
             std::process::exit(report.exit_code());
         }
 
-        return watch_loop(&cli, &root, format);
+        return watch_loop(&cli, &root, &config, format);
     }
 
-    let log = event_log(&cli, &root, sinks)?;
+    let log = event_log(&cli, &root, &config, sinks)?;
 
     if let Some(log) = &log
         && let Ok(mut log) = log.lock()
@@ -731,15 +743,21 @@ fn run() -> Result<()> {
     let report = if live {
         let worker_cli = cli.clone();
         let worker_root = root.clone();
+        let worker_config = config.clone();
         tui::run(
             capabilities,
             kind,
             fullscreen,
             log.clone(),
-            move |progress| run_report(&worker_cli, &worker_root, &progress),
+            move |progress| run_report(&worker_cli, &worker_root, &worker_config, &progress),
         )?
     } else {
-        run_report(&cli, &root, &Progress::disabled().with_log(log.clone()))?
+        run_report(
+            &cli,
+            &root,
+            &config,
+            &Progress::disabled().with_log(log.clone()),
+        )?
     };
 
     if let Some(log) = &log
@@ -771,7 +789,7 @@ fn create(path: &Path) -> Result<std::fs::File> {
 }
 
 /// The readers the command line asks for (D-049).
-fn readers(cli: &Cli, root: &Path) -> Result<Vec<Box<dyn readers::Reader>>> {
+fn readers(cli: &Cli, root: &Path, config: &Config) -> Result<Vec<Box<dyn readers::Reader>>> {
     let mut found: Vec<Box<dyn readers::Reader>> = Vec::new();
 
     // Each test's file and line: TeamCity's locationHint, and the section
@@ -781,7 +799,7 @@ fn readers(cli: &Cli, root: &Path) -> Result<Vec<Box<dyn readers::Reader>>> {
         || cli.testdox_html.is_some()
         || cli.testdox_summary.is_some();
     let locations: std::collections::HashMap<String, (String, usize)> = if cli.teamcity || testdox {
-        catalog_tests(root, &[])
+        catalog_tests(root, &[], config)
             .unwrap_or_default()
             .into_iter()
             .filter_map(|test| Some((test.name, (test.file?, test.line?))))
@@ -833,6 +851,7 @@ fn readers(cli: &Cli, root: &Path) -> Result<Vec<Box<dyn readers::Reader>>> {
 fn event_log(
     cli: &Cli,
     root: &Path,
+    config: &Config,
     sinks: Vec<(Rendering, Box<dyn std::io::Write + Send>)>,
 ) -> Result<Option<SharedLog>> {
     let mut targets = sinks;
@@ -858,7 +877,7 @@ fn event_log(
         targets.push((rendering, Box::new(file)));
     }
 
-    let readers = readers(cli, root)?;
+    let readers = readers(cli, root, config)?;
     if targets.is_empty() && readers.is_empty() {
         return Ok(None);
     }
@@ -971,35 +990,17 @@ fn extension_entries(
     entries
 }
 
-/// `--init` (D-053): a starter table appended to the directory's Cargo.toml,
-/// the root package's or else the workspace's; exit 1 when it is there.
+/// `--init` (D-053): a starter `crucible.toml` in the project root; exit 1
+/// when it is already there.
 fn run_init(root: &Path) -> Result<i32> {
-    let path = root.join("Cargo.toml");
-    if !path.is_file() {
-        anyhow::bail!("there is no Cargo.toml in {}", root.display());
-    }
-    let metadata = cargo_metadata::MetadataCommand::new()
-        .manifest_path(&path)
-        .no_deps()
-        .exec()
-        .context("could not read Cargo.toml")?;
-    let (table, name, existing) = match metadata.root_package() {
-        Some(package) => (init::Table::Package, "package", &package.metadata),
-        None => (
-            init::Table::Workspace,
-            "workspace",
-            &metadata.workspace_metadata,
-        ),
-    };
-    if existing.get("crucible").is_some() {
-        println!("A [{name}.metadata.crucible] table already exists in Cargo.toml.");
+    let path = root.join(config::FILE);
+    if path.exists() {
+        println!("A crucible.toml already exists in {}.", root.display());
         return Ok(1);
     }
-    let manifest = std::fs::read_to_string(&path)
-        .with_context(|| format!("could not read {}", path.display()))?;
-    std::fs::write(&path, init::appended(&manifest, table))
+    std::fs::write(&path, init::starter())
         .with_context(|| format!("could not write {}", path.display()))?;
-    println!("Created [{name}.metadata.crucible] in {}.", path.display());
+    println!("Created {}.", path.display());
     Ok(0)
 }
 
@@ -1016,6 +1017,14 @@ struct ExtensionsCli {
 
     #[arg(long, value_enum, default_value_t = ListingFormat::Human)]
     format: ListingFormat,
+
+    /// Read configuration from FILE instead of crucible.toml.
+    #[arg(long, value_name = "FILE", conflicts_with = "no_config")]
+    config: Option<PathBuf>,
+
+    /// Ignore crucible.toml, tests/crucible.toml and Cargo metadata configuration.
+    #[arg(long, conflicts_with = "config")]
+    no_config: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -1026,8 +1035,10 @@ enum ListingFormat {
 
 fn run_extensions(root: &Path, args: Vec<String>) -> Result<i32> {
     let cli = ExtensionsCli::parse_from(args);
-    let plugins = plugins::load(root).context("could not read the configured plugins")?;
-    let checks = load_checks(root)?;
+    let config = Config::load(root, cli.config.as_deref(), cli.no_config)?;
+    let plugins =
+        plugins::load_with(root, &config).context("could not read the configured plugins")?;
+    let checks = load_checks_with(root, &config)?;
     let metadata = command::run(
         root,
         "cargo",
@@ -1036,8 +1047,9 @@ fn run_extensions(root: &Path, args: Vec<String>) -> Result<i32> {
     if !metadata.success() {
         anyhow::bail!("{}", failure_detail(&metadata));
     }
-    let metadata: serde_json::Value =
+    let mut metadata: serde_json::Value =
         serde_json::from_str(&metadata.stdout).context("cargo metadata is not JSON")?;
+    config.apply_metadata(&mut metadata);
     let mut runners = std::collections::BTreeMap::new();
     for table in std::iter::once(&metadata["metadata"]).chain(
         metadata["packages"]
@@ -1187,7 +1199,7 @@ fn rules_listing(explain: Option<&str>, format: Format) -> Result<String> {
     Ok(output)
 }
 
-fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
+fn run_list(root: &Path, format: Format, reproducible: bool, config: &Config) -> Result<()> {
     let output = cargo_test_list(root)?;
 
     if !output.success() {
@@ -1220,7 +1232,7 @@ fn run_list(root: &Path, format: Format, reproducible: bool) -> Result<()> {
         }
 
         tests.extend(
-            list_runners(root, &metadata, &files)?
+            list_runners(root, &metadata, &files, config)?
                 .iter()
                 .map(RunnerListed::label),
         );
@@ -1275,7 +1287,7 @@ fn test_artifacts(root: &Path, packages: &[String]) -> Result<Vec<catalog::Artif
 }
 
 /// Every test of the workspace, or of `packages`, with its id, file and line (D-045).
-fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>> {
+fn catalog_tests(root: &Path, packages: &[String], config: &Config) -> Result<Vec<catalog::Test>> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let selected = |package: &String| packages.is_empty() || packages.contains(package);
     let members = selection::package_directories(root)?
@@ -1382,7 +1394,7 @@ fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>>
             }
         }
 
-        for listed in list_runners(root, &metadata, &files)? {
+        for listed in list_runners(root, &metadata, &files, config)? {
             let package = members
                 .iter()
                 .find(|(_, member)| **member == listed.directory)
@@ -1404,7 +1416,7 @@ fn catalog_tests(root: &Path, packages: &[String]) -> Result<Vec<catalog::Test>>
 }
 
 /// The selectors the command line gives (D-046), files read.
-fn selector(cli: &Cli, root: &Path) -> Result<catalog::Selector> {
+fn selector(cli: &Cli, root: &Path, config: &Config) -> Result<catalog::Selector> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let lines = |path: &Path| -> Result<Vec<String>> {
         let text = std::fs::read_to_string(path)
@@ -1454,15 +1466,16 @@ fn selector(cli: &Cli, root: &Path) -> Result<catalog::Selector> {
         if !metadata.success() {
             anyhow::bail!("{}", failure_detail(&metadata));
         }
-        selector.runners = runners::names(&metadata.stdout)?;
+        let metadata = config.overlay_metadata(&metadata.stdout)?;
+        selector.runners = runners::names(&metadata)?;
     }
     Ok(selector)
 }
 
 /// `--list-tests-json`, `--list-suites`, `--list-groups` and `--todos` (D-045, D-046).
-fn catalog_listing(cli: &Cli, root: &Path, format: Format) -> Result<String> {
-    let selector = selector(cli, root)?;
-    let tests = catalog_tests(root, &[])?;
+fn catalog_listing(cli: &Cli, root: &Path, format: Format, config: &Config) -> Result<String> {
+    let selector = selector(cli, root, config)?;
+    let tests = catalog_tests(root, &[], config)?;
     let tests = if selector.is_active() {
         selector
             .select(&tests)
@@ -1588,11 +1601,12 @@ fn catalog_listing(cli: &Cli, root: &Path, format: Format) -> Result<String> {
 fn located_tests(
     root: &Path,
     filter: Option<&str>,
+    config: &Config,
 ) -> Result<Option<(String, Vec<catalog::Test>)>> {
     let Some((file, line)) = filter.and_then(|filter| catalog::location(root, filter)) else {
         return Ok(None);
     };
-    let tests = catalog_tests(root, &[])?;
+    let tests = catalog_tests(root, &[], config)?;
     let selected = catalog::at_line(&tests, &file, line)
         .into_iter()
         .cloned()
@@ -1603,7 +1617,7 @@ fn located_tests(
     Ok(Some((format!("{file}:{line}"), selected)))
 }
 
-fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
+fn run_report(cli: &Cli, root: &Path, config: &Config, progress: &Progress) -> Result<Report> {
     progress.phase(Phase::Selecting);
 
     let mut report = Report::new("cargo crucible", crate::report::TOOL);
@@ -1611,7 +1625,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
 
     // A configuration that cannot be read is a run that cannot proceed:
     // refused before a test runs, as in PHP (D-059).
-    let Some(configured) = configured_checks(root, &mut report, progress) else {
+    let Some(configured) = configured_checks(root, config, &mut report, progress) else {
         return Ok(report);
     };
 
@@ -1633,7 +1647,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         report.selection = Some(selection_label("related files", &report.packages));
         report.related = files;
     } else if cli.last_failed {
-        let packages = last_failed_packages(root);
+        let packages = last_failed_packages(config.cache_directory());
         let source = if packages.is_empty() {
             "last failed (no packages recorded)"
         } else {
@@ -1647,7 +1661,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
     // run what they select (D-046).
     let selection = if cli.no_tests {
         None
-    } else if let Some((label, tests)) = located_tests(root, cli.filter.as_deref())? {
+    } else if let Some((label, tests)) = located_tests(root, cli.filter.as_deref(), config)? {
         report.packages = tests.iter().map(|test| test.package.clone()).collect();
         report.packages.sort();
         report.packages.dedup();
@@ -1657,9 +1671,9 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             runners: Vec::new(),
         })
     } else {
-        let selector = selector(cli, root)?;
+        let selector = selector(cli, root, config)?;
         if selector.is_active() {
-            let tests = catalog_tests(root, &report.packages)?;
+            let tests = catalog_tests(root, &report.packages, config)?;
             Some(
                 selector
                     .select(&tests)
@@ -1751,6 +1765,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
         run_tests(
             cli,
             root,
+            config,
             &mut report,
             progress,
             executor,
@@ -1778,7 +1793,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             "laravel" => {
                 let duration = started.elapsed().as_millis();
 
-                match analyze_laravel(root) {
+                match analyze_laravel(root, Some(config)) {
                     Ok(analysis) if analysis.findings.is_empty() => {
                         let mut step = Step::passed("laravel", Some(0), duration);
                         step.detail = Some(match analysis.ignored {
@@ -1846,11 +1861,17 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
             "cpd" | "fmt" | "clippy" | "mutants" | "typecheck" => {
                 let since = std::time::SystemTime::now();
 
-                match run_check(root, check, cli.changed.as_deref(), &report.packages) {
+                match run_check(
+                    root,
+                    config,
+                    check,
+                    cli.changed.as_deref(),
+                    &report.packages,
+                ) {
                     Ok(output) => {
                         let duration = started.elapsed().as_millis();
                         let score = (check == "mutants")
-                            .then(|| mutants_score(root, since, line_hits.as_ref()))
+                            .then(|| mutants_score(root, config, since, line_hits.as_ref()))
                             .flatten();
                         // A `.crucible.md` is code to the duplication check
                         // too (D-043): cpd scans it as the Rust it compiles to.
@@ -1950,7 +1971,7 @@ fn run_report(cli: &Cli, root: &Path, progress: &Progress) -> Result<Report> {
     }
 
     if !cli.no_tests
-        && let Err(error) = update_last_failed(root, &report)
+        && let Err(error) = update_last_failed(root, config, &report)
     {
         eprintln!("crucible: could not record last-failed state: {error}");
     }
@@ -1969,6 +1990,7 @@ fn record(report: &mut Report, progress: &Progress, step: Step) {
 fn run_ordered(
     cli: &Cli,
     root: &Path,
+    config: &Config,
     progress: &Progress,
     tests: Vec<catalog::Test>,
     seed: u64,
@@ -2007,7 +2029,7 @@ fn run_ordered(
             .unwrap_or_default()
     };
 
-    let mut history = order::History::load(root);
+    let mut history = order::History::load(config.cache_directory());
     let tests = order::order(
         tests
             .into_iter()
@@ -2116,7 +2138,7 @@ fn run_ordered(
         }
     }
 
-    history.save(root)?;
+    history.save(config.cache_directory())?;
     Ok(OrderedRun {
         output,
         flaky,
@@ -2166,9 +2188,11 @@ fn merged(outputs: Vec<CommandOutput>) -> CommandOutput {
     merged
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_tests(
     cli: &Cli,
     root: &Path,
+    config: &Config,
     report: &mut Report,
     progress: &Progress,
     executor: Executor,
@@ -2254,10 +2278,10 @@ fn run_tests(
     let test_output = if executor == Executor::Crucible {
         let tests = match selected {
             Some(tests) => Ok(tests.to_vec()),
-            None => catalog_tests(root, &report.packages),
+            None => catalog_tests(root, &report.packages, config),
         };
         tests
-            .and_then(|tests| run_ordered(cli, root, progress, tests, seed, options))
+            .and_then(|tests| run_ordered(cli, root, config, progress, tests, seed, options))
             .map(|run| {
                 ordered_flaky = Some(run.flaky.len());
                 flaky_ids = run.flaky;
@@ -2332,7 +2356,7 @@ fn run_tests(
             flaky = ordered_flaky.or_else(|| flaky_count(executor, &output));
             // nextest names each test's binary and time: the history keeps them (D-047).
             if executor == Executor::Nextest {
-                let mut history = order::History::load(root);
+                let mut history = order::History::load(config.cache_directory());
                 for ran in ordered::nextest_results(&output.stderr) {
                     history.record(&ran.id, ran.outcome, Some(ran.seconds), ran.flaky);
                     if ran.outcome != order::Kept::Skipped {
@@ -2342,7 +2366,7 @@ fn run_tests(
                         flaky_ids.push(ran.id);
                     }
                 }
-                let _ = history.save(root);
+                let _ = history.save(config.cache_directory());
             }
             // Cargo's results are named by the binary running them (D-054);
             // libtest gives no time on stable, so each keeps its last.
@@ -2356,13 +2380,13 @@ fn run_tests(
                     report.packages.clone()
                 };
                 if let Ok(artifacts) = test_artifacts(root, &packages) {
-                    let mut history = order::History::load(root);
+                    let mut history = order::History::load(config.cache_directory());
                     for (id, outcome) in
                         ordered::cargo_results(&output.stdout, &output.stderr, &artifacts)
                     {
                         history.record(&id, outcome, None, false);
                     }
-                    let _ = history.save(root);
+                    let _ = history.save(config.cache_directory());
                 }
             }
             let step = if output.success() {
@@ -2497,11 +2521,21 @@ fn run_tests(
                 documents: Some(&documents),
                 runners: selected_runners,
             };
-            run_markdown(cli, root, report, progress, options, tests_failed, markdown)
+            run_markdown(
+                cli,
+                root,
+                config,
+                report,
+                progress,
+                options,
+                tests_failed,
+                markdown,
+            )
         }
         None => run_markdown(
             cli,
             root,
+            config,
             report,
             progress,
             options,
@@ -2513,6 +2547,7 @@ fn run_tests(
     let (sources_count, sources_ignored) = run_report_sources(
         cli,
         root,
+        config,
         report,
         progress,
         options,
@@ -2545,7 +2580,7 @@ fn run_tests(
         record(report, progress, step);
     }
 
-    let history = order::History::load(root);
+    let history = order::History::load(config.cache_directory());
     let named = flaky_ids
         .iter()
         .map(|id| {
@@ -2905,7 +2940,10 @@ fn list_runners(
     root: &Path,
     metadata: &str,
     files: &[(PathBuf, PathBuf)],
+    config: &Config,
 ) -> Result<Vec<RunnerListed>> {
+    let metadata = config.overlay_metadata(metadata)?;
+    let metadata = metadata.as_str();
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let folder = runner_folder();
     let mut names = Vec::new();
@@ -3110,7 +3148,10 @@ fn run_runners(
     options: TestOptions<'_>,
     progress: &Progress,
     only: Option<&[String]>,
+    config: &Config,
 ) -> Result<RunnerTotals> {
+    let metadata = config.overlay_metadata(metadata)?;
+    let metadata = metadata.as_str();
     let mut totals = RunnerTotals::default();
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let folder = runner_folder();
@@ -3149,9 +3190,11 @@ fn run_runners(
 
 /// A step for each report source of the selected packages and the workspace:
 /// the tool's own tests, run as it defines them, its report read (D-044).
+#[allow(clippy::too_many_arguments)]
 fn run_report_sources(
     cli: &Cli,
     root: &Path,
+    config: &Config,
     report: &mut Report,
     progress: &Progress,
     options: TestOptions<'_>,
@@ -3186,6 +3229,17 @@ fn run_report_sources(
         .filter(|(_, name)| report.packages.is_empty() || report.packages.contains(name))
         .map(|(directory, _)| directory)
         .collect::<Vec<_>>();
+    let metadata = match config.overlay_metadata(&metadata) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            record(
+                report,
+                progress,
+                Step::error("runners", error.to_string(), 0),
+            );
+            return (None, None);
+        }
+    };
     let sources = match runners::report_sources(&metadata, &canonical, &directories) {
         Ok(sources) => sources
             .into_iter()
@@ -3388,9 +3442,11 @@ fn cpd_markdown(root: &Path, changed: Option<&str>) -> Result<Vec<String>> {
 /// The `markdown` step: each `.crucible.md` run by `rustdoc --test` with the
 /// crates Cargo gives its package's doctests (D-043). No step when there is no
 /// such file; the counts feed the exit policy, as the doctests' do.
+#[allow(clippy::too_many_arguments)]
 fn run_markdown(
     cli: &Cli,
     root: &Path,
+    config: &Config,
     report: &mut Report,
     progress: &Progress,
     options: TestOptions<'_>,
@@ -3500,7 +3556,15 @@ fn run_markdown(
             names: &[],
             ..options
         };
-        match run_runners(root, &metadata, &files, options, progress, selected.runners) {
+        match run_runners(
+            root,
+            &metadata,
+            &files,
+            options,
+            progress,
+            selected.runners,
+            config,
+        ) {
             Ok(totals) => {
                 anything_ran |= totals.ran + totals.skipped > 0 || !totals.failures.is_empty();
                 ran = ran.map(|count| count + totals.ran);
@@ -3557,10 +3621,11 @@ fn empty_suite_step(fail_on_empty: bool, ran: Option<usize>) -> Option<Step> {
 /// step when the metadata cannot be read or holds an invalid check (D-059).
 fn configured_checks(
     root: &Path,
+    config: &Config,
     report: &mut Report,
     progress: &Progress,
 ) -> Option<Vec<checks::ExternalCheck>> {
-    load_checks(root)
+    load_checks_with(root, config)
         .map_err(|error| {
             record(
                 report,
@@ -3747,7 +3812,7 @@ fn run_configured_checks(
     }
 }
 
-fn watch_loop(cli: &Cli, root: &Path, format: Format) -> Result<()> {
+fn watch_loop(cli: &Cli, root: &Path, config: &Config, format: Format) -> Result<()> {
     if format == Format::Pdf {
         anyhow::bail!(
             "--watch does not stream PDF; use human, agent, json, markdown, junit, sarif or ndjson"
@@ -3757,7 +3822,7 @@ fn watch_loop(cli: &Cli, root: &Path, format: Format) -> Result<()> {
     let mut observed = snapshot(root)?;
 
     loop {
-        match run_report(cli, root, &Progress::disabled()) {
+        match run_report(cli, root, config, &Progress::disabled()) {
             Ok(report) => {
                 let rendered = report.render(format);
                 print!("{rendered}");
@@ -3797,11 +3862,12 @@ fn selection_label(source: impl Into<String>, packages: &[String]) -> String {
     }
 }
 
-fn update_last_failed(root: &Path, report: &Report) -> Result<()> {
+fn update_last_failed(root: &Path, config: &Config, report: &Report) -> Result<()> {
+    let _ = root;
     if report.exit_code() == 0 {
-        clear_last_failed(root)
+        clear_last_failed(config.cache_directory())
     } else {
-        record_last_failed(root, &report.packages)
+        record_last_failed(config.cache_directory(), &report.packages)
     }
 }
 
@@ -4134,6 +4200,7 @@ fn coverage_line_hits(root: &Path, mode: &CoverageMode) -> Option<coverage::Line
 /// by an earlier run is not read (D-035).
 fn mutants_score(
     root: &Path,
+    config: &Config,
     since: std::time::SystemTime,
     hits: Option<&coverage::LineHits>,
 ) -> Option<coverage::MutationScore> {
@@ -4147,15 +4214,13 @@ fn mutants_score(
     }
 
     let current = std::fs::read_to_string(path).ok()?;
-    let previous = mutants::previous(root);
+    let previous = mutants::previous(config.cache_directory());
     coverage::mutation_score(&current, previous.as_deref(), hits)
 }
 
-/// Where `--changed` leaves its diff for cargo-mutants (D-035).
-const CHANGED_DIFF: &str = "target/crucible/changed.diff";
-
 fn run_check(
     root: &Path,
+    config: &Config,
     check: &str,
     changed: Option<&str>,
     packages: &[String],
@@ -4165,16 +4230,17 @@ fn run_check(
         "fmt" => cargo_fmt(root),
         "clippy" => cargo_clippy(root),
         "mutants" => {
+            let cache = config.cache_directory();
             if let Some(reference) = changed {
-                let path = root.join(CHANGED_DIFF);
+                let path = cache.join("changed.diff");
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
                 std::fs::write(&path, selection::changed_diff(root, reference)?)?;
             }
-            let diff = changed.map(|_| Path::new(CHANGED_DIFF));
-            let iterate = mutants::prepare(root, diff);
-            cargo_mutants(root, diff, iterate)
+            let diff = changed.map(|_| cache.join("changed.diff"));
+            let iterate = mutants::prepare(root, cache, diff.as_deref());
+            cargo_mutants(root, diff.as_deref(), iterate)
         }
         "typecheck" => cargo_check(root, packages),
         other => anyhow::bail!(
@@ -4314,8 +4380,9 @@ mod tests {
 
     fn configured_steps(root: &Path) -> Vec<Step> {
         let cli = Cli::try_parse_from(["cargo-crucible", "--no-tests"]).expect("cli");
+        let config = Config::load(root, None, false).expect("config");
         let mut report = Report::new("cargo crucible", crate::report::TOOL);
-        if let Some(checks) = configured_checks(root, &mut report, &Progress::disabled()) {
+        if let Some(checks) = configured_checks(root, &config, &mut report, &Progress::disabled()) {
             run_configured_checks(&cli, root, &mut report, &Progress::disabled(), checks);
         }
         report.steps
@@ -4642,6 +4709,21 @@ mod tests {
     }
 
     #[test]
+    fn init_writes_a_starter_crucible_toml_once() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        assert_eq!(0, run_init(root).expect("init"));
+        let file = root.join(config::FILE);
+        assert!(file.is_file());
+        assert!(
+            std::fs::read_to_string(&file)
+                .expect("read")
+                .contains("cacheDirectory")
+        );
+        assert_eq!(1, run_init(root).expect("second init"));
+    }
+
+    #[test]
     fn the_real_scripts_offer_every_long_option() {
         let mut command = Cli::command();
         command.build();
@@ -4813,7 +4895,9 @@ mod tests {
         let directory = pkgid_workspace("missing");
         let cli = Cli::try_parse_from(["cargo-crucible"]).expect("cli");
 
-        let report = run_report(&cli, directory.path(), &Progress::disabled()).expect("report");
+        let config = Config::load(directory.path(), None, false).expect("config");
+        let report =
+            run_report(&cli, directory.path(), &config, &Progress::disabled()).expect("report");
 
         assert_eq!(
             vec!["config"],
@@ -4902,6 +4986,20 @@ tests::agent_escapes_a_test_name: test
         );
         assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--doctor"]).is_err());
         assert!(Cli::try_parse_from(["cargo-crucible", "--no-tests", "--watch"]).is_ok());
+    }
+
+    #[test]
+    fn config_and_no_config_are_opposites() {
+        let cli = Cli::try_parse_from(["cargo-crucible", "--config", "ci.toml"]).expect("config");
+        assert_eq!(Some(PathBuf::from("ci.toml")), cli.config);
+        assert!(!cli.no_config);
+
+        let cli = Cli::try_parse_from(["cargo-crucible", "--no-config"]).expect("no config");
+        assert!(cli.no_config);
+
+        assert!(
+            Cli::try_parse_from(["cargo-crucible", "--no-config", "--config", "ci.toml"]).is_err()
+        );
     }
 
     #[test]

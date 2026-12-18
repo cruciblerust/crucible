@@ -41,7 +41,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-const KNOWN: &str = "bootstrap, declare, source, ini, environment, coverage, checks, impact, vitest, browser, plugins";
+const KNOWN: &str = "bootstrap, declare, source, ini, environment, coverage, checks, impact, vitest, browser, plugins, cacheDirectory, tests";
 
 #[derive(Debug, Default)]
 pub struct Declared {
@@ -54,6 +54,10 @@ pub struct Declared {
     pub checks: BTreeMap<String, Check>,
     /// The test paths a change under each folder or file selects.
     pub impact: BTreeMap<String, Vec<String>>,
+    /// Where the run's disposable cache lives, relative to the root unless absolute.
+    pub cache_directory: Option<String>,
+    /// The default test paths when the command line names none.
+    pub tests: Option<Vec<String>>,
     /// The Vitest run, by the binary it starts (none: the project's own).
     pub vitest: Option<Option<String>>,
     /// The class that answers a page's requests, when the run drives a browser.
@@ -88,9 +92,23 @@ pub struct Target {
 }
 
 impl Declared {
-    /// The declarations in `<root>/crucible.md`.
-    pub fn read(root: &Path) -> Result<Self, String> {
-        let path = root.join("crucible.md");
+    /// The declarations in `explicit` (relative to the root unless absolute),
+    /// or `<root>/crucible.md` when none is given.
+    pub fn read_config(root: &Path, explicit: Option<&Path>) -> Result<Self, String> {
+        let path = match explicit {
+            Some(path) => {
+                let path = if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    root.join(path)
+                };
+                if !path.is_file() {
+                    return Err(format!("config file {} does not exist", path.display()));
+                }
+                path
+            }
+            None => root.join("crucible.md"),
+        };
         let Ok(markdown) = std::fs::read_to_string(&path) else {
             return Ok(Self::default());
         };
@@ -154,6 +172,32 @@ impl Declared {
                     }
                 }
                 "environment" => declared.environment = strings(&key, &value)?,
+                "cacheDirectory" => {
+                    let Value::String(path) = value else {
+                        return Err(
+                            "crucible.md declares `cacheDirectory` as the path of one folder"
+                                .to_owned(),
+                        );
+                    };
+                    if path.trim().is_empty() {
+                        return Err(
+                            "crucible.md declares `cacheDirectory` as an empty path".to_owned()
+                        );
+                    }
+                    declared.cache_directory = Some(path);
+                }
+                "tests" => {
+                    let list = match value {
+                        Value::String(path) => vec![path],
+                        value => strings(&key, &value)?,
+                    };
+                    if list.is_empty() || list.iter().any(|path| path.trim().is_empty()) {
+                        return Err(
+                            "crucible.md declares `tests` as one or more test paths".to_owned()
+                        );
+                    }
+                    declared.tests = Some(list);
+                }
                 "coverage" => {
                     let Value::Object(targets) = value else {
                         return Err(
@@ -369,6 +413,12 @@ impl fmt::Display for Declared {
         if !self.environment.is_empty() {
             parts.push(format!("environment {}", self.environment.join(", ")));
         }
+        if let Some(path) = &self.cache_directory {
+            parts.push(format!("cacheDirectory {path}"));
+        }
+        if let Some(paths) = &self.tests {
+            parts.push(format!("tests {}", paths.join(", ")));
+        }
         if !self.coverage.is_empty() {
             parts.push(format!("{} coverage targets", self.coverage.len()));
         }
@@ -431,4 +481,47 @@ fn json_blocks(markdown: &str) -> Vec<String> {
         }
     }
     blocks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn declared(json: &str) -> Result<Declared, String> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "crucible-declared-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("tempdir");
+        let markdown = format!("```json\n{json}\n```\n");
+        std::fs::write(directory.join("crucible.md"), markdown).expect("write");
+        let result = Declared::read_config(&directory, None);
+        let _ = std::fs::remove_dir_all(&directory);
+        result
+    }
+
+    #[test]
+    fn cache_directory_and_tests_paths_are_declared() {
+        let config = declared(r#"{"cacheDirectory": ".temp/cache", "tests": ["spec", "tests"]}"#)
+            .expect("declared");
+        assert_eq!(Some(".temp/cache".to_string()), config.cache_directory);
+        assert_eq!(
+            Some(vec!["spec".to_string(), "tests".to_string()]),
+            config.tests
+        );
+
+        let one = declared(r#"{"tests": "spec"}"#).expect("declared");
+        assert_eq!(Some(vec!["spec".to_string()]), one.tests);
+    }
+
+    #[test]
+    fn bad_cache_directory_or_tests_is_refused() {
+        assert!(declared(r#"{"cacheDirectory": ""}"#).is_err());
+        assert!(declared(r#"{"cacheDirectory": 1}"#).is_err());
+        assert!(declared(r#"{"tests": []}"#).is_err());
+        assert!(declared(r#"{"tests": [""]}"#).is_err());
+    }
 }

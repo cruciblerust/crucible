@@ -6,18 +6,18 @@ use crate::coverage_xml::sha1;
 use crate::watch::content_digest;
 
 /// The digest of the inputs the last run saw.
-const FINGERPRINT: &str = "target/crucible/mutants-fingerprint";
+const FINGERPRINT: &str = "mutants-fingerprint";
 /// The outcomes of the run before this one, for the mutants `--iterate` skips.
-const PREVIOUS: &str = "target/crucible/mutants-previous.json";
+const PREVIOUS: &str = "mutants-previous.json";
 
 /// Whether this run resumes the last: the Rust and Cargo files, and the
 /// `--changed` diff, are unchanged, and the last run left outcomes. Those
 /// outcomes are copied before cargo-mutants replaces them.
-pub fn prepare(root: &Path, diff: Option<&Path>) -> bool {
+pub fn prepare(root: &Path, cache: &Path, diff: Option<&Path>) -> bool {
     let current = fingerprint(root, diff);
-    let stored = std::fs::read_to_string(root.join(FINGERPRINT)).ok();
+    let stored = std::fs::read_to_string(cache.join(FINGERPRINT)).ok();
     let outcomes = root.join("mutants.out/outcomes.json");
-    let previous = root.join(PREVIOUS);
+    let previous = cache.join(PREVIOUS);
     let resume = current.is_some()
         && stored.as_deref() == current.as_deref()
         && outcomes.is_file()
@@ -29,14 +29,14 @@ pub fn prepare(root: &Path, diff: Option<&Path>) -> bool {
 
     match current {
         Some(current) => {
-            let path = root.join(FINGERPRINT);
+            let path = cache.join(FINGERPRINT);
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
             let _ = std::fs::write(path, current);
         }
         None => {
-            let _ = std::fs::remove_file(root.join(FINGERPRINT));
+            let _ = std::fs::remove_file(cache.join(FINGERPRINT));
         }
     }
 
@@ -44,8 +44,8 @@ pub fn prepare(root: &Path, diff: Option<&Path>) -> bool {
 }
 
 /// The outcomes `prepare` copied, when it resumed a run.
-pub fn previous(root: &Path) -> Option<String> {
-    std::fs::read_to_string(root.join(PREVIOUS)).ok()
+pub fn previous(cache: &Path) -> Option<String> {
+    std::fs::read_to_string(cache.join(PREVIOUS)).ok()
 }
 
 fn fingerprint(root: &Path, diff: Option<&Path>) -> Option<String> {
@@ -71,29 +71,33 @@ mod tests {
     fn a_run_resumes_only_when_its_inputs_and_outcomes_are_unchanged() {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
+        let cache = root.join("target/crucible");
         crate::fixtures::files(root, &[("src/lib.rs", "pub fn one() {}\n")]);
 
-        assert!(!prepare(root, None), "nothing to resume");
-        assert!(!prepare(root, None), "no outcomes yet");
+        assert!(!prepare(root, &cache, None), "nothing to resume");
+        assert!(!prepare(root, &cache, None), "no outcomes yet");
 
         outcomes(root, "{}");
-        assert!(prepare(root, None), "same inputs and outcomes");
-        assert_eq!(Some("{}".to_string()), previous(root));
+        assert!(prepare(root, &cache, None), "same inputs and outcomes");
+        assert_eq!(Some("{}".to_string()), previous(&cache));
 
         std::fs::write(root.join("src/lib.rs"), "pub fn two() {}\n").expect("change");
-        assert!(!prepare(root, None), "a source changed");
-        assert_eq!(None, previous(root));
+        assert!(!prepare(root, &cache, None), "a source changed");
+        assert_eq!(None, previous(&cache));
 
         outcomes(root, "{}");
-        assert!(prepare(root, None), "unchanged again");
+        assert!(prepare(root, &cache, None), "unchanged again");
 
-        std::fs::create_dir_all(root.join("target/crucible")).expect("target");
-        let diff = Path::new("target/crucible/changed.diff");
-        std::fs::write(root.join(diff), "one diff").expect("diff");
-        assert!(!prepare(root, Some(diff)), "the diff changed");
+        std::fs::create_dir_all(&cache).expect("target");
+        let diff = cache.join("changed.diff");
+        std::fs::write(&diff, "one diff").expect("diff");
+        assert!(!prepare(root, &cache, Some(&diff)), "the diff changed");
         outcomes(root, "{}");
-        assert!(prepare(root, Some(diff)), "the same diff again");
-        std::fs::write(root.join(diff), "another diff").expect("diff");
-        assert!(!prepare(root, Some(diff)), "the diff changed again");
+        assert!(prepare(root, &cache, Some(&diff)), "the same diff again");
+        std::fs::write(&diff, "another diff").expect("diff");
+        assert!(
+            !prepare(root, &cache, Some(&diff)),
+            "the diff changed again"
+        );
     }
 }

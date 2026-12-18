@@ -41,14 +41,19 @@ pub struct Analysis {
     pub ignored: usize,
 }
 
+#[cfg(test)]
 pub fn analyze(root: &Path) -> Result<Analysis> {
+    analyze_with(root, None)
+}
+
+pub fn analyze_with(root: &Path, config: Option<&crate::config::Config>) -> Result<Analysis> {
     let metadata = load_metadata(root)?;
 
     if !has_laravel_dependency_in(&metadata) {
         bail!("no `laravel-rust` dependency; `--check laravel` is for Laravel for Rust projects");
     }
 
-    let ignored = ignored_rules(&metadata)?;
+    let ignored = ignored_rules_with(&metadata, config)?;
     let mut index = Index::default();
 
     for file in source_files(root)? {
@@ -156,16 +161,35 @@ pub fn rule_names() -> Vec<&'static str> {
     RULES.iter().map(|(name, _)| *name).collect()
 }
 
-/// The union of the workspace and root-package `crucible.laravel.ignore` arrays.
-/// An unknown rule is an error: a typo must not look like a suppression.
-fn ignored_rules(metadata: &cargo_metadata::Metadata) -> Result<BTreeSet<String>> {
+/// The union of the workspace and root-package `crucible.laravel.ignore` arrays
+/// (or the `crucible.toml` [laravel] table when present). An unknown rule is
+/// an error: a typo must not look like a suppression.
+fn ignored_rules_with(
+    metadata: &cargo_metadata::Metadata,
+    config: Option<&crate::config::Config>,
+) -> Result<BTreeSet<String>> {
     let mut rules = BTreeSet::new();
+
+    if let Some(config) = config {
+        if config.no_config() {
+            return Ok(rules);
+        }
+        if let Some(table) = config.metadata_table() {
+            collect_ignored(&table, &mut rules)?;
+            return validated(rules);
+        }
+    }
+
     collect_ignored(&metadata.workspace_metadata, &mut rules)?;
 
     if let Some(package) = metadata.root_package() {
         collect_ignored(&package.metadata, &mut rules)?;
     }
 
+    validated(rules)
+}
+
+fn validated(rules: BTreeSet<String>) -> Result<BTreeSet<String>> {
     for rule in &rules {
         if !rule_names().contains(&rule.as_str()) {
             bail!(

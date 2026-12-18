@@ -5,20 +5,20 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-const LAST_FAILED: &str = "target/crucible/last-failed.json";
+const LAST_FAILED: &str = "last-failed.json";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct LastFailed {
     packages: Vec<String>,
 }
 
-fn last_failed_path(root: &Path) -> PathBuf {
-    root.join(LAST_FAILED)
+fn last_failed_path(cache: &Path) -> PathBuf {
+    cache.join(LAST_FAILED)
 }
 
 /// Packages recorded by the last non-zero run, or none when there is no state.
-pub fn last_failed_packages(root: &Path) -> Vec<String> {
-    let Ok(text) = fs::read_to_string(last_failed_path(root)) else {
+pub fn last_failed_packages(cache: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(last_failed_path(cache)) else {
         return Vec::new();
     };
 
@@ -29,8 +29,8 @@ pub fn last_failed_packages(root: &Path) -> Vec<String> {
 
 /// Remember the packages of a failed run. An empty list means the whole
 /// workspace was selected, which `--last-failed` also runs.
-pub fn record_last_failed(root: &Path, packages: &[String]) -> Result<()> {
-    let path = last_failed_path(root);
+pub fn record_last_failed(cache: &Path, packages: &[String]) -> Result<()> {
+    let path = last_failed_path(cache);
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -46,8 +46,8 @@ pub fn record_last_failed(root: &Path, packages: &[String]) -> Result<()> {
 
 /// A passing run clears the previous failure, so the next `--last-failed`
 /// falls back to the whole workspace instead of rerunning an old set.
-pub fn clear_last_failed(root: &Path) -> Result<()> {
-    match fs::remove_file(last_failed_path(root)) {
+pub fn clear_last_failed(cache: &Path) -> Result<()> {
+    match fs::remove_file(last_failed_path(cache)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),

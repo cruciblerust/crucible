@@ -54,7 +54,7 @@ impl Kept {
 
 /// Each test's recent outcomes and last duration, by id: the lib's history
 /// (`crucible_rules::history`) in this side's words, at
-/// `target/crucible/history.json`.
+/// `<cacheDirectory>/history.json`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct History(crucible_rules::history::History);
 
@@ -67,18 +67,18 @@ impl std::ops::Deref for History {
 }
 
 impl History {
-    /// `target/crucible/history.json` under `root`.
-    pub fn path(root: &Path) -> PathBuf {
-        root.join("target").join("crucible").join("history.json")
+    /// `history.json` in the configured cache directory.
+    pub fn path(cache: &Path) -> PathBuf {
+        cache.join("history.json")
     }
 
     /// The history, or an empty one when there is none or it is unreadable.
-    pub fn load(root: &Path) -> Self {
-        Self(crucible_rules::history::History::load(&Self::path(root)))
+    pub fn load(cache: &Path) -> Self {
+        Self(crucible_rules::history::History::load(&Self::path(cache)))
     }
 
-    pub fn save(&self, root: &Path) -> Result<()> {
-        let path = Self::path(root);
+    pub fn save(&self, cache: &Path) -> Result<()> {
+        let path = Self::path(cache);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

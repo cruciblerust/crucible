@@ -7,7 +7,7 @@
 **One test system for PHP and Rust, written in Rust.** One agent-first loop for Laravel and for
 Laravel for Rust: one binary, one set of rules, one event stream, one report.
 
-**Version 1.0.0** · `cargo-crucible` on crates.io · Rust 1.99 or newer · PHP 8.4, 8.5 and 8.6 ·
+**Version 1.1.0** · `cargo-crucible` on crates.io · Rust 1.99 or newer · PHP 8.4, 8.5 and 8.6 ·
 MIT
 
 Site: [cruciblerust.github.io/crucible](https://cruciblerust.github.io/crucible/) ·
@@ -183,7 +183,7 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
 
 ## Status
 
-Version 1.0.0. `cargo-crucible` and its five libs, requiring Rust 1.99; the PHP side runs on
+Version 1.1.0. `cargo-crucible` and its five libs, requiring Rust 1.99; the PHP side runs on
 PHP 8.4, 8.5 and 8.6. The Laravel pass is the default for a Laravel for Rust project; nextest,
 configured checks and structured findings are in place. More framework rules are next.
 

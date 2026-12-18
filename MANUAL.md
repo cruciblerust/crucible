@@ -1,6 +1,6 @@
 # Crucible — Manual
 
-**Status:** `1.0.0`. One tool for PHP and Rust: `cargo-crucible`, published on crates.io. This
+**Status:** `1.1.0`. One tool for PHP and Rust: `cargo-crucible`, published on crates.io. This
 manual describes what the binary does today, and marks the next decisions separately. It is the
 document the website renders. Sections 3 to 8 are the Rust side, section 9 the PHP side, section
 10 what both sides share.
@@ -201,7 +201,7 @@ directory contains it, using `cargo metadata`. The runner passes `-p <package>` 
   ref is selected too.
 - `--related` maps the named files to packages; a file outside every package runs the whole
   workspace.
-- `--last-failed` reads `target/crucible/last-failed.json`. A passing run clears it; a failing
+- `--last-failed` reads `<cacheDirectory>/last-failed.json` (default `target/crucible`). A passing run clears it; a failing
   run records the selected packages, and an empty list means the whole workspace.
 - A change under `crates/foo` selects `foo` only.
 - A changed workspace `Cargo.toml` or `Cargo.lock` at the root selects no package, so the whole
@@ -222,7 +222,7 @@ recently (failed 5, skipped 1, each run further back counting half, ties to the 
 `--retries` works there too. Doctests and Markdown tests run after, in their own steps.
 
 Runs through Crucible's executor, nextest and `--executor cargo` keep each test's last eight
-outcomes and last duration in `target/crucible/history.json`. Libtest prints no test's time on
+outcomes and last duration in `<cacheDirectory>/history.json`. Libtest prints no test's time on
 stable, so a Cargo run records the outcome and keeps the last duration known. A test that passed
 only on a retry is listed in a `flaky` step with the runs it has been flaky in; `--fail-on-flaky`
 makes that step fail.
@@ -370,7 +370,7 @@ covered and left out; an unviable mutant does not compile and is not judged. The
 PHP's does, only when a covered mutant was
 missed: a timeout or an uncovered mutant alone passes, although cargo-mutants exits 2 or 3.
 With `--changed`, Crucible writes the change, untracked files included, as one diff to
-`target/crucible/changed.diff` and cargo-mutants mutates only the lines it touches.
+`<cacheDirectory>/changed.diff` and cargo-mutants mutates only the lines it touches.
 
 A rerun resumes an interrupted run (D-052): when the workspace's Rust and Cargo files and the
 `--changed` diff are unchanged, Crucible passes cargo-mutants' `--iterate`, keeps the previous
@@ -696,12 +696,31 @@ the value, placed at `{options}` or last; an option with no template is not pass
 is the name the runner gives piped code, so a failure's line is found in its text. A runner
 that exits non-zero without reporting a failing test fails its step.
 
+### Project configuration
+
+The Rust side reads per-project configuration from `crucible.toml` at the project root,
+falling back to `tests/crucible.toml`. `--config FILE` names another file and `--no-config`
+ignores files and Cargo metadata, leaving the built-in defaults. When no file exists,
+Cargo metadata (`[package.metadata.crucible]` / `[workspace.metadata.crucible]`) is still
+read.
+
+The file has the tables `checks`, `plugins`, `runners` and `laravel`, plus `cacheDirectory`:
+
+```toml
+cacheDirectory = ".temp/crucible"   # default: target/crucible
+
+[checks.cpd]
+argv = ["cargo", "cpd", "--format", "json"]
+format = "cpd-json"
+```
+
+`cacheDirectory` is relative to the project root unless absolute and holds `history.json`,
+`last-failed.json`, `mutants-fingerprint`, `mutants-previous.json` and `changed.diff`.
+
 ### Starting and reading
 
-`cargo crucible --init` appends a starter table to the `Cargo.toml` in the current directory
-(D-053): `[package.metadata.crucible]`, or `[workspace.metadata.crucible]` for a virtual
-workspace, with a commented check to copy from. Everything above it is kept byte for byte,
-comments and layout with it. A table already there is left alone, and the command exits 1.
+`cargo crucible --init` writes a starter `crucible.toml` into the project root (D-053) with a
+commented check to copy from. A file already there is left alone, and the command exits 1.
 
 `cargo crucible manual`, or `--manual`, prints this manual, built into the binary.
 
@@ -781,7 +800,10 @@ Each PATH is a test file or a folder under the root, `tests` by default. Each fi
 of its own, `--jobs` at once (the machine's cores by default), the largest files first. The run
 names each test that neither passed nor skipped, with its message, then the counts.
 `--events FILE` writes the whole run as one event stream. What the PHP side keeps between runs
-lives in `.crucible.cache` under the root (D-069). Every option is in HELP.md, "PHP options".
+lives in `.crucible.cache` under the root by default (D-069); the `crucible.md` declarations may
+set `"cacheDirectory": ".temp/.crucible.cache"` and `"tests": ["tests"]` instead. `--config FILE`
+reads another declarations file and `--no-config` ignores declarations, leaving the defaults.
+Every option is in HELP.md, "PHP options".
 
 ### What a run declares
 
@@ -913,7 +935,7 @@ What is not a language's is one lib (D-062, D-075), so it means the same on eith
 - **Outcomes and exit codes.** pass, fail, error, skip, incomplete, risky; exit 0 for success, 1
   for failures or anything a fail-on switch promoted, 2 when the run could not proceed.
 - **History and orders.** The outcomes of the last 8 runs per test, each older one worth half;
-  the `defects` order ranks by that score. The Rust side keeps `target/crucible/history.json`, the
+  the `defects` order ranks by that score. The Rust side keeps `<cacheDirectory>/history.json`, the
   PHP side `.crucible.cache/results.json`.
 - **The event stream.** One JSON object per line, version 1, each starting with `ver`, `event`,
   `ts`, `seq`. The events: `run:start`, `run:interrupt`, `run:finish`, `suite:alone`,
@@ -1016,6 +1038,7 @@ The decisions live in `DESIGN.md`:
 - **D-077** — the PHP side runs on PHP 8.4, 8.5 and 8.6; an older PHP is refused by name.
 - **D-078** — 1.0.0 on every crate.
 - **D-079** — the documents are held to the code.
+- **D-080** — project configuration in `crucible.toml`, configurable cache paths, `--config` and `--no-config`.
 
 ## 12. Current limits and next decisions
 

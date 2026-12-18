@@ -72,7 +72,7 @@ const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [
                      [--teamcity] [--testdox] [--testdox-text FILE] [--testdox-html FILE] \
                      [--testdox-summary FILE] [--log-otr FILE] [--format FORMAT] \
                      [--report FORMAT=PATH]... [--order-by ORDER] [--random-order-seed N] \
-                     [--subscriber NAME]... [--view NAME] [PATH ...]";
+                     [--subscriber NAME]... [--view NAME] [--config FILE] [--no-config] [PATH ...]";
 
 /// What crucible keeps between runs, under the root.
 const CACHE: &str = ".crucible.cache";
@@ -96,6 +96,8 @@ struct Options {
     /// The plugins it feeds the run (`plugins`).
     plugins: plugins::Asked,
     paths: Vec<PathBuf>,
+    config: Option<PathBuf>,
+    no_config: bool,
 }
 
 /// What every runner of the run is asked, beside the declarations.
@@ -141,14 +143,27 @@ fn run() -> Result<u8, String> {
     let options = parse(std::env::args().skip(1))?;
     let started = Instant::now();
 
-    let declared = Arc::new(Declared::read(&options.root)?);
+    let declared = Arc::new(if options.no_config {
+        Declared::default()
+    } else {
+        Declared::read_config(&options.root, options.config.as_deref())?
+    });
     run_report::refuse_unknown(&options.report, &declared.plugins)?;
     let source: Vec<&str> = declared.source.iter().map(String::as_str).collect();
+    let configured_paths = if options.paths.is_empty() {
+        declared
+            .tests
+            .clone()
+            .map(|paths| paths.into_iter().map(PathBuf::from).collect::<Vec<_>>())
+            .unwrap_or_else(|| vec![PathBuf::from("tests")])
+    } else {
+        options.paths.clone()
+    };
     // The paths that reach Vitest's tests are Vitest's too; a Vitest test file is its alone.
-    let mut paths = options.paths.clone();
+    let mut paths = configured_paths.clone();
     let mut vitest_paths = Vec::new();
     if declared.vitest.is_some() {
-        for path in &options.paths {
+        for path in &configured_paths {
             if vitest::holds_tests(&options.root, path) {
                 vitest_paths.push(path.to_string_lossy().into_owned());
             }
@@ -187,7 +202,10 @@ fn run() -> Result<u8, String> {
         .bootstrap
         .as_ref()
         .map(|path| options.root.join(path));
-    let cache = options.root.join(CACHE);
+    let cache = match declared.cache_directory.as_deref().unwrap_or(CACHE) {
+        path if Path::new(path).is_absolute() => PathBuf::from(path),
+        path => options.root.join(path),
+    };
     fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     if let Some(note) = cache::claim(&cache)? {
         say(&mut human, &format!("crucible: {note}"))?;
@@ -1012,6 +1030,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         order: order::Asked::default(),
         plugins: plugins::Asked::default(),
         paths: Vec::new(),
+        config: None,
+        no_config: false,
     };
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -1050,6 +1070,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     .ok_or_else(|| format!("--jobs takes a whole number above 0\n{USAGE}"))?;
             }
             "--events" => options.events = Some(PathBuf::from(value("--events")?)),
+            "--config" => options.config = Some(PathBuf::from(value("--config")?)),
+            "--no-config" => options.no_config = true,
             "--help" | "-h" => return Err(USAGE.to_owned()),
             flag if flag.starts_with("--") => {
                 let taken = match options.readers.take(flag, || value(flag)) {
@@ -1070,11 +1092,13 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             path => options.paths.push(PathBuf::from(path)),
         }
     }
+    if options.no_config && options.config.is_some() {
+        return Err(format!(
+            "--no-config and --config cannot be combined\n{USAGE}"
+        ));
+    }
     options.root =
         paths::canonical(&options.root).map_err(|e| format!("{}: {e}", options.root.display()))?;
-    if options.paths.is_empty() {
-        options.paths.push(PathBuf::from("tests"));
-    }
     options
         .order
         .check()
@@ -1098,6 +1122,28 @@ mod tests {
                 (!name.is_empty()).then_some(name)
             })
             .collect()
+    }
+
+    #[test]
+    fn config_and_no_config_are_opposites() {
+        let options = parse(["--no-config".to_owned()].into_iter()).expect("no config");
+        assert!(options.no_config);
+
+        let options =
+            parse(["--config".to_owned(), "ci.md".to_owned()].into_iter()).expect("config");
+        assert_eq!(Some(PathBuf::from("ci.md")), options.config);
+
+        assert!(
+            parse(
+                [
+                    "--no-config".to_owned(),
+                    "--config".to_owned(),
+                    "ci.md".to_owned()
+                ]
+                .into_iter()
+            )
+            .is_err()
+        );
     }
 
     #[test]

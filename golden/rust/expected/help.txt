@@ -26,8 +26,10 @@ Options:
       --log-events-text <FILE>       Write the live event stream as `seq event` lines to FILE
       --log-events-verbose <FILE>    Write the live event stream as `seq event key=value` lines to
                                      FILE
-      --init                         Write a starter [package.metadata.crucible] table into
-                                     Cargo.toml (D-053)
+      --init                         Write a starter crucible.toml into the project root (D-053)
+      --config <FILE>                Read configuration from FILE instead of crucible.toml
+      --no-config                    Ignore crucible.toml, tests/crucible.toml and Cargo metadata
+                                     configuration
       --manual                       Print the manual; the same as `cargo crucible manual` (D-053)
       --teamcity                     Replace the progress output with TeamCity service messages
                                      (D-049)

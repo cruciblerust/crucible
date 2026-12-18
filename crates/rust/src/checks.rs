@@ -55,6 +55,22 @@ struct CheckSpec {
     working_dir: Option<String>,
 }
 
+/// Checks configured by the project: `crucible.toml` when present, else
+/// Cargo metadata; `--no-config` leaves none.
+pub fn load_with(root: &Path, config: &crate::config::Config) -> Result<Vec<ExternalCheck>> {
+    if config.no_config() {
+        return Ok(Vec::new());
+    }
+
+    if let Some(table) = config.metadata_table() {
+        let mut checks = BTreeMap::new();
+        collect(root, &table, &mut checks, "crucible.toml")?;
+        return Ok(checks.into_values().collect());
+    }
+
+    load(root)
+}
+
 /// Checks configured in Cargo metadata. Workspace metadata first, then the
 /// root package's; a package entry with the same name replaces the workspace one.
 pub fn load(root: &Path) -> Result<Vec<ExternalCheck>> {

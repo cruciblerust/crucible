@@ -10,6 +10,20 @@ use anyhow::Result;
 
 pub use crucible_report::plugins::*;
 
+/// The configured plugins from `crucible.toml` when present, else Cargo
+/// metadata; `--no-config` leaves none.
+pub fn load_with(root: &Path, config: &crate::config::Config) -> Result<BTreeMap<String, Plugin>> {
+    if config.no_config() {
+        return Ok(BTreeMap::new());
+    }
+
+    if let Some(table) = config.metadata_table() {
+        return configured(&table);
+    }
+
+    load(root)
+}
+
 /// The configured plugins: the workspace's table, then the root package's,
 /// whose entry replaces the workspace's of the same name.
 pub fn load(root: &Path) -> Result<BTreeMap<String, Plugin>> {

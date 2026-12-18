@@ -1,4 +1,4 @@
-## exit 1
+## exit 0
 ## stdout
-A [package.metadata.crucible] table already exists in Cargo.toml.
+Created <work>/red/crucible.toml.
 ## stderr

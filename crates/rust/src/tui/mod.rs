@@ -16,6 +16,7 @@ use anyhow::{Result, anyhow};
 pub use capabilities::Capabilities;
 
 use crate::Cli;
+use crate::config::Config;
 use crate::progress::{Event, Phase, Progress, SharedLog};
 use crate::report::Report;
 use crate::watch::snapshot;
@@ -241,6 +242,7 @@ fn next_key(keys: &Option<Receiver<raw::Key>>) -> Option<raw::Key> {
 pub fn watch(
     cli: &Cli,
     root: &Path,
+    config: &Config,
     capabilities: Capabilities,
     kind: ViewKind,
     fullscreen: bool,
@@ -265,9 +267,12 @@ pub fn watch(
         mode = SelectionMode::Current;
 
         let worker_root = root.to_path_buf();
+        let worker_config = config.clone();
         let (sender, receiver) = mpsc::channel();
         let progress = Progress::new(sender);
-        let worker = thread::spawn(move || crate::run_report(&run_cli, &worker_root, &progress));
+        let worker = thread::spawn(move || {
+            crate::run_report(&run_cli, &worker_root, &worker_config, &progress)
+        });
         let mut view = ActiveView::new(kind);
 
         loop {

@@ -47,7 +47,9 @@ cargo crucible [OPTIONS] [FILTER]
 | `--jobs <N>` | Number of build jobs. |
 | `--doctor` | Check cargo, git, metadata, nextest, cpd, fmt and clippy instead of running tests. |
 | `--completion <bash\|zsh\|fish>` | Print the shell completion script and exit. |
-| `--init` | Append a starter `[package.metadata.crucible]` table, or the workspace's, to `Cargo.toml`; exit 1 when it is there. |
+| `--init` | Write a starter `crucible.toml` into the project root; exit 1 when it is there. |
+| `--config <file>` | Read configuration from `<file>` instead of the project's `crucible.toml`. |
+| `--no-config` | Ignore `crucible.toml`, `tests/crucible.toml` and Cargo metadata configuration; use the built-in defaults. |
 | `--manual`, `manual` | Print this manual. |
 | `extensions [--key <name>] [--format human\|json]` | List every report format, subscriber, progress view, check and runner, and whether its program is found. |
 | `--watch` | Re-run when source files change. Ctrl-C stops it. |
@@ -104,6 +106,8 @@ and "Exit codes").
 | Option | Meaning |
 |---|---|
 | `--root DIR` | The project's root, which holds `crucible.md` or `composer.json`; the working directory by default |
+| `--config FILE` | Read declarations from `FILE` instead of `<root>/crucible.md` |
+| `--no-config` | Ignore `crucible.md` declarations and use defaults (cache `.crucible.cache`, tests under `tests`) |
 | `--php BIN` | The `php` each test file runs in; `php` by default |
 | `--jobs N` | Test files at once; the machine's cores by default |
 | `--events FILE` | Write the run's event stream to `FILE` |
@@ -580,7 +584,7 @@ covered and left out; an unviable mutant does not compile and is not judged. The
 PHP's does, only when a covered mutant was
 missed: a timeout or an uncovered mutant alone passes, although cargo-mutants exits 2 or 3.
 With `--changed`, Crucible writes the change, untracked files included, as one diff to
-`target/crucible/changed.diff` and cargo-mutants mutates only the lines it touches.
+`<cacheDirectory>/changed.diff` (default `target/crucible`) and cargo-mutants mutates only the lines it touches.
 
 A rerun resumes an interrupted run (D-052): when the workspace's Rust and Cargo files and the
 `--changed` diff are unchanged, Crucible passes cargo-mutants' `--iterate`, keeps the previous
@@ -606,7 +610,7 @@ replace Clippy, and it needs the project to depend on `laravel-rust`. It current
 - `template-target`: an `extends`, `include`, `import` or `from` template target with no matching
   file.
 
-Rules can be ignored in Cargo metadata; the step still reports how many findings it suppressed:
+Rules can be ignored in `crucible.toml` (`[laravel] ignore = [...]`) or Cargo metadata; the step still reports how many findings it suppressed:
 
 ```toml
 [package.metadata.crucible.laravel]
@@ -625,10 +629,12 @@ reported as an `Error` step naming the supported set.
 
 ## Check plugins (configured checks)
 
-No separate config file: checks live in Cargo metadata. This is the check-plugin surface; any
-tool that can be invoked as an argv and speak one of the formats below is compatible. cpd is the
-reference plugin: it stays a separate crates.io tool, is declared in Cargo metadata, and Crucible
-reads its `schema_version: 1` JSON. The built-in `--check cpd` is the same contract with no config.
+Checks live in `crucible.toml` (`[checks.<name>]`) or, when no file is present, Cargo metadata
+(`[package.metadata.crucible.checks.<name>]` / `[workspace.metadata.crucible.checks.<name>]`).
+This is the check-plugin surface; any tool that can be invoked as an argv and speak one of the
+formats below is compatible. cpd is the reference plugin: it stays a separate crates.io tool,
+is declared in configuration, and Crucible reads its `schema_version: 1` JSON. The built-in
+`--check cpd` is the same contract with no config.
 
 ```toml
 [package.metadata.crucible.checks.cpd]
@@ -678,7 +684,7 @@ no shared crate and no dependency in either direction.
   included.
 - `--related` maps the named files to packages; a file outside every package runs the whole
   workspace.
-- `--last-failed` reads `target/crucible/last-failed.json`. A passing run clears it; a failing
+- `--last-failed` reads `<cacheDirectory>/last-failed.json` (default `target/crucible`). A passing run clears it; a failing
   run records the selected packages, and an empty list means the whole workspace.
 - `target/` is ignored even without a `.gitignore` entry.
 - A change to the workspace `Cargo.toml` or `Cargo.lock` runs the whole workspace.
@@ -729,7 +735,7 @@ recently (failed 5, skipped 1, each run further back counting half, ties to the 
 `--retries` works there too. Doctests and Markdown tests run after, in their own steps.
 
 Runs through Crucible's executor, nextest and `--executor cargo` keep each test's last eight
-outcomes and last duration in `target/crucible/history.json`. Libtest prints no test's time on
+outcomes and last duration in `<cacheDirectory>/history.json` (default `target/crucible`). Libtest prints no test's time on
 stable, so a Cargo run records the outcome and keeps the last duration known. A test that passed
 only on a retry is listed in a `flaky` step with the runs it has been flaky in; `--fail-on-flaky`
 makes that step fail.

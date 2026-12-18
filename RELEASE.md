@@ -1,5 +1,31 @@
 # Crucible — Released
 
+## v1.1.0 — 2026-12-18
+
+`cargo-crucible` 1.1.0 and its five libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-php` and `crucible-rust`, all 1.1.0.
+
+Added:
+
+- **Project configuration** (D-080): the Rust side reads `<root>/crucible.toml`, falling back to
+  `<root>/tests/crucible.toml`, before Cargo metadata. The file uses the existing `checks`,
+  `plugins`, `runners` and `laravel` tables plus `cacheDirectory`; a file replaces Cargo metadata.
+  `--config FILE` names another file and `--no-config` ignores files and metadata, using defaults.
+- `cacheDirectory` on the Rust side (default `target/crucible`, relative to the root unless
+  absolute) for `history.json`, `last-failed.json`, `mutants-fingerprint`,
+  `mutants-previous.json` and `changed.diff`; Cargo metadata's `cacheDirectory` remains the
+  fallback when no file exists.
+- The PHP side's `crucible.md` declarations gain `cacheDirectory` (default `.crucible.cache`) and
+  `tests` default paths, and the PHP CLI gains `--config FILE` and `--no-config`.
+
+Changed:
+
+- `cargo crucible --init` now writes a starter `crucible.toml` into the project root instead of
+  appending a `[package.metadata.crucible]` / `[workspace.metadata.crucible]` table to
+  `Cargo.toml`; an existing `crucible.toml` exits 1. `--init` and `manual` remain (D-053).
+- HELP.md, MANUAL.md and the site document the configuration file, new options and cache
+  directory.
+
 ## v1.0.0 — 2026-12-13
 
 One tool for PHP and Rust (D-062). `cargo-crucible` 1.0.0 and its five libs, `crucible-rules`,
