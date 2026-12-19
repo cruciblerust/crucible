@@ -8,20 +8,20 @@ document.documentElement.classList.add('js');
 setTimeout(function () { document.body && document.body.classList.add('loaded'); }, 1500);
 </script>
 <meta name="color-scheme" content="light dark" />
-<title>Crucible — one test system for PHP and Rust</title>
+<title>Crucible — one test system for PHP, Rust and JavaScript</title>
 <meta name="author" content="Luciano Federico Pereira" />
-<meta name="description" content="One test system for PHP and Rust, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel and Laravel for Rust, one tool." />
+<meta name="description" content="One test system for PHP, Rust and JavaScript, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel, Laravel for Rust and Vitest-style JavaScript, one tool." />
 <link rel="canonical" href="https://cruciblerust.github.io/crucible/" />
 <meta name="robots" content="index, follow" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Crucible" />
 <meta property="og:url" content="https://cruciblerust.github.io/crucible/" />
 <meta property="og:locale" content="en_US" />
-<meta property="og:title" content="Crucible — one test system for PHP and Rust" />
-<meta property="og:description" content="One test system for PHP and Rust, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel and Laravel for Rust, one tool." />
+<meta property="og:title" content="Crucible — one test system for PHP, Rust and JavaScript" />
+<meta property="og:description" content="One test system for PHP, Rust and JavaScript, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel, Laravel for Rust and Vitest-style JavaScript, one tool." />
 <meta name="twitter:card" content="summary" />
-<meta name="twitter:title" content="Crucible — one test system for PHP and Rust" />
-<meta name="twitter:description" content="One test system for PHP and Rust, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel and Laravel for Rust, one tool." />
+<meta name="twitter:title" content="Crucible — one test system for PHP, Rust and JavaScript" />
+<meta name="twitter:description" content="One test system for PHP, Rust and JavaScript, written in Rust: run what changed, fold the checks in, get one report and one exit code. Laravel, Laravel for Rust and Vitest-style JavaScript, one tool." />
 <meta name="theme-color" content="#faf8f1" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)" />
 <link rel="icon" href="assets/crucible.svg" type="image/svg+xml" />
@@ -34,11 +34,11 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
   "@type": "SoftwareApplication",
   "name": "cargo-crucible",
   "url": "https://cruciblerust.github.io/crucible/",
-  "description": "One test system for PHP and Rust: the tests a change reaches, the checks, one report and one verdict, for Laravel and Laravel for Rust.",
+  "description": "One test system for PHP, Rust and JavaScript: the tests a change reaches, the checks, one report and one verdict, for Laravel, Laravel for Rust and JavaScript.",
   "applicationCategory": "DeveloperApplication",
   "applicationSubCategory": "Testing",
   "operatingSystem": "Linux, macOS, Windows",
-  "softwareRequirements": "Rust 1.99 or newer and cargo; PHP 8.4, 8.5 or 8.6 for the PHP side",
+  "softwareRequirements": "Rust 1.99 or newer and cargo; PHP 8.4, 8.5 or 8.6 for the PHP side; Node 22.15 or newer for the JavaScript side",
   "license": "https://opensource.org/license/mit",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -75,13 +75,14 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
 
 <nav class="nav" aria-label="Primary">
   <div class="wrap">
-    <a class="brand notranslate" href="#top"><span class="logo"><svg class="logo-mark" aria-hidden="true"><use href="#icon-crucible"/></svg></span> Crucible <span class="badge">PHP · Rust</span></a>
+    <a class="brand notranslate" href="#top"><span class="logo"><svg class="logo-mark" aria-hidden="true"><use href="#icon-crucible"/></svg></span> Crucible <span class="badge">PHP · Rust · JS</span></a>
     <div class="spacer"></div>
     <div class="links" id="nav-links">
       <a class="link" href="#compare">Why</a>
       <a class="link" href="#demo">Demo</a>
       <a class="link" href="#adapters">Rust</a>
       <a class="link" href="#php">PHP</a>
+      <a class="link" href="#javascript">JavaScript</a>
       <a class="link" href="#use-cases">Use cases</a>
       <a class="link" href="#how">How it works</a>
       <a class="link" href="#quick-start">Quick start</a>
@@ -122,18 +123,20 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
     <div class="hero-inner">
       <div class="hero-text">
         <div class="logo"><svg class="logo-mark" aria-hidden="true"><use href="#icon-crucible"/></svg></div>
-        <h1 class="notranslate">Crucible <span class="accent">for PHP and Rust</span></h1>
+        <h1 class="notranslate">Crucible <span class="accent">for PHP, Rust and JavaScript</span></h1>
         <p class="tagline">
-          One test system for PHP and Rust, written in Rust. <code class="inline">cargo crucible</code>
+          One test system for PHP, Rust and JavaScript, written in Rust. <code class="inline">cargo crucible</code>
           runs a Rust project's tests through Cargo; <code class="inline">cargo-crucible</code> in a PHP
-          project runs its tests with a runner of its own. One set of rules, one event stream, one
-          report and one exit code, for Laravel and Laravel for Rust alike.
+          project runs its tests with a runner of its own, and JavaScript tests on warm Node workers.
+          One set of rules, one event stream, one report, one live map and one exit code, for Laravel,
+          Laravel for Rust and Vitest-style JavaScript alike.
         </p>
         <div class="badges notranslate">
           <a class="badge" href="https://crates.io/crates/cargo-crucible">crates.io 1.2.1</a>
-          <span class="badge">Laravel · Laravel for Rust</span>
+          <span class="badge">Laravel · Laravel for Rust · JS</span>
           <span class="badge">Rust 1.99+</span>
           <span class="badge">PHP 8.4 – 8.6</span>
+          <span class="badge">Node 22.15+</span>
           <span class="badge">no external tools</span>
           <span class="badge">code: MIT</span>
         </div>
@@ -179,6 +182,7 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
           <tr><td>Human, agent and JSON from one report</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-partial" data-label="cargo nextest">partial</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>No second test harness or shadowed macro</td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>Runs a PHP or Laravel suite into the same report and exit code</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-no" data-label="cargo nextest">✕</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
+          <tr><td>Runs JavaScript / Vue tests or a worker speaking Crucible's protocol</td><td class="compare-no" data-label="cargo test">✕</td><td class="compare-no" data-label="cargo nextest">✕</td><td class="col-highlight compare-yes" data-label="Crucible">✓</td></tr>
           <tr><td>Laravel for Rust's <code class="inline">#[laravel::test]</code></td><td class="compare-yes" data-label="cargo test">✓</td><td class="compare-yes" data-label="cargo nextest">✓</td><td class="col-highlight compare-partial" data-label="Crucible">tests today; analyzer next</td></tr>
         </tbody>
       </table>
@@ -363,10 +367,75 @@ it('creates a user', function () {
     <div class="variant reveal">
       <div class="head">
         <span class="name notranslate">one run</span>
-        <span class="desc">Selection by the class graph and the coverage map, Xdebug or pcov coverage judged against floors, browser tests through the project's Playwright, its Vitest, and declared checks (PHPStan, phpcpd, any command), in one report and one exit code.</span>
+        <span class="desc">Selection by the class graph and the coverage map, Xdebug or pcov coverage judged against floors, browser tests through the project's Playwright, its JavaScript tests, and declared checks (PHPStan, phpcpd, any command), in one report and one exit code.</span>
       </div>
       <div class="body">
 <pre class="notranslate">cargo-crucible --changed --coverage --format agent</pre>
+      </div>
+    </div>
+
+    <div class="variant reveal">
+      <div class="head">
+        <span class="name notranslate">1.2 PHP parity</span>
+        <span class="desc">PHPUnit-style test doubles and a <code class="inline">Mockery</code> facade, broad assertions and Pest matchers, shared-format snapshots, <code class="inline">Gen::of()</code>/<code class="inline">property()</code>, the Pest architecture vocabulary, and a bundled PHPStan narrowing extension used automatically by the <code class="inline">phpstan</code> check or installed with <code class="inline">--phpstan-init</code>.</span>
+      </div>
+      <div class="body">
+<pre class="notranslate">expect($user)-&gt;name-&gt;toBe('Ada');
+expect($page)-&gt;toBeInstanceOf(Page::class);
+
+$mock = $this-&gt;createMock(Gateway::class);
+$mock-&gt;expects($this-&gt;once())-&gt;method('charge')-&gt;with(50)-&gt;willReturn(true);</pre>
+      </div>
+    </div>
+
+    <div class="variant reveal">
+      <div class="head">
+        <span class="name notranslate">coverage &amp; browser</span>
+        <span class="desc">Coverage writes Clover, OpenClover, Cobertura and Crap4J beside the published line/map artifacts and judges <code class="inline">--min</code>; the Playwright page tier includes network-idle waits, Inertia and Livewire helpers. <code class="inline">mutation-index</code>/<code class="inline">mutate</code> prove covered lines with comparison mutations.</span>
+      </div>
+      <div class="body">
+<pre class="notranslate">cargo-crucible --coverage --min 90 --coverage-clover build/clover.xml</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="javascript">
+  <div class="wrap">
+    <div class="eyebrow reveal">The JavaScript side</div>
+    <h2 class="reveal">Warm workers, Vue included</h2>
+    <p class="section-lead reveal">
+      Declare <code class="inline">"js": {}</code> in <code class="inline">crucible.md</code> and Crucible runs
+      <code class="inline">*.test.*</code> / <code class="inline">*.spec.*</code> files on warm Node workers,
+      with its own Vitest-style API built into the binary. When the project has Vite, files load through it:
+      Vue single-file components, aliases and plugins work as in the project's build. PHP and JavaScript
+      workers run together, sharing <code class="inline">--jobs</code>, one stream, report and live map.
+    </p>
+    <div class="variant reveal">
+      <div class="head">
+        <span class="name notranslate">built-in runner</span>
+        <span class="desc"><code class="inline">describe</code>, <code class="inline">test</code>/<code class="inline">it</code>, hooks, <code class="inline">it.each</code>, <code class="inline">expect</code> matchers, <code class="inline">vi.fn</code>/<code class="inline">vi.spyOn</code>, fake timers, <code class="inline">expect.extend</code>, <code class="inline">expect.poll</code>, file/inline snapshots and V8 precise coverage per test.</span>
+      </div>
+      <div class="body">
+<pre class="notranslate">import { expect, it, vi } from 'vitest';
+import Counter from '@/Counter.vue';
+
+it('renders', async () =&gt; {
+  const spy = vi.fn(() =&gt; 2);
+  expect(spy()).toBe(2);
+});</pre>
+      </div>
+    </div>
+    <div class="variant reveal">
+      <div class="head">
+        <span class="name notranslate">named worker</span>
+        <span class="desc"><code class="inline">{"runner": "scripts/vc-test/cli.mjs"}</code> starts a project worker that speaks <code class="inline">crates/js/PROTOCOL.md</code>. vapor-chamber's vc-test speaks it, and a cross-repo CI job runs the real protocol with <code class="inline">--coverage</code> and <code class="inline">--related</code>.</span>
+      </div>
+      <div class="body">
+<pre class="notranslate">{
+  "js": {"runner": "scripts/vc-test/cli.mjs", "node": "node"},
+  "source": ["src"]
+}</pre>
       </div>
     </div>
   </div>
@@ -390,15 +459,19 @@ it('creates a user', function () {
         </div>
         <div class="carousel-card">
           <div class="cc-eyebrow">PHP and Laravel apps</div>
-          <p><code class="inline">cargo-crucible</code> runs the suite with its own runner: the test files a change reaches, coverage floors, browser tests, Vitest and the checks, one report.</p>
+          <p><code class="inline">cargo-crucible</code> runs the suite with its own runner: test doubles, broad assertions, snapshots, property tests, PHPStan narrowing, the test files a change reaches, coverage floors, browser tests and checks, one report.</p>
+        </div>
+        <div class="carousel-card">
+          <div class="cc-eyebrow">Vue and JavaScript apps</div>
+          <p>Declare <code class="inline">js</code> and run Vitest-style and Vue SFC tests on warm Node workers with the project's Vite, V8 per-test coverage, related selection through Oxc, and the same live map and report as PHP and Rust.</p>
         </div>
         <div class="carousel-card">
           <div class="cc-eyebrow">Moving to Rust</div>
           <p>Moving from Laravel to Laravel for Rust, the old suite and the new one run under one tool, one report, one history and one exit policy while the code moves.</p>
         </div>
         <div class="carousel-card">
-          <div class="cc-eyebrow">Systems in both</div>
-          <p>A system with PHP and Rust parts tests each with the same tool: <code class="inline">cargo crucible</code> for the Rust, <code class="inline">cargo-crucible</code> for the PHP, the same event stream and formats from both.</p>
+          <div class="cc-eyebrow">Systems in every side</div>
+          <p>A system with PHP, Rust and JavaScript parts tests each with the same tool: <code class="inline">cargo crucible</code> for the Rust, <code class="inline">cargo-crucible</code> for PHP and JavaScript, the same event stream, live map and formats from every side.</p>
         </div>
         <div class="carousel-card">
           <div class="cc-eyebrow">Rust workspaces</div>
@@ -716,6 +789,14 @@ timeout = 300</pre>
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8" pathLength="1"/><circle cx="12" cy="12" r="4" pathLength="1"/></svg>
         <div><h3>Laravel for Rust first</h3><p>The in-process pass finds missing or unregistered route handlers, duplicate routes, duplicate command names, unregistered route files, missing views, broken template route names or includes and source files no <code class="inline">mod</code> line reaches. Rules can be ignored in Cargo metadata, and the step reports how many findings it suppressed. The framework's <code class="inline">#[laravel::test]</code> and <code class="inline">Application</code> stay the framework's.</p></div>
       </div>
+      <div class="feature reveal">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2" pathLength="1"/><path d="M7 21h10M12 18v3" pathLength="1"/></svg>
+        <div><h3>One shared terminal UI</h3><p>The PHP-style live map lives in <code class="inline">crucible-ui</code> and is drawn by Rust, PHP and JavaScript runs: one cell per test, current test, elapsed/remaining time, progress bar, passed tree and verdict, inline or fullscreen.</p></div>
+      </div>
+      <div class="feature reveal">
+        <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" pathLength="1"/><circle cx="18" cy="15" r="3" pathLength="1"/></svg>
+        <div><h3>Static and runtime types</h3><p>The PHP side embeds a PHPStan extension for <code class="inline">expect()</code> generics and assertion narrowing, plus runtime <code class="inline">--observe-types</code>; the Rust side keeps its framework-aware Laravel pass and checks.</p></div>
+      </div>
     </div>
   </div>
 </section>
@@ -723,7 +804,7 @@ timeout = 300</pre>
 <section id="status">
   <div class="wrap">
     <div class="eyebrow reveal">Status</div>
-    <h2 class="reveal">What 1.0 holds</h2>
+    <h2 class="reveal">What 1.2 holds</h2>
     <div class="table-scroll reveal" style="margin-top:24px">
       <table class="options-table">
         <thead>
@@ -731,14 +812,16 @@ timeout = 300</pre>
         </thead>
         <tbody>
           <tr><td>Rust side</td><td>cargo-crucible 0.1.8's commands and output, unchanged; 42 golden runs hold them</td></tr>
-          <tr><td>PHP side</td><td>Its own runner: <code class="inline">.crucible.md</code> files, Pest-style API, PHPUnit names, arch rules, impact selection</td></tr>
-          <tr><td>JavaScript side</td><td>Its own Vitest-style runner on Node 22.15+, or a worker speaking Crucible's protocol (vapor-chamber's vc-test); Vue SFCs through the project's Vite, V8 coverage</td></tr>
-          <tr><td>Terminal UI</td><td>One shared live map and report for every side: <code class="inline">auto</code>, <code class="inline">map</code>, <code class="inline">map-fullscreen</code></td></tr>
+          <tr><td>PHP side</td><td>Its own runner: <code class="inline">.crucible.md</code> files, Pest-style API, PHPUnit names, test doubles and <code class="inline">Mockery</code> facade, broad assertions, shared-format snapshots, <code class="inline">Gen</code>/<code class="inline">property</code>, Pest arch rules, PHPStan narrowing extension, coverage outputs, browser Inertia/Livewire helpers, impact selection</td></tr>
+          <tr><td>JavaScript side</td><td>Its own Vitest-style runner on Node 22.15+ (<code class="inline">vi</code> mocks/spies, fake timers, <code class="inline">expect.extend</code>/<code class="inline">poll</code>, snapshots), or a worker speaking Crucible's protocol (vapor-chamber's vc-test); Vue SFCs through the project's Vite, V8 coverage, concurrent with PHP workers</td></tr>
+          <tr><td>Terminal UI</td><td>One shared live map and report for every side in <code class="inline">crucible-ui</code>: <code class="inline">auto</code>, <code class="inline">map</code>, <code class="inline">map-fullscreen</code></td></tr>
+          <tr><td>Conformance</td><td>Cross-repo CI job runs vapor-chamber's vc-test as Crucible's JavaScript worker over events, <code class="inline">--related</code> and V8 coverage</td></tr>
           <tr><td>PHP</td><td>8.4, 8.5, 8.6, with Xdebug or pcov; older refuses by name</td></tr>
           <tr><td>Rust</td><td>1.99 or newer</td></tr>
+          <tr><td>JavaScript</td><td>Node 22.15 or newer; Vite when the project has it</td></tr>
           <tr><td>Systems</td><td>Linux, macOS, Windows</td></tr>
           <tr><td>Stable in 1.x</td><td>Command lines, exit codes 0/1/2, event stream v1, 8 report formats, cache, <code class="inline">crucible.md</code></td></tr>
-          <tr><td>Next</td><td>More Laravel rules; test-level impact selection on Rust</td></tr>
+          <tr><td>Next</td><td>More Laravel rules; test-level impact selection on Rust; PHPStan dataset/closure typing and type tests</td></tr>
         </tbody>
       </table>
     </div>
@@ -813,13 +896,25 @@ timeout = 300</pre>
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-7">
           <span>Does it run PHP tests?</span><span class="accordion-icon" aria-hidden="true">+</span>
         </button>
-        <div class="accordion-panel-wrap" id="faq-7"><div class="accordion-panel-inner"><p class="accordion-panel">Yes. <code class="inline">cargo-crucible</code> in a PHP project's root runs its <code class="inline">.crucible.md</code> files with a PHP runner built into the binary, on PHP 8.4, 8.5 or 8.6. No PHPUnit or Pest is installed or called; a test written for Pest is read as Pest means it.</p></div></div>
+        <div class="accordion-panel-wrap" id="faq-7"><div class="accordion-panel-inner"><p class="accordion-panel">Yes. <code class="inline">cargo-crucible</code> in a PHP project's root runs its <code class="inline">.crucible.md</code> files with a PHP runner built into the binary, on PHP 8.4, 8.5 or 8.6, with test doubles, Mockery-compatible mocks, snapshots, property tests, broader assertions, PHPStan narrowing and Inertia/Livewire browser helpers. No PHPUnit or Pest is installed or called; a test written for Pest is read as Pest means it.</p></div></div>
+      </div>
+      <div class="accordion-item">
+        <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-10">
+          <span>Does it run JavaScript and Vue tests?</span><span class="accordion-icon" aria-hidden="true">+</span>
+        </button>
+        <div class="accordion-panel-wrap" id="faq-10"><div class="accordion-panel-inner"><p class="accordion-panel">Yes. Declare <code class="inline">"js"</code> in <code class="inline">crucible.md</code> and Crucible runs <code class="inline">*.test.*</code>/<code class="inline">*.spec.*</code> files on warm Node workers with its own Vitest-style API, through the project's Vite for Vue SFCs and aliases, or a named worker such as vapor-chamber's vc-test. PHP and JavaScript workers run together and share the live map, report and coverage.</p></div></div>
+      </div>
+      <div class="accordion-item">
+        <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-11">
+          <span>Does PHPStan understand Crucible's PHP tests?</span><span class="accordion-icon" aria-hidden="true">+</span>
+        </button>
+        <div class="accordion-panel-wrap" id="faq-11"><div class="accordion-panel-inner"><p class="accordion-panel">The embedded extension gives <code class="inline">expect()</code> generic value types, narrows the subject after type matchers and assertions, reads <code class="inline">toMatchShape()</code>, and is included automatically by a declared <code class="inline">phpstan</code> check. <code class="inline">cargo-crucible --phpstan-init</code> writes <code class="inline">phpstan-crucible.neon</code> for manual PHPStan runs.</p></div></div>
       </div>
       <div class="accordion-item">
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-8">
           <span>Which side runs?</span><span class="accordion-icon" aria-hidden="true">+</span>
         </button>
-        <div class="accordion-panel-wrap" id="faq-8"><div class="accordion-panel-inner"><p class="accordion-panel"><code class="inline">cargo crucible</code> is always the Rust side. The bare <code class="inline">cargo-crucible</code> reads its root: <code class="inline">crucible.md</code> or <code class="inline">composer.json</code> is PHP, only <code class="inline">Cargo.toml</code> is Rust. A project with both runs each by asking for it.</p></div></div>
+        <div class="accordion-panel-wrap" id="faq-8"><div class="accordion-panel-inner"><p class="accordion-panel"><code class="inline">cargo crucible</code> is always the Rust side. The bare <code class="inline">cargo-crucible</code> reads its root: <code class="inline">crucible.md</code> or <code class="inline">composer.json</code> is PHP/JavaScript, only <code class="inline">Cargo.toml</code> is Rust. A project with both runs each by asking for it.</p></div></div>
       </div>
       <div class="accordion-item">
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-9">
