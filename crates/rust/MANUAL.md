@@ -902,6 +902,31 @@ it('reads context', function (string $source, int $threshold): void {
 
 The root `crucible.md` accepts the same frontmatter for its run declarations (`bootstrap`,
 `declare`, `source`, `imports`, `checks`, `js`, `coverage`, …) beside the original `json` fence.
+
+### Shared memo and fixtures
+
+Slow setup repeated by many files (the same database query, seeder or file load) can be computed
+once per run and shared across parallel PHP workers:
+
+- `memo($key, fn () => ...)` runs the closure in the first worker that asks for the key, while
+  other workers wait on a file lock and read the serialized result. Values must serialize
+  (`array`, scalars, plain objects). Keys live in the run's memo folder and are discarded when the
+  run ends.
+- Frontmatter `fixtures` declares named values computed the same way, read with `fixture('name')`:
+
+```yaml
+fixtures:
+  admin-users:
+    call: [App\Tests\Fixtures, 'adminUsers']   # class/function callable
+  roles:
+    command: [php, scripts/seed-roles.php]    # exit 0; stdout is the value
+  config:
+    value: { ticket: PROJ-123 }               # a static value
+```
+
+`command` fixtures may add `json: true` to decode stdout as JSON. A fixture is computed once per
+run across all workers, even under `--jobs`; a command that exits non-zero errors the test that
+asks for it.
 A folder's `crucible.md` is its scope: read before every test file beneath it, outermost first.
 `uses()` there with `->in(...)` gives the folders named a test case class, traits, or both;
 without `->in()` it gives its own folder. A test file's own `uses()` gives the file, and its class

@@ -130,6 +130,8 @@ struct Asks {
     driver: Vec<(String, String)>,
     /// The run's browser, when it declares one.
     browsers: Option<Arc<browser::Browsers>>,
+    /// The run's shared memo folder.
+    memo: PathBuf,
 }
 
 /// What a worker tells the main thread.
@@ -903,6 +905,12 @@ fn run() -> Result<u8, String> {
         files = selection.files;
     }
 
+    let memo_dir = cache.join("memo").join(format!(
+        "{}-{}",
+        std::process::id(),
+        started.elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&memo_dir).map_err(|e| format!("{}: {e}", memo_dir.display()))?;
     let asks = Asks {
         filter: options.filter.clone(),
         coverage: if options.coverage {
@@ -925,6 +933,7 @@ fn run() -> Result<u8, String> {
             .browser
             .as_ref()
             .map(|_| Arc::new(browser::Browsers::new(&options.root))),
+        memo: memo_dir.clone(),
     };
 
     // The event stream: the `--events` file, and each plugin fed it.
@@ -1324,6 +1333,7 @@ fn run() -> Result<u8, String> {
             &mut io::stdout(),
         )?;
     }
+    let _ = fs::remove_dir_all(&memo_dir);
     Ok(code)
 }
 
@@ -1459,6 +1469,7 @@ fn start(
                 driver: &driver,
                 gate: &gate,
                 browsers: asks.browsers.as_ref(),
+                memo: asks.memo.as_path(),
             };
             loop {
                 let Some(file) = queue
@@ -1554,6 +1565,8 @@ struct Worker<'a> {
     gate: &'a Gate,
     /// The run's browser, when it declares one.
     browsers: Option<&'a Arc<browser::Browsers>>,
+    /// The run's shared memo folder.
+    memo: &'a Path,
 }
 
 /// Runs one file and sends its events as they come, then how it ended.
@@ -1573,6 +1586,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         driver,
         gate,
         browsers,
+        memo,
     } = worker;
     let artifact = coverage.map(|dir| coverage::artifact(dir, &file));
     let observed = observe.map(|dir| coverage::artifact(dir, &file));
@@ -1582,6 +1596,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         exclude: &excluded,
         coverage: artifact.as_deref(),
         observe: observed.as_deref(),
+        memo: Some(memo),
         ini: driver,
     };
     let mut command = runner.command(php, root, *bootstrap, declarations, &asked, &file);

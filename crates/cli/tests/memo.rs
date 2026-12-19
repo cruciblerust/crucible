@@ -1,0 +1,55 @@
+//! Run-scoped shared memoization and frontmatter fixtures across parallel PHP workers.
+#![cfg(unix)]
+
+mod common;
+use common::{crucible, said, says};
+
+#[test]
+fn memo_and_fixtures_compute_once_across_parallel_workers() {
+    let root = common::root("memo", "shared", &["tests"]);
+    let fixture_count = root.join("fixture-count");
+    let memo_count = root.join("memo-count");
+    let fixture_path = fixture_count.display().to_string();
+    std::fs::write(
+        root.join("tests/crucible.md"),
+        format!(
+            "---\nfixtures:\n  shared:\n    command: [sh, -c, \"printf x >> {fixture_path}; printf value\"]\n  config:\n    value: {{ ticket: PROJ-1 }}\n---\n\n# Scope\n"
+        ),
+    )
+    .unwrap();
+    let memo_path = format!("'{}'", memo_count.display());
+    for name in ["A", "B"] {
+        std::fs::write(
+            root.join(format!("tests/{name}.crucible.md")),
+            format!(
+                r#"# {name}
+
+```php
+it('reads the shared fixture', function (): void {{
+    expect(fixture('shared'))->toBe('value');
+    expect(fixture('config'))->toBe(['ticket' => 'PROJ-1']);
+}});
+
+it('computes a memo once', function (): void {{
+    $value = memo('answer', function (): int {{
+        file_put_contents({memo_path}, 'x', FILE_APPEND);
+        return 42;
+    }});
+    expect($value)->toBe(42);
+}});
+```
+"#
+            ),
+        )
+        .unwrap();
+    }
+    let output = crucible(&root, &["--jobs", "2"]);
+    let said = said(&output);
+    let fixture_runs = std::fs::read_to_string(&fixture_count).unwrap_or_default();
+    let memo_runs = std::fs::read_to_string(&memo_count).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    says(&said, &["4 tests in 2 files", "4 pass"]);
+    assert_eq!(Some(0), output.status.code(), "{said}");
+    assert_eq!("x", fixture_runs, "fixture command ran more than once");
+    assert_eq!("x", memo_runs, "memo closure ran more than once");
+}

@@ -91,6 +91,81 @@ function dataset(string $name, iterable|Closure $rows): void
 }
 
 /**
+ * Compute a value once per run across parallel workers and reuse it: the
+ * first worker runs the closure while others wait and read the cached value.
+ * Serializable values only (arrays, scalars, plain objects).
+ *
+ * @param Closure(): mixed $compute
+ */
+function memo(string $key, Closure $compute): mixed
+{
+    return \Crucible2\Runner\Memo::remember($key, $compute);
+}
+
+/**
+ * A fixture declared in frontmatter `fixtures` (a callable `call`, a
+ * `command`, or a static `value`), computed once per run across workers.
+ */
+function fixture(string $name): mixed
+{
+    $fixtures = \Crucible2\Runner\Context::get('fixtures');
+    if (!is_array($fixtures) || !array_key_exists($name, $fixtures)) {
+        throw new Error("fixture `{$name}` is not declared in frontmatter");
+    }
+    $spec = $fixtures[$name];
+    if (is_array($spec) && array_is_list($spec)) {
+        $spec = ['call' => $spec];
+    }
+    if (!is_array($spec)) {
+        $spec = ['value' => $spec];
+    }
+
+    return \Crucible2\Runner\Memo::remember('fixture:' . $name, static function () use ($spec, $name): mixed {
+        if (array_key_exists('value', $spec)) {
+            return $spec['value'];
+        }
+        if (isset($spec['call'])) {
+            $call = $spec['call'];
+            if (!is_array($call) || !is_callable($call)) {
+                throw new Error("fixture `{$name}` call is not callable");
+            }
+
+            return $call();
+        }
+        if (isset($spec['command'])) {
+            $argv = is_array($spec['command']) ? array_values($spec['command']) : [$spec['command']];
+            if ($argv === [] || !is_string($argv[0]) || $argv[0] === '') {
+                throw new Error("fixture `{$name}` command is empty");
+            }
+            $process = proc_open($argv, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            if (!is_resource($process)) {
+                throw new RuntimeException("fixture `{$name}` command did not start");
+            }
+            $out = stream_get_contents($pipes[1]);
+            $err = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $code = proc_close($process);
+            if ($code !== 0) {
+                throw new RuntimeException("fixture `{$name}` command exited {$code}: " . trim((string) $err));
+            }
+            $out = (string) $out;
+            if (($spec['json'] ?? false) === true) {
+                $decoded = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+                if (!is_array($decoded) && !is_scalar($decoded) && $decoded !== null) {
+                    throw new RuntimeException("fixture `{$name}` JSON is not a value");
+                }
+
+                return $decoded;
+            }
+
+            return rtrim($out, "\r\n");
+        }
+        throw new Error("fixture `{$name}` declares neither call, command nor value");
+    });
+}
+
+/**
  * Read a frontmatter value from the test's merged context, or all of it with
  * no key. Dotted keys read nested maps: `meta('refs.ticket')`.
  */

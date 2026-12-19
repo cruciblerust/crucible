@@ -1900,3 +1900,12 @@ map; the map now also covers the PHP, JavaScript and Vitest tiers of a run.
   so a failure stops the run before any test worker starts, emits check events and `run:finish`,
   skips the test step, exits 1 and leaves the test cache untouched. `--no-gate` runs the tests
   anyway for diagnostics.
+
+### D-086: run-scoped memo and frontmatter fixtures
+
+`CRUCIBLE_MEMO_DIR` is a per-run folder under `.crucible.cache/memo/<pid>-<nanos>` created by the
+CLI and passed to each PHP runner. `Memo::remember()` uses a hash-named value file plus an
+advisory lock file: the first worker computes and atomically renames the serialized value; other
+workers wait, re-check, and read it. `memo($key, $closure)` exposes it directly, and frontmatter
+`fixtures:` (callable `call`, `command` with optional `json`, or static `value`) exposes
+`fixture($name)` through the same single-flight path. The folder is removed after the run.

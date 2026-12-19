@@ -93,6 +93,7 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/Graph.php",
     "src/Inline.php",
     "src/Markdown.php",
+    "src/Memo.php",
     "src/MoreMatchers.php",
     "src/Observe/Deferred.php",
     "src/Observe/Docs.php",
@@ -174,6 +175,9 @@ impl Runner {
         if !asked.exclude.is_empty() {
             command.env("CRUCIBLE_EXCLUDE_FILTERS", asked.exclude.join("\u{1f}"));
         }
+        if let Some(memo) = asked.memo {
+            command.env("CRUCIBLE_MEMO_DIR", memo);
+        }
         command
     }
 }
@@ -225,6 +229,8 @@ pub struct Asked<'a> {
     /// Where the runner writes the types each source function was called
     /// with and returned (`--observe-types`).
     pub observe: Option<&'a Path>,
+    /// The run's shared memo folder (`memo()`/`fixture()`).
+    pub memo: Option<&'a Path>,
     /// PHP settings that load the coverage driver, after the declared ones.
     pub ini: &'a [(&'a str, &'a str)],
 }
