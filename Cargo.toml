@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/rules", "crates/events", "crates/report", "crates/php", "crates/rust", "crates/cli"]
+members = ["crates/rules", "crates/events", "crates/report", "crates/ui", "crates/php", "crates/js", "crates/rust", "crates/cli"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"

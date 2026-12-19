@@ -27,6 +27,11 @@
 //! - `vitest`: the run runs the project's Vitest too, `node_modules/.bin/vitest`
 //!   or the `binary` named, a runner that speaks its command line:
 //!   `{"binary": "scripts/vc-test"}` (`vitest`).
+//! - `js`: the run runs the project's JavaScript test files (`*.test.*`,
+//!   `*.spec.*`) on warm workers that speak Crucible's event stream
+//!   (`crates/js/PROTOCOL.md`): crucible's own runner with `{}`, or the
+//!   `runner` named, a script the project's `node` (or the `node` named)
+//!   starts: `{"runner": "scripts/vc-test/cli.mjs"}` (`js`). Not with `vitest`.
 //! - `browser`: the run drives Chromium through the project's Playwright
 //!   (`node_modules`), and a page's requests are answered by this class in the
 //!   test's own process: `{"requestHandler": "Tests\\Browser\\Handler"}`
@@ -41,7 +46,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-const KNOWN: &str = "bootstrap, declare, source, ini, environment, coverage, checks, impact, vitest, browser, plugins, cacheDirectory, tests";
+const KNOWN: &str = "bootstrap, declare, source, ini, environment, coverage, checks, impact, vitest, js, browser, plugins, cacheDirectory, tests";
 
 #[derive(Debug, Default)]
 pub struct Declared {
@@ -60,10 +65,22 @@ pub struct Declared {
     pub tests: Option<Vec<String>>,
     /// The Vitest run, by the binary it starts (none: the project's own).
     pub vitest: Option<Option<String>>,
+    /// The JavaScript side's run, when declared.
+    pub js: Option<Js>,
     /// The class that answers a page's requests, when the run drives a browser.
     pub browser: Option<String>,
     /// The process plugins, by name (the lib's, `crucible_report::plugins`).
     pub plugins: BTreeMap<String, crucible_report::plugins::Plugin>,
+}
+
+/// The JavaScript side's run (`js`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Js {
+    /// The runner that speaks the protocol, relative to the root; none:
+    /// crucible's own.
+    pub runner: Option<String>,
+    /// The `node` that starts it; none: `node` on the PATH.
+    pub node: Option<String>,
 }
 
 /// A check, by the tool it runs.
@@ -280,6 +297,28 @@ impl Declared {
                     };
                     declared.vitest = Some(binary);
                 }
+                "js" => {
+                    let refused = || {
+                        "crucible.md declares `js` as {}, or with \"runner\": the script that speaks the protocol and \"node\": the node that starts it".to_owned()
+                    };
+                    let Value::Object(fields) = &value else {
+                        return Err(refused());
+                    };
+                    let mut js = Js::default();
+                    for (field, given) in fields {
+                        let text = given
+                            .as_str()
+                            .filter(|text| !text.is_empty())
+                            .map(str::to_owned)
+                            .ok_or_else(refused)?;
+                        match field.as_str() {
+                            "runner" => js.runner = Some(text),
+                            "node" => js.node = Some(text),
+                            _ => return Err(refused()),
+                        }
+                    }
+                    declared.js = Some(js);
+                }
                 "browser" => {
                     let handler = match &value {
                         Value::Object(fields) if fields.len() == 1 => {
@@ -315,6 +354,9 @@ impl Declared {
                     ));
                 }
             }
+        }
+        if declared.js.is_some() && declared.vitest.is_some() {
+            return Err("crucible.md declares both `js` and `vitest`: a project's JavaScript tests run on one of them".to_owned());
         }
         Ok(declared)
     }
@@ -432,6 +474,12 @@ impl fmt::Display for Declared {
             parts.push(format!(
                 "vitest {}",
                 binary.as_deref().unwrap_or("node_modules/.bin/vitest")
+            ));
+        }
+        if let Some(js) = &self.js {
+            parts.push(format!(
+                "js {}",
+                js.runner.as_deref().unwrap_or("crucible's runner")
             ));
         }
         if let Some(handler) = &self.browser {

@@ -1,5 +1,43 @@
 # Crucible — Released
 
+## v1.2.0 — 2026-12-19
+
+`cargo-crucible` 1.2.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-ui`, `crucible-php`, `crucible-js` and `crucible-rust`, all 1.2.0.
+
+Added:
+
+- **The JavaScript side** (D-081): a root `crucible.md` that declares `"js": {}` runs the project's
+  `*.test.*` and `*.spec.*` files on warm `node` workers with Crucible's own runner, built into the
+  binary. Tests use Vitest's API (`describe`, `it`/`test`, hooks, `it.each`, `expect`); no Vitest is
+  installed or started. TypeScript runs through Node's type stripping, and a project's Vite, when
+  present, loads Vue single-file components, aliases and plugins. Node 22.15 or newer is required.
+- `"js": {"runner": "script", "node": "node"}` starts a runner of the project's own that speaks
+  `crates/js/PROTOCOL.md`. vapor-chamber's vc-test speaks it (`--crucible-worker`), so that suite
+  runs in a Crucible run with the same events, live map and coverage. `js` and `vitest` are
+  mutually exclusive.
+- The JavaScript side joins the PHP files in one run, event stream, report, exit code, `--filter`,
+  `--changed`/`--related` (Oxc import graph), history and `--coverage` (V8 precise coverage per
+  test turned into the same lines/map artifacts and hashes as PHP). Workers adapt in number up to
+  `--jobs`, start with a V8 compile cache under the run's cache directory, and a worker that dies
+  reports its file broken while a fresh worker continues.
+- **One terminal UI for every side** (D-082): the Rust side's terminal screen, presenters, live
+  map and final report move to `crucible-ui` and are drawn by the PHP and JavaScript side too.
+  `--view auto` and `map` draw the inline map (one cell per test, current test, elapsed/remaining
+  time, progress bar, history-sized total and paging), `map-fullscreen` uses the alternate screen,
+  and `plain`, `console` and `console-fullscreen` keep the report alone; other names still run a
+  declared progress-view plugin. After an inline map the passed tree, problems, counts and verdict
+  stay on screen. Pipes, CI, `TERM=dumb` and narrow terminals keep the plain report.
+
+Changed:
+
+- The PHP CLI's run counts in `run:start`, the map title (`crucible v1.2 · PHP + JavaScript`,
+  `JavaScript` or `PHP`), the tests step and the summary include the JavaScript files.
+- The PHP coverage driver is only looked up when PHP files run; the JavaScript side uses V8
+  coverage.
+- README, MANUAL.md, HELP.md, DESIGN.md and the site document the JavaScript side and the shared
+  live views. The workspace is eight crates over one lib.
+
 ## v1.1.0 — 2026-12-18
 
 `cargo-crucible` 1.1.0 and its five libs, `crucible-rules`, `crucible-events`, `crucible-report`,

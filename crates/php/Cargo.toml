@@ -10,7 +10,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-crucible-rules = { path = "../rules", version = "1.1.0" }
+crucible-rules = { path = "../rules", version = "1.2.0" }
 
 [dev-dependencies]
-crucible-events = { path = "../events", version = "1.1.0" }
+crucible-events = { path = "../events", version = "1.2.0" }

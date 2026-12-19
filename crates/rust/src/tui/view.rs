@@ -4,6 +4,8 @@ use crate::progress::{Event, Phase};
 use crate::report::{Outcome, Step};
 
 use super::screen::{Color, Screen, Style};
+use crucible_ui::live::wall_clock;
+use crucible_ui::map::Map;
 
 const SPINNER: [&str; 4] = ["◆", "✦", "◇", "✦"];
 
@@ -138,6 +140,16 @@ pub struct MapView {
     current: Option<String>,
 }
 
+/// The rules' word for a Rust outcome, as the shared map reads it.
+fn word(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Passed => "pass",
+        Outcome::Failed => "fail",
+        Outcome::Skipped => "skip",
+        Outcome::Error | Outcome::Missing => "error",
+    }
+}
+
 impl MapView {
     pub fn new() -> Self {
         Self {
@@ -161,114 +173,42 @@ impl MapView {
         }
     }
 
-    pub fn draw(&self, columns: usize, rows: usize, color: bool) -> Screen {
-        let height = rows.clamp(5, 18);
-        let mut screen = Screen::new(columns, height);
-
-        let header = match &self.state.selection {
-            Some(selection) => format!("crucible  {selection}"),
-            None => "crucible".to_string(),
-        };
-        screen.put(0, 0, &header, Style::bold());
-
-        let total = self.total.max(self.cells.len()).max(1);
-        let passed = self
-            .cells
-            .iter()
-            .filter(|outcome| **outcome == Outcome::Passed)
-            .count();
-        let failed = self
-            .cells
-            .iter()
-            .filter(|outcome| **outcome == Outcome::Failed)
-            .count();
-        let skipped = self
-            .cells
-            .iter()
-            .filter(|outcome| **outcome == Outcome::Skipped)
-            .count();
-
-        let phase = format!(
-            "{}  {}  {}  {} passed  {} failed  {} skipped",
-            self.state.phase.label(),
-            spinner(self.state.started),
-            elapsed(self.state.started),
-            passed,
-            failed,
-            skipped
+    /// The shared map (`crucible_ui::map`), the PHP and JavaScript sides'
+    /// own, sized once by the terminal and told the total as Cargo learns it.
+    pub fn draw(&self, columns: usize, rows: usize, _color: bool) -> Screen {
+        let release: Vec<&str> = env!("CARGO_PKG_VERSION").split('.').take(2).collect();
+        let mut brand = format!(
+            "crucible v{} · Rust · {}",
+            release.join("."),
+            self.state.phase.label()
         );
-        screen.put(0, 1, &phase, Style::fg(Color::Cyan));
-
-        let map_rows = height.saturating_sub(4);
-        let capacity = map_rows * columns;
-        let pages = total.div_ceil(capacity);
-        let page = if total > capacity && !self.cells.is_empty() {
-            ((self.cells.len() - 1) / capacity).min(pages - 1)
-        } else {
-            0
-        };
-        let start = page * capacity;
-
-        for row in 0..map_rows {
-            let y = 2 + row;
-
-            for column in 0..columns {
-                let index = start + row * columns + column;
-                if index >= total {
-                    break;
-                }
-
-                let (mark, style) = if index < self.cells.len() {
-                    match self.cells[index] {
-                        Outcome::Passed => ('#', Style::fg(Color::Green)),
-                        Outcome::Failed => ('x', Style::fg(Color::Red)),
-                        Outcome::Skipped => ('-', Style::fg(Color::Yellow)),
-                        Outcome::Error | Outcome::Missing => ('!', Style::fg(Color::Magenta)),
-                    }
-                } else {
-                    ('.', Style::fg(Color::DarkGray))
-                };
-
-                screen.put(
-                    column,
-                    y,
-                    &mark.to_string(),
-                    if color { style } else { Style::default() },
-                );
-            }
+        if let Some(selection) = &self.state.selection {
+            brand.push_str(&format!(" · {selection}"));
         }
-
-        let end = (start + capacity).min(total);
-        let current = self.current.as_deref().unwrap_or("waiting for a test");
-        let prefix = if pages > 1 {
-            format!("{}-{} of {total}  ", start + 1, end)
-        } else {
-            String::new()
+        let Some(mut map) = Map::new(columns, rows, false, &brand, None) else {
+            let mut screen = Screen::new(columns, 1);
+            let done = self.cells.len();
+            screen.put(
+                0,
+                0,
+                &format!("crucible  {done}/{} tests", self.total.max(done)),
+                Style::bold(),
+            );
+            return screen;
         };
-        screen.put(
-            0,
-            height - 2,
-            &format!("{prefix}{current}"),
-            Style::default(),
-        );
-
-        let done = self.cells.len().min(total);
-        let percent = done * 100 / total;
-        let bar_width = columns.saturating_sub(8);
-        let filled = if bar_width > 0 {
-            done * bar_width / total
-        } else {
-            0
-        };
-        let bar = format!(
-            "[{}{}] {:>3}%",
-            "#".repeat(filled),
-            "-".repeat(bar_width - filled),
-            percent
-        );
-        screen.put(0, height - 1, &bar, Style::fg(Color::Cyan));
-
-        screen
+        if self.total > 0 {
+            map.expect(self.total);
+        }
+        for outcome in &self.cells {
+            map.finished(word(*outcome));
+        }
+        if let Some(current) = &self.current {
+            map.started(current);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        map.draw(self.state.started.elapsed(), &wall_clock(now), now)
     }
 }
 
@@ -383,9 +323,14 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
 
-        assert!(frame.contains("#x.."));
-        assert!(frame.contains("1 passed"));
-        assert!(frame.contains("1 failed"));
-        assert!(frame.contains("50%"));
+        assert!(frame.contains("│ █✕░░ "), "{frame}");
+        assert!(
+            frame.contains("Current:") && frame.contains("Failed:"),
+            "{frame}"
+        );
+        assert!(
+            frame.contains("4 tests") && frame.contains(" 50%"),
+            "{frame}"
+        );
     }
 }

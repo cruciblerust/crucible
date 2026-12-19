@@ -1,0 +1,16 @@
+[package]
+name = "crucible-ui"
+description = "Crucible's terminal UI: the screen, its presenters and the live views every side draws a run with"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

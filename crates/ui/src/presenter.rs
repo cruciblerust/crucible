@@ -1,4 +1,4 @@
-use super::screen::Screen;
+use crate::screen::Screen;
 
 /// Draws a frame in the normal scroll flow. The cursor ends on the frame's
 /// last row, so the next frame moves up by the previous height before drawing.
@@ -90,7 +90,7 @@ impl FullscreenPresenter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::screen::Style;
+    use crate::screen::Style;
 
     fn screen() -> Screen {
         let mut screen = Screen::new(4, 2);

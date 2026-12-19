@@ -1,0 +1,23 @@
+[package]
+name = "crucible-js"
+description = "Crucible's JavaScript side: its own JavaScript runner, built in, for a project's Vitest-style tests, Vue single-file components included, run on the project's own node and Vite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+# The Vue fixture's installed node_modules is local test state, not part of the crate.
+exclude = ["tests/fixture-vue/node_modules"]
+
+[dependencies]
+crucible-rules = { path = "../rules", version = "1.2.0" }
+crucible-events = { path = "../events", version = "1.2.0" }
+serde_json.workspace = true
+oxc_allocator = "0.163.0"
+oxc_ast = "0.163.0"
+oxc_ast_visit = "0.163.0"
+oxc_parser = "0.163.0"
+oxc_span = "0.163.0"
+oxc_resolver = "11.25.0"

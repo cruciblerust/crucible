@@ -8,6 +8,10 @@ pub enum Color {
     Magenta,
     Cyan,
     DarkGray,
+    /// The mark's solid phases, and an error: Crucible's ember.
+    Ember,
+    /// The mark's open phases: Crucible's flame.
+    Flame,
 }
 
 impl Color {
@@ -20,6 +24,8 @@ impl Color {
             Self::Magenta => "35",
             Self::Cyan => "36",
             Self::DarkGray => "90",
+            Self::Ember => "38;5;202",
+            Self::Flame => "38;5;214",
         }
     }
 }
@@ -42,6 +48,13 @@ impl Style {
     pub fn bold() -> Self {
         Self {
             bold: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn dim() -> Self {
+        Self {
+            dim: true,
             ..Self::default()
         }
     }
@@ -132,6 +145,57 @@ impl Screen {
 
         out
     }
+}
+
+/// One row being built: styled runs of text, and its width in columns.
+#[derive(Debug, Clone, Default)]
+pub struct Line {
+    runs: Vec<(String, Style)>,
+    width: usize,
+}
+
+impl Line {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appends `text` in `style`.
+    pub fn add(&mut self, text: &str, style: Style) -> &mut Self {
+        self.width += text.chars().count();
+        self.runs.push((text.to_owned(), style));
+        self
+    }
+
+    /// Appends `count` spaces.
+    pub fn pad(&mut self, count: usize) -> &mut Self {
+        self.add(&" ".repeat(count), Style::default())
+    }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Writes the row into `screen` at row `y`, clipped at its right edge.
+    pub fn draw(&self, screen: &mut Screen, y: usize) {
+        let mut x = 0;
+        for (text, style) in &self.runs {
+            screen.put(x, y, text, *style);
+            x += text.chars().count();
+        }
+    }
+}
+
+/// `text` cut to `width` columns, an ellipsis marking the cut.
+pub fn truncate(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let mut cut: String = text.chars().take(width - 1).collect();
+    cut.push('…');
+    cut
 }
 
 fn style_sequence(style: Style) -> String {

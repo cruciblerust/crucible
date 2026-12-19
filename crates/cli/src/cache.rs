@@ -92,7 +92,7 @@ pub fn claim(cache: &Path) -> Result<Option<String>, String> {
 }
 
 /// SHA-256 (FIPS 180-4), lowercase hex, for the manifest's hashes.
-mod sha256 {
+pub(crate) mod sha256 {
     const K: [u32; 64] = [
         0x428a_2f98,
         0x7137_4491,

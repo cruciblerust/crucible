@@ -78,6 +78,13 @@ jobs:
           php-version: '8.5'
           coverage: xdebug
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install the Vue fixture's dependencies
+        run: npm ci --prefix crates/js/tests/fixture-vue
+
       - name: Format
         run: cargo fmt --all --check
 
@@ -132,6 +139,13 @@ jobs:
       - name: The PHP the tests run
         run: php --version
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install the Vue fixture's dependencies
+        run: npm ci --prefix crates/js/tests/fixture-vue
+
       - name: Test
         run: cargo test --workspace
 
@@ -160,6 +174,13 @@ jobs:
         run: |
           php -r 'exit(function_exists("pcov\\start") && !extension_loaded("xdebug") ? 0 : 1);'
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install the Vue fixture's dependencies
+        run: npm ci --prefix crates/js/tests/fixture-vue
+
       - name: Test
         run: cargo test --workspace
 
@@ -184,6 +205,13 @@ jobs:
           php-version: '8.5'
           coverage: xdebug
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install the Vue fixture's dependencies
+        run: npm ci --prefix crates/js/tests/fixture-vue
+
       - name: Test
         run: cargo test --workspace --no-fail-fast
 
@@ -203,6 +231,13 @@ jobs:
         with:
           php-version: '8.5'
           coverage: xdebug
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install the Vue fixture's dependencies
+        run: npm ci --prefix crates/js/tests/fixture-vue
 
       - name: Test
         run: cargo test --workspace
@@ -293,5 +328,5 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Package and dry-run the upload of all six
+      - name: Package and dry-run the upload of all eight
         run: cargo publish --workspace --dry-run

@@ -20,7 +20,7 @@ cargo crucible [OPTIONS] [FILTER]
 | Option | Meaning |
 |---|---|
 | `--format <human\|agent\|json\|markdown\|junit\|sarif\|ndjson\|pdf>` | Output format. Default: `human`. |
-| `--view <auto\|plain\|console\|map\|console-fullscreen\|map-fullscreen\|plugin>` | Live progress view. `auto` uses the inline console view on a terminal; `map` shows one cell per test; the `-fullscreen` variants own the alternate screen; `plain` keeps the finished report only; a progress-view plugin's name runs it in place of the progress (D-050). |
+| `--view <auto\|plain\|console\|map\|console-fullscreen\|map-fullscreen\|plugin>` | Live progress view. `auto` and `map` draw the inline map on a terminal that redraws: one cell per test, the running test, elapsed and remaining time, a progress bar, then the passed tree and the verdict; `map-fullscreen` draws it on the alternate screen; `plain`, `console` and `console-fullscreen` keep the report alone; any other name runs a declared progress-view plugin (D-050, D-082). |
 | `--report <format=path>` | Write an extra report to a file; `--format` still goes to the console. Repeatable. The format may be a report-format plugin's name (D-050). |
 | `--subscriber <name>` | Feed the live event stream to a subscriber plugin. Repeatable. |
 | `--executor <auto\|cargo\|nextest>` | Test executor. `auto` uses nextest when it is installed, cargo otherwise. Default: `auto`. |
@@ -127,7 +127,7 @@ and "Exit codes").
 | `--order-by ORDER` | Run the files in `default`, `defects`, `duration`, `random` or `reverse` order |
 | `--random-order-seed N` | Seed `--order-by random`; the clock by default, and said |
 | `--subscriber NAME` | Feed a declared subscriber plugin the event stream; repeatable |
-| `--view NAME` | Show a declared progress-view plugin while the run runs |
+| `--view NAME` | The live view: `auto` and `map` (the default on a terminal that redraws) draw the run as a map inline, one cell per test, with the running test, elapsed and remaining time and a progress bar, then leave the passed tree and the verdict; `map-fullscreen` draws it on the alternate screen; `plain`, `console` and `console-fullscreen` keep the report alone; any other name runs that declared progress-view plugin |
 | `--help` | Print the usage |
 
 ## Formats
@@ -326,13 +326,15 @@ reason. The zsh script defines `_cargo-crucible`, the function cargo's zsh compl
 
 ## Live view
 
-`--view auto` (the default) shows an inline live view on an interactive terminal: the phase,
-a spinner, the selection and executor, and the steps already completed. `--view map` shows the
-suite as cells — pending, passed, failed, skipped — with counts, the current test and a progress
-bar. The map describes a test run; a checks-only run (`--no-tests`) reads better in
-`--view console`. `console-fullscreen` and `map-fullscreen` draw on the alternate screen and
-restore the scrollback on exit. It never runs under CI, in a pipe or with `TERM=dumb`; those keep the plain
-report. `--view plain` always uses the plain report, and any explicit `--view` needs
+`--view auto` and `--view map` (the default on an interactive terminal) draw the shared map
+inline: one cell per test (pending, passed, failed, skipped), the current test, elapsed and
+remaining time, the wall clock and a progress bar, then leave the passed tree, the problems and
+the verdict on screen (D-082). The map describes a test run; a checks-only run (`--no-tests`)
+reads better in `--view console`, and `plain`, `console` and `console-fullscreen` keep the
+plain report alone. `console-fullscreen` and `map-fullscreen` draw on the alternate screen and
+restore the scrollback on exit. Any other `--view` runs that declared progress-view plugin. The
+live view is POSIX-first, written in Crucible itself, and adds no dependency. It never runs under
+CI, in a pipe or with `TERM=dumb`; those keep the plain report. Any explicit `--view` needs
 `--format human`.
 
 With `--watch`, the live view stays open across runs. `q` quits and prints the last report,

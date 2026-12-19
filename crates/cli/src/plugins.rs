@@ -33,6 +33,19 @@ impl Asked {
     }
 }
 
+/// The views crucible draws itself (`crucible_ui`), named as the Rust
+/// side names its own: `auto` and `map` the map inline, `map-fullscreen` on
+/// the alternate screen; `plain`, `console` and `console-fullscreen` the
+/// report alone.
+pub const BUILT_IN_VIEWS: &[&str] = &[
+    "auto",
+    "map",
+    "map-fullscreen",
+    "plain",
+    "console",
+    "console-fullscreen",
+];
+
 /// The plugin of `kind` named `name` among the declared ones, or why not.
 pub fn find<'a>(
     plugins: &'a BTreeMap<String, Plugin>,
@@ -76,7 +89,11 @@ pub fn start(
     for name in &asked.subscribers {
         spawn(find(plugins, Kind::Subscriber, name)?)?;
     }
-    if let Some(name) = &asked.view {
+    if let Some(name) = asked
+        .view
+        .as_ref()
+        .filter(|name| !BUILT_IN_VIEWS.contains(&name.as_str()))
+    {
         let plugin = find(plugins, Kind::ProgressView, name)?;
         if let Some(replaced) = replaced {
             return Err(format!(

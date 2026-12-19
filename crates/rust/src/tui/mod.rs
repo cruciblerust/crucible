@@ -1,9 +1,8 @@
-mod capabilities;
-mod presenter;
 mod raw;
-mod screen;
-mod terminal;
 mod view;
+
+// The terminal's pieces are crucible-ui's, shared with the PHP and JavaScript sides.
+use crucible_ui::{capabilities, presenter, screen, terminal};
 
 use std::io::Write;
 use std::path::Path;

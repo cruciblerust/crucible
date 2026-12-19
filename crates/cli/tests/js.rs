@@ -1,0 +1,339 @@
+//! The JavaScript side in the run: `js` in `crucible.md` runs the project's
+//! JavaScript test files on warm workers, crucible's own runner or the one
+//! named, and folds them into the run: one stream, one report, one exit code
+//! with the PHP files. Needs `node` (22.15 or newer) on the PATH.
+
+use std::path::{Path, PathBuf};
+
+mod common;
+use common::{crucible, said, says};
+
+const PASSING: &str =
+    "import { expect, it } from 'vitest';\nit('adds', () => { expect(1 + 1).toBe(2); });\n";
+const FAILING: &str =
+    "import { expect, it } from 'vitest';\nit('breaks', () => { expect(1).toBe(2); });\n";
+
+fn project(test: &str, declaration: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = common::root("js", test, &["tests"]);
+    std::fs::write(
+        root.join("crucible.md"),
+        format!("```json\n{{\"js\": {declaration}}}\n```\n"),
+    )
+    .unwrap();
+    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    for (path, text) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    root
+}
+
+/// The event names and test ids the run wrote to its stream.
+fn stream(root: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(root.join("events.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_declared_js_side_runs_its_test_files_and_reports_them_with_the_run() {
+    let root = project(
+        "run",
+        "{}",
+        &[
+            ("tests/a.test.mjs", PASSING),
+            ("tests/deep/b.test.ts", FAILING),
+            ("tests/helper.mjs", "export const x = 1;\n"),
+            ("tests/node_modules/c.test.mjs", FAILING),
+        ],
+    );
+    let events = root.join("events.jsonl");
+    let output = crucible(&root, &["--events", events.to_str().unwrap()]);
+    let said = said(&output);
+    let stream = stream(&root);
+    std::fs::remove_dir_all(&root).unwrap();
+
+    says(
+        &said,
+        &[
+            "js crucible's runner",
+            "FAIL  tests/deep/b.test.ts::breaks",
+            "expected: 1 to be 2",
+            "2 tests in 2 files",
+            "1 pass, 1 fail",
+        ],
+    );
+    assert!(!said.contains("node_modules"), "{said}");
+    assert!(!said.contains("BROKE"), "{said}");
+    assert_eq!(Some(1), output.status.code(), "{said}");
+    let finished: Vec<_> = stream
+        .iter()
+        .filter(|e| e["event"] == "test:finish")
+        .map(|e| e["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        {
+            let mut f = finished.clone();
+            f.sort();
+            f
+        },
+        ["tests/a.test.mjs::adds", "tests/deep/b.test.ts::breaks"]
+    );
+    assert_eq!(stream.first().unwrap()["event"], "run:start");
+    assert_eq!(stream.first().unwrap()["files"], 2);
+    assert_eq!(stream.last().unwrap()["event"], "run:finish");
+}
+
+#[test]
+fn a_passing_js_side_exits_0_and_keeps_v8s_compile_cache() {
+    let root = project("pass", "{}", &[("tests/a.test.mjs", PASSING)]);
+    let output = crucible(&root, &[]);
+    let cache = root.join(".crucible.cache/node-compile");
+    let cached = cache.is_dir() && std::fs::read_dir(&cache).unwrap().next().is_some();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
+    assert!(
+        cached,
+        "V8's compile cache was not written under the run's cache"
+    );
+}
+
+#[test]
+fn php_and_js_files_share_one_run() {
+    let root = project(
+        "mixed",
+        "{}",
+        &[
+            ("tests/a.test.mjs", PASSING),
+            (
+                "tests/A.crucible.md",
+                "# A\n\n```php\nit('holds', function (): void { expect(1)->toBe(1); });\n```\n",
+            ),
+        ],
+    );
+    let output = crucible(&root, &[]);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(&said(&output), &["2 tests in 2 files", "2 pass"]);
+    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
+}
+
+#[test]
+fn the_filter_reaches_the_workers() {
+    let root = project(
+        "filter",
+        "{}",
+        &[("tests/a.test.mjs", PASSING), ("tests/b.test.mjs", FAILING)],
+    );
+    let output = crucible(&root, &["--filter", "adds"]);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(
+        &said(&output),
+        &[
+            "1 tests in 2 files",
+            "1 pass",
+            "1 tests left out by the filter",
+        ],
+    );
+    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
+}
+
+#[test]
+fn a_file_that_does_not_load_breaks_the_run() {
+    let root = project(
+        "broken",
+        "{}",
+        &[
+            ("tests/a.test.mjs", PASSING),
+            ("tests/b.test.mjs", "import './missing.mjs';\n"),
+        ],
+    );
+    let output = crucible(&root, &[]);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(
+        &said(&output),
+        &[
+            "BROKE tests/b.test.mjs (exit 2)",
+            "did not load",
+            "1 files did not load",
+        ],
+    );
+    assert_eq!(Some(1), output.status.code(), "{}", said(&output));
+}
+
+/// A runner of the project's own that speaks the protocol: each file it is
+/// given is one passing test named after it.
+const EXTERNAL: &str = r#"import { readFileSync, writeSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const [flag, rulesFile, root, filter] = process.argv.slice(2);
+if (flag !== '--crucible-worker') process.exit(9);
+const rules = JSON.parse(readFileSync(rulesFile, 'utf8'));
+let seq = 0;
+const emit = (event, payload) => writeSync(1, JSON.stringify({ ver: rules.events.version, event, ts: new Date().toISOString(), seq: ++seq, ...payload }) + '\n');
+for await (const file of createInterface({ input: process.stdin })) {
+  const id = `${file}::external`;
+  emit('suite:start', { file });
+  emit('test:start', { id });
+  emit('test:finish', { id, outcome: 'pass', duration: 0, assertions: 1 });
+  emit('suite:finish', { file, counts: { pass: 1 }, left_out: 0 });
+  writeSync(1, JSON.stringify({ worker: 'done', file, code: 0, stderr: `root ${root === process.cwd()} filter ${filter}` }) + '\n');
+}
+"#;
+
+#[test]
+fn a_named_runner_that_speaks_the_protocol_runs_in_crucibles_place() {
+    let root = project(
+        "external",
+        "{\"runner\": \"tools/runner.mjs\"}",
+        &[
+            ("tools/runner.mjs", EXTERNAL),
+            ("tests/a.test.mjs", FAILING),
+            ("tests/b.test.mjs", FAILING),
+        ],
+    );
+    let output = crucible(&root, &["--jobs", "1"]);
+    std::fs::remove_dir_all(&root).unwrap();
+    let said = said(&output);
+    says(
+        &said,
+        &[
+            "js tools/runner.mjs",
+            "2 tests in 2 files",
+            "2 pass",
+            "node said, running tests/a.test.mjs:",
+            "root true filter ",
+        ],
+    );
+    assert_eq!(Some(0), output.status.code(), "{said}");
+}
+
+#[test]
+fn js_and_vitest_together_are_refused() {
+    let root = common::root("js", "both", &["tests"]);
+    std::fs::write(
+        root.join("crucible.md"),
+        "```json\n{\"js\": {}, \"vitest\": {}}\n```\n",
+    )
+    .unwrap();
+    let output = crucible(&root, &[]);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(&said(&output), &["declares both `js` and `vitest`"]);
+    assert_eq!(Some(2), output.status.code());
+}
+
+#[test]
+fn a_js_declaration_it_cannot_read_is_refused() {
+    let root = project(
+        "refused",
+        "{\"binary\": \"x\"}",
+        &[("tests/a.test.mjs", PASSING)],
+    );
+    let output = crucible(&root, &[]);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(&said(&output), &["crucible.md declares `js` as {}"]);
+    assert_eq!(Some(2), output.status.code());
+}
+
+#[test]
+fn related_runs_the_test_files_whose_imports_reach_the_change() {
+    let root = project(
+        "related",
+        "{}",
+        &[
+            (
+                "src/price.ts",
+                "export const price = (n: number) => n * 2;\n",
+            ),
+            (
+                "src/cart.ts",
+                "import { price } from './price.js';\nexport const total = (ns: number[]) => ns.map(price).reduce((a, b) => a + b, 0);\n",
+            ),
+            ("src/other.ts", "export const other = 1;\n"),
+            (
+                "tests/cart.test.ts",
+                "import { expect, it } from 'vitest';\nimport { total } from '../src/cart.js';\nit('totals', () => { expect(total([1, 2])).toBe(6); });\n",
+            ),
+            (
+                "tests/other.test.ts",
+                "import { expect, it } from 'vitest';\nimport { other } from '../src/other.js';\nit('is one', () => { expect(other).toBe(1); });\n",
+            ),
+        ],
+    );
+    let output = crucible(&root, &["--related", "src/price.ts"]);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(
+        &said(&output),
+        &[
+            "the JavaScript side runs the 1 of 2 test files that reach 1 changed modules",
+            "1 tests in 1 files",
+            "1 pass",
+        ],
+    );
+    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
+}
+
+#[test]
+fn coverage_counts_the_lines_each_test_ran_through_v8_with_no_php_driver() {
+    let root = project(
+        "coverage",
+        "{}",
+        &[
+            (
+                "src/price.ts",
+                "export function price(n: number): number {\n  if (n < 0) {\n    throw new Error('negative');\n  }\n  return n * 2;\n}\n\nexport const unit = price(1);\n",
+            ),
+            (
+                "tests/price.test.ts",
+                "import { expect, it } from 'vitest';\nimport { price } from '../src/price.js';\nit('doubles', () => { expect(price(2)).toBe(4); });\n",
+            ),
+        ],
+    );
+    std::fs::write(
+        root.join("crucible.md"),
+        "```json\n{\"js\": {}, \"source\": [\"src\"]}\n```\n",
+    )
+    .unwrap();
+    let output = crucible(&root, &["--coverage"]);
+    let lines = std::fs::read_to_string(root.join(".crucible.cache/coverage-lines.json"));
+    std::fs::remove_dir_all(&root).unwrap();
+    says(
+        &said(&output),
+        &["1 tests in 1 files", "75.00%  src/price.ts  3", "3/4 lines"],
+    );
+    let lines: serde_json::Value = serde_json::from_str(&lines.unwrap()).unwrap();
+    assert_eq!(
+        lines["tests"]["tests/price.test.ts::doubles"]["src/price.ts"],
+        serde_json::json!([2, 5, 8])
+    );
+    assert_eq!(
+        lines["executable"]["src/price.ts"],
+        serde_json::json!([2, 3, 5, 8])
+    );
+    assert!(
+        lines["hashes"]["src/price.ts"]
+            .as_str()
+            .is_some_and(|h| h.len() == 64)
+    );
+}
+
+#[test]
+fn a_script_named_as_a_path_is_never_a_php_test_file() {
+    let root = project(
+        "helper-path",
+        "{}",
+        &[
+            ("tests/helper.ts", "export const one = 1;\n"),
+            (
+                "tests/one.test.ts",
+                "import { expect, it } from 'vitest';\nimport { one } from './helper.js';\nit('is one', () => { expect(one).toBe(1); });\n",
+            ),
+        ],
+    );
+    let output = crucible(&root, &["tests/helper.ts", "tests/one.test.ts"]);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(&said(&output), &["1 tests in 1 files", "1 pass"]);
+    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
+}

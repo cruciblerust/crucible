@@ -130,7 +130,7 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
           report and one exit code, for Laravel and Laravel for Rust alike.
         </p>
         <div class="badges notranslate">
-          <a class="badge" href="https://crates.io/crates/cargo-crucible">crates.io 1.1.0</a>
+          <a class="badge" href="https://crates.io/crates/cargo-crucible">crates.io 1.2.0</a>
           <span class="badge">Laravel · Laravel for Rust</span>
           <span class="badge">Rust 1.99+</span>
           <span class="badge">PHP 8.4 – 8.6</span>
@@ -556,7 +556,7 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
           <tr><td><code>--observe-types</code></td><td>Hold the source's phpdocs to what the tests passed and got back.</td></tr>
           <tr><td><code>--format</code>, <code>--report</code></td><td>The same eight formats as the Rust side, on stdout or to a file.</td></tr>
           <tr><td><code>--order-by</code></td><td><code>defects</code>, <code>duration</code>, <code>random</code> (with <code>--random-order-seed</code>) or <code>reverse</code>, over the files.</td></tr>
-          <tr><td><code>--teamcity</code>, <code>--testdox</code>, <code>--log-otr</code></td><td>The readers both sides share.</td></tr>
+          <tr><td><code>--teamcity</code>, <code>--testdox</code>, <code>--log-otr</code></td><td>The readers every side shares.</td></tr>
           <tr><td><code>PATH</code></td><td>Test files or folders under the root; <code>tests</code> by default.</td></tr>
         </tbody>
       </table>
@@ -569,10 +569,10 @@ cargo crucible --changed=main --check cpd,fmt,clippy</pre>
     <div class="eyebrow reveal">Reports</div>
     <h2 class="reveal">The run is the report</h2>
     <p class="section-lead reveal">
-      One <code class="inline">Report</code> is rendered eight ways, on either side: terminal, agent,
+      One <code class="inline">Report</code> is rendered eight ways, on every side: terminal, agent,
       JSON, Markdown, JUnit, SARIF, NDJSON and PDF. They carry the same steps, outcomes, structured
       findings and exit code. TeamCity, testdox and the Open Test Reporting log read the same tests
-      on both sides.
+      on every side.
     </p>
     <div class="table-scroll reveal">
       <table class="options-table">
@@ -662,7 +662,7 @@ timeout = 300</pre>
   "types": {"phpstan": "phpstan.neon"},
   "clones": {"phpcpd": ["app"], "clones": 9}
 }</pre>
-    <p class="section-lead reveal">The other three kinds are processes too, on both sides: a <strong>report format</strong>
+    <p class="section-lead reveal">The other three kinds are processes too, on every side: a <strong>report format</strong>
     (<code class="inline">--report NAME=PATH</code>), a <strong>subscriber</strong> fed the event stream
     (<code class="inline">--subscriber NAME</code>) and a <strong>progress view</strong>
     (<code class="inline">--view NAME</code>). The Rust side reads them from Cargo metadata, the PHP side from the root
@@ -694,7 +694,7 @@ timeout = 300</pre>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="8" height="14" rx="2" pathLength="1"/><rect x="13" y="5" width="8" height="14" rx="2" pathLength="1"/></svg>
-        <div><h3>One tool, two sides</h3><p>PHP and Rust share the rules, the event stream, the report formats, the readers, the plugins and the exit codes: one lib, so a run reads the same on either side.</p></div>
+        <div><h3>One tool, every side</h3><p>PHP, Rust and JavaScript share the rules, the event stream, the report formats, the readers, the plugins, the live map and the exit codes: one lib, so a run reads the same on any side.</p></div>
       </div>
       <div class="feature reveal">
         <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19 6 19 11C19 16 15.5 19.5 12 21 8.5 19.5 5 16 5 11L5 6Z" pathLength="1"/><path d="M9 12 11 14 15 9.5" pathLength="1"/></svg>
@@ -727,16 +727,18 @@ timeout = 300</pre>
     <div class="table-scroll reveal" style="margin-top:24px">
       <table class="options-table">
         <thead>
-          <tr><th>Part</th><th>In 1.0.0</th></tr>
+          <tr><th>Part</th><th>Today</th></tr>
         </thead>
         <tbody>
           <tr><td>Rust side</td><td>cargo-crucible 0.1.8's commands and output, unchanged; 42 golden runs hold them</td></tr>
           <tr><td>PHP side</td><td>Its own runner: <code class="inline">.crucible.md</code> files, Pest-style API, PHPUnit names, arch rules, impact selection</td></tr>
+          <tr><td>JavaScript side</td><td>Its own Vitest-style runner on Node 22.15+, or a worker speaking Crucible's protocol (vapor-chamber's vc-test); Vue SFCs through the project's Vite, V8 coverage</td></tr>
+          <tr><td>Terminal UI</td><td>One shared live map and report for every side: <code class="inline">auto</code>, <code class="inline">map</code>, <code class="inline">map-fullscreen</code></td></tr>
           <tr><td>PHP</td><td>8.4, 8.5, 8.6, with Xdebug or pcov; older refuses by name</td></tr>
           <tr><td>Rust</td><td>1.99 or newer</td></tr>
           <tr><td>Systems</td><td>Linux, macOS, Windows</td></tr>
           <tr><td>Stable in 1.x</td><td>Command lines, exit codes 0/1/2, event stream v1, 8 report formats, cache, <code class="inline">crucible.md</code></td></tr>
-          <tr><td>Next</td><td>More Laravel rules; test-level impact selection</td></tr>
+          <tr><td>Next</td><td>More Laravel rules; test-level impact selection on Rust</td></tr>
         </tbody>
       </table>
     </div>
@@ -805,7 +807,7 @@ timeout = 300</pre>
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-6">
           <span>Is it on crates.io?</span><span class="accordion-icon" aria-hidden="true">+</span>
         </button>
-        <div class="accordion-panel-wrap" id="faq-6"><div class="accordion-panel-inner"><p class="accordion-panel">Yes, <code class="inline">1.1.0</code>, with its five libs. Install with <code class="inline">cargo install cargo-crucible</code>, or from the Git repository.</p></div></div>
+        <div class="accordion-panel-wrap" id="faq-6"><div class="accordion-panel-inner"><p class="accordion-panel">Yes, <code class="inline">1.2.0</code>, with its seven libs. Install with <code class="inline">cargo install cargo-crucible</code>, or from the Git repository.</p></div></div>
       </div>
       <div class="accordion-item">
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-7">

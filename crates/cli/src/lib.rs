@@ -49,6 +49,7 @@ mod cache;
 mod checks;
 mod coverage;
 mod declared;
+mod js;
 mod observe;
 pub mod one;
 mod order;
@@ -173,12 +174,26 @@ fn run() -> Result<u8, String> {
         });
     }
     let mut vitest_scope = (!vitest_paths.is_empty()).then_some(vitest::Scope::Run(vitest_paths));
+    // The JavaScript side's files, under the same paths; a JavaScript test file is its alone.
+    let mut js_files = Vec::new();
+    if declared.js.is_some() {
+        for path in &configured_paths {
+            js::collect(&options.root, path, &mut js_files);
+        }
+        js_files.sort();
+        js_files.dedup();
+        // A script named as a path is the JavaScript side's, test file or not
+        // (a helper, a setup file): never a PHP test file.
+        paths.retain(|path| {
+            !(options.root.join(path).is_file() && crucible_js::is_script(&path.to_string_lossy()))
+        });
+    }
     let mut files = if paths.is_empty() {
         Vec::new()
     } else {
         discover(&options.root, &paths, &source).map_err(|e| e.to_string())?
     };
-    if files.is_empty() && vitest_scope.is_none() {
+    if files.is_empty() && vitest_scope.is_none() && js_files.is_empty() {
         return Err(format!(
             "no test file under the paths given: no *{}, and no source file with tests inside it",
             crucible_php::SUFFIX
@@ -186,6 +201,14 @@ fn run() -> Result<u8, String> {
     }
     if !files.is_empty() {
         crucible_php::php_version(&options.php)?;
+    }
+    if !js_files.is_empty() {
+        let node = declared
+            .js
+            .as_ref()
+            .and_then(|js| js.node.as_deref())
+            .unwrap_or("node");
+        crucible_js::node_version(node)?;
     }
     // The run's own text: stdout, or stderr when stdout is a report's.
     let mut human: Box<dyn Write> = if options.report.machine() {
@@ -241,8 +264,11 @@ fn run() -> Result<u8, String> {
             &files,
             &change,
         )?;
-        for note in &selection.notes {
-            say(&mut human, &format!("crucible: {note}"))?;
+        // The PHP selection's notes, when the run has PHP files to select.
+        if !files.is_empty() {
+            for note in &selection.notes {
+                say(&mut human, &format!("crucible: {note}"))?;
+            }
         }
         if vitest_scope.is_some() {
             let (scope, note) = vitest::impact(
@@ -253,7 +279,17 @@ fn run() -> Result<u8, String> {
             say(&mut human, &format!("crucible: {note}"))?;
             vitest_scope = scope;
         }
-        if selection.files.is_empty() && vitest_scope.is_none() {
+        if !js_files.is_empty() {
+            let (scope, note) = js::impact(
+                &options.root,
+                &change,
+                select::widens(&declared, &change).is_some(),
+                &js_files,
+            );
+            say(&mut human, &format!("crucible: {note}"))?;
+            js_files = scope;
+        }
+        if selection.files.is_empty() && vitest_scope.is_none() && js_files.is_empty() {
             let none = "No tests are affected by the given changes.";
             say(&mut human, none)?;
             if options.report.any() {
@@ -269,14 +305,16 @@ fn run() -> Result<u8, String> {
             }
             return Ok(checks_failed);
         }
-        say(
-            &mut human,
-            &format!(
-                "crucible: {} of {} test files reach the change",
-                selection.files.len(),
-                files.len()
-            ),
-        )?;
+        if !files.is_empty() {
+            say(
+                &mut human,
+                &format!(
+                    "crucible: {} of {} test files reach the change",
+                    selection.files.len(),
+                    files.len()
+                ),
+            )?;
+        }
         files = selection.files;
     }
 
@@ -292,7 +330,8 @@ fn run() -> Result<u8, String> {
         } else {
             None
         },
-        driver: if options.coverage {
+        // The PHP driver only when PHP files run: V8 covers the JavaScript side.
+        driver: if options.coverage && !files.is_empty() {
             coverage::driver(&options.php)?
         } else {
             Vec::new()
@@ -330,7 +369,7 @@ fn run() -> Result<u8, String> {
         &mut stream,
         "run:start",
         vec![
-            ("files", Value::from(files.len())),
+            ("files", Value::from(files.len() + js_files.len())),
             ("jobs", Value::from(jobs)),
             ("declared", Value::from(declared.to_string())),
         ],
@@ -369,32 +408,97 @@ fn run() -> Result<u8, String> {
         )?;
     }
 
+    // The map while the run goes (`crucible_ui`): on a terminal that redraws,
+    // unless stdout is a report's, TeamCity's, testdox's or a plugin view's.
+    let fullscreen = match (replaced, options.plugins.view.as_deref()) {
+        (None, None | Some("auto" | "map")) => Some(false),
+        (None, Some("map-fullscreen")) => Some(true),
+        _ => None,
+    };
+    let mut live = fullscreen.and_then(|fullscreen| {
+        let expected = if options.filter.is_some() {
+            None
+        } else {
+            expected_tests(&history, queued.iter().chain(&js_files))
+        };
+        crucible_ui::live::Live::open(fullscreen, &brand(&files, &js_files), expected)
+    });
+    // Each finished test, for the tree the map leaves behind it.
+    let mut finished_tests: Vec<(String, String, f64)> = Vec::new();
+
     let asks = Arc::new(asks);
     let rx = start(&options, &runner, bootstrap, &declared, &asks, queued, jobs);
     let mut tally = Tally::default();
-    for message in rx {
-        match message {
-            Message::Event(frame) => {
-                emit(&mut stream, &frame.event, frame.payload.clone())?;
-                if frame.event == "test:finish" {
-                    let text = |field: &str| frame.payload.get(field).and_then(Value::as_str);
-                    let (id, outcome) = (
-                        text("id").unwrap_or_default(),
-                        text("outcome").unwrap_or_default(),
-                    );
-                    readers.test(id, outcome);
-                    let duration = frame.payload.get("duration").and_then(Value::as_f64);
-                    history.record(id, outcome, duration, false);
+    // What the workers say, PHP's and then JavaScript's, into the stream and the tally.
+    let mut consume = |rx: mpsc::Receiver<Message>| -> Result<(), String> {
+        loop {
+            let message = match rx.recv_timeout(Duration::from_millis(250)) {
+                Ok(message) => message,
+                // Nothing said: the map's clock still moves.
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(live) = live.as_mut() {
+                        live.tick();
+                    }
+                    continue;
                 }
-                tally.event(frame);
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
+            match message {
+                Message::Event(frame) => {
+                    emit(&mut stream, &frame.event, frame.payload.clone())?;
+                    let text = |field: &str| frame.payload.get(field).and_then(Value::as_str);
+                    if frame.event == "test:start"
+                        && let Some(live) = live.as_mut()
+                    {
+                        live.started(text("id").unwrap_or_default());
+                    }
+                    if frame.event == "test:finish" {
+                        let (id, outcome) = (
+                            text("id").unwrap_or_default(),
+                            text("outcome").unwrap_or_default(),
+                        );
+                        readers.test(id, outcome);
+                        let duration = frame.payload.get("duration").and_then(Value::as_f64);
+                        history.record(id, outcome, duration, false);
+                        if let Some(live) = live.as_mut() {
+                            live.finished(outcome);
+                        }
+                        finished_tests.push((
+                            id.to_owned(),
+                            outcome.to_owned(),
+                            duration.unwrap_or(0.0),
+                        ));
+                    }
+                    tally.event(frame);
+                }
+                Message::Stray { file, line } => tally.strays.push((file, line)),
+                Message::Ended { file, code, stderr } => tally.ended(file, code, stderr),
             }
-            Message::Stray { file, line } => tally.strays.push((file, line)),
-            Message::Ended { file, code, stderr } => tally.ended(file, code, stderr),
         }
-    }
+        Ok(())
+    };
+    consume(rx)?;
     if let Some(browsers) = &asks.browsers {
         browsers.close();
     }
+    if let Some(declared_js) = &declared.js
+        && !js_files.is_empty()
+    {
+        let js_runner = crucible_js::Runner::install(&std::env::temp_dir())
+            .map_err(|e| format!("the JavaScript runner: {e}"))?;
+        let start = js::Start {
+            runner: &js_runner,
+            declared: declared_js,
+            root: &options.root,
+            filter: options.filter.as_deref(),
+            compile_cache: cache.join("node-compile"),
+            coverage: asks.coverage.clone(),
+        };
+        let js_jobs = options.jobs.min(js_files.len());
+        consume(js::start(&start, js_files.clone(), js_jobs))?;
+    }
+    // The map comes down before anything else is written.
+    let map_shown = live.take().map(crucible_ui::live::Live::close).is_some();
 
     // The JavaScript tier, after the PHP files, folded into the same tally and stream.
     let mut vitest_files = 0;
@@ -467,7 +571,11 @@ fn run() -> Result<u8, String> {
     // What the tests came to, said and kept as the `tests` step's detail.
     let mut said = Vec::new();
     tally
-        .report(&mut said, files.len() + vitest_files, duration)
+        .report(
+            &mut said,
+            files.len() + vitest_files + js_files.len(),
+            duration,
+        )
         .map_err(|e| e.to_string())?;
     let mut code = tally.exit_code().max(checks_failed);
     let mut tests_failed = tally.exit_code() == 1;
@@ -486,7 +594,37 @@ fn run() -> Result<u8, String> {
         code = 1;
         tests_failed = true;
     }
-    human.write_all(&said).map_err(|e| e.to_string())?;
+    if map_shown {
+        // What the map leaves: the passed tree, then the problems and counts,
+        // then the verdict, last so it is what is on screen.
+        let color = crucible_ui::capabilities::Capabilities::detect().color;
+        let finished: Vec<_> = finished_tests
+            .iter()
+            .map(|(id, outcome, duration)| crucible_ui::report::Finished {
+                id,
+                outcome,
+                duration: *duration,
+            })
+            .collect();
+        let mut tree = crucible_ui::report::passed_tree(&finished, color).join("\n");
+        if !tree.is_empty() {
+            tree.push_str("\n\n");
+        }
+        human
+            .write_all(tree.as_bytes())
+            .map_err(|e| e.to_string())?;
+        human.write_all(&said).map_err(|e| e.to_string())?;
+        let (verdict, style) = crucible_ui::report::verdict(
+            &tally.counts,
+            tally.broken.len(),
+            usize::from(checks_failed),
+        );
+        let mut line = crucible_ui::screen::Screen::new(verdict.chars().count(), 1);
+        line.put(0, 0, verdict, style);
+        writeln!(human, "{}", line.render_row(0, color)).map_err(|e| e.to_string())?;
+    } else {
+        human.write_all(&said).map_err(|e| e.to_string())?;
+    }
     steps.push(run_report::step(
         "tests",
         !tests_failed,
@@ -497,7 +635,9 @@ fn run() -> Result<u8, String> {
     if options.coverage {
         let dir = cache.join("coverage.tmp");
         let mut said = Vec::new();
-        let met = match coverage::Merged::read(&dir, &files) {
+        js::coverage_artifacts(&dir, &options.root, &js_files, &declared.source)?;
+        let covered: Vec<String> = files.iter().chain(&js_files).cloned().collect();
+        let met = match coverage::Merged::read(&dir, &covered) {
             Ok(merged) => {
                 merged.write(&cache, &options.root)?;
                 cache::index(&cache)?;
@@ -560,6 +700,36 @@ fn run() -> Result<u8, String> {
         )?;
     }
     Ok(code)
+}
+
+/// The tests the files to run held in the history, when every one of them
+/// is there; none when a file is new to it, so the map's total grows.
+fn expected_tests<'a>(
+    history: &crucible_rules::history::History,
+    files: impl Iterator<Item = &'a String>,
+) -> Option<usize> {
+    let mut per_file: BTreeMap<&str, usize> = BTreeMap::new();
+    for id in history.tests.keys() {
+        if let Some((file, _)) = id.split_once("::") {
+            *per_file.entry(file).or_default() += 1;
+        }
+    }
+    let mut total = 0;
+    for file in files {
+        total += per_file.get(file.as_str()).copied()?;
+    }
+    (total > 0).then_some(total)
+}
+
+/// The map's title: crucible's release and the sides the run runs.
+fn brand(php: &[String], js: &[String]) -> String {
+    let release: Vec<&str> = env!("CARGO_PKG_VERSION").split('.').take(2).collect();
+    let sides = match (php.is_empty(), js.is_empty()) {
+        (false, false) => "PHP + JavaScript",
+        (true, false) => "JavaScript",
+        _ => "PHP",
+    };
+    format!("crucible v{} · {sides}", release.join("."))
 }
 
 /// Starts `jobs` workers on `files`, in their order, and returns what they
@@ -978,7 +1148,12 @@ impl Tally {
         }
         self.said.sort();
         for (file, stderr) in &self.said {
-            writeln!(out, "PHP said, running {file}:")?;
+            let who = if crucible_js::is_test_file(file) {
+                "node"
+            } else {
+                "PHP"
+            };
+            writeln!(out, "{who} said, running {file}:")?;
             for line in stderr.lines() {
                 writeln!(out, "      {line}")?;
             }

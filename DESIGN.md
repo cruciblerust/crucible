@@ -1743,3 +1743,56 @@ The PHP side's `crucible.md` declarations gain `cacheDirectory` (default `.cruci
 `--no-config` with the same precedence. `--init` now writes a starter `crucible.toml` into the
 root instead of appending a metadata table to `Cargo.toml`; an existing file exits 1. This
 supersedes D-018's "no separate config file" and D-053's append behavior.
+
+### D-081: the JavaScript side is Crucible's runner, or one that speaks its protocol
+
+The workspace gains an eighth crate, `crucible-js`, and the PHP side's root `crucible.md` gains a
+`js` declaration: `{}` runs Crucible's own runner, `{"runner": "script", "node": "node"}` starts a
+project script that speaks `crates/js/PROTOCOL.md`. `js` and `vitest` are mutually exclusive (D-070
+stays for projects on Vitest): a project's JavaScript tests run on one of them. Node 22.15 or newer
+is the floor and an older `node` refuses the run by name.
+
+Crucible's runner is JavaScript because it must run inside the project's own `node` (Node's type
+stripping for TypeScript, and the project's Vite when present for Vue SFCs, aliases and plugins).
+It is embedded in the binary as files written once per build to a fingerprinted temp directory, and
+answers `import ... from 'vitest'` with its own API: `describe`, `it`/`test`, hooks, `it.each`,
+`expect` and its matchers, `only`/`skip`/`todo`, assertions counted so a passing test with none is
+`risky`, `AssertionError` as `fail` and anything else as `error`, and the same outcomes, ids and
+event stream as the PHP runner. Test files are `*.test.*` or `*.spec.*` scripts under the run's
+paths, excluding hidden folders, `node_modules` and `vendor`.
+
+Workers are warm: `src/pool.rs` starts one immediately and another only while the work left,
+spread over the workers running, would outlast a worker's start plus its first file, up to
+`--jobs`. Every file runs in a fresh module graph in the same process (packages and globals shared,
+as a Vitest worker with isolation off); a worker that dies while running a file reports that file
+broken and a fresh worker takes the rest. The protocol is stdin: one file a line; stdout: the
+rules' event frames plus `worker` lines (`ready`, `done`); anything else is a stray line. A file is
+done when its `done` line arrives, so tests driving `process.stdin` get a stand-in. A named runner
+takes the same flags (`--crucible-worker <rules.json> <root> <filter>`): vapor-chamber's vc-test is
+the first, so its suite runs in a Crucible run, live map and coverage included.
+
+`--changed` and `--related` reuse the Vitest tier's impact decision (`vitest::impact`), and for a
+related set Crucible reads the test files' imports in Rust with Oxc (`crucible-js::graph`, `.vue`
+script blocks included) without starting `node`. Under `--coverage` the worker takes V8's precise
+coverage through its inspector at each test's start and end; `crucible-js::coverage` turns the
+ranges into the same per-test lines, executable lines, loaded files and hashes as the PHP side,
+using Oxc for statement starts and inline source maps for Vite-transformed modules. Both run in the
+same stream, tally, report and exit code as PHP. `NODE_COMPILE_CACHE` under the run's cache folder
+keeps V8's compile cache between runs.
+
+### D-082: one terminal UI for every side
+
+The terminal pieces the Rust side kept in `crates/rust/src/tui` (capabilities, presenter, screen,
+terminal) move to a new crate, `crucible-ui`, together with the run map and what it leaves on
+screen (live, map, report). The Rust side draws its map through it, and the PHP/JavaScript CLI
+opens the shared map when stdout is not a report, TeamCity, testdox or a plugin view, on a
+terminal that redraws; `auto` and `map` are inline, `map-fullscreen` uses the alternate screen, and
+`plain`, `console` and `console-fullscreen` keep the report alone. Those six are built-in view
+names (D-050's plugin lookup ignores them); any other `--view` still resolves a declared
+progress-view plugin. The map keeps a fixed height, one cell per test, history's test counts as
+the expected total, paging on large runs, current test, elapsed/remaining time, wall clock and a
+progress bar; redraws are throttled to 80 ms and tick each second while nothing arrives. Closing
+it prints the passed tree, then the problems and counts, then the verdict last for an inline run;
+a pipe, CI, `TERM=dumb` or a narrow terminal keeps the plain report. This supersedes D-028's
+Rust-only placement while keeping its POSIX-first, dependency-free terminal and D-029's stream-fed
+map; the map now also covers the PHP, JavaScript and Vitest tiers of a run.

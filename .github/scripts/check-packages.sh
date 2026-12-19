@@ -25,6 +25,8 @@ needs crucible-rules rules.json src/lib.rs
 needs crucible-events src/lib.rs
 needs crucible-report src/lib.rs
 needs crucible-php runner/runner.php runner/impact.php runner/functions.php runner/duplication.php src/lib.rs
+needs crucible-js runner/runner.mjs runner/api.mjs runner/coverage.mjs runner/equals.mjs runner/events.mjs runner/load.mjs PROTOCOL.md src/lib.rs
+needs crucible-ui src/lib.rs src/map.rs src/live.rs src/report.rs src/screen.rs src/presenter.rs src/capabilities.rs src/terminal.rs
 needs crucible-rust MANUAL.md src/lib.rs
 needs cargo-crucible README.md src/main.rs src/lib.rs
 

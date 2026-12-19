@@ -1,9 +1,9 @@
 # Crucible — Manual
 
-**Status:** `1.1.0`. One tool for PHP and Rust: `cargo-crucible`, published on crates.io. This
-manual describes what the binary does today, and marks the next decisions separately. It is the
-document the website renders. Sections 3 to 8 are the Rust side, section 9 the PHP side, section
-10 what both sides share.
+**Status:** `1.2.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
+crates.io. This manual describes what the binary does today, and marks the next decisions
+separately. It is the document the website renders. Sections 3 to 8 are the Rust side, section 9
+the PHP and JavaScript sides, section 10 what every side shares.
 
 ## 1. What Crucible is
 
@@ -22,13 +22,16 @@ Crucible is the loop around it:
 The same method as Crucible PHP: orchestrate the real thing, declare a foreign harness, and
 when uncertain, run more rather than silently select less.
 
-### One tool, two sides
+### One tool, three sides
 
 Crucible 1.0 runs a PHP project's tests too, with the same binary (D-062). The PHP side brings
 its own PHP runner, built in: a project's `.crucible.md` tests, and tests written for Pest, read
-as Pest means them, with no PHPUnit or Pest installed (section 9). Both sides share the rules, the
-event stream, the reports, the readers and the plugins (section 10), so a run on either side
-reads the same in a terminal, in CI and to an agent.
+as Pest means them, with no PHPUnit or Pest installed (section 9). Crucible 1.2 adds the
+JavaScript side (D-081): a root `crucible.md` that declares `js` runs the project's
+`*.test.*`/`*.spec.*` files on warm `node` workers with Crucible's own runner, or a runner that
+speaks its protocol, in the same run, report and exit code. Every side shares the rules, the
+event stream, the reports, the readers, the plugins and the live terminal map (section 10), so a
+run reads the same in a terminal, in CI and to an agent.
 
 That makes one tool for:
 
@@ -151,14 +154,18 @@ test.
 
 ### Live view
 
-`--view auto` (the default) draws an inline live view on an interactive terminal: the phase, a
-spinner, the selection and executor, and the steps already completed. `--view map` shows the suite
-as cells — pending, passed, failed, skipped — with counts, the current test and a progress bar.
-The map describes a test run; a checks-only run (`--no-tests`) reads better in `--view console`.
-`console-fullscreen` and `map-fullscreen` use the alternate screen and restore the scrollback on
-exit. It is POSIX-first, written in Crucible itself, and adds no dependency. It never runs under CI,
-in a pipe or with `TERM=dumb`; those keep the plain report. `--view plain` always uses the plain
-report, and any explicit `--view` needs `--format human`.
+`--view auto` and `--view map` draw the shared map inline on an interactive terminal that
+redraws (D-082): one cell per test (pending, passed, failed, skipped), the running test, elapsed
+and remaining time, the wall clock, a progress bar and, for a suite larger than the map, pages.
+The total is the test count the run's history holds for the selected files; a file new to the
+history lets it grow. After an inline map the passed tree stays, then the problems and counts,
+then the verdict last. `map-fullscreen` uses the alternate screen and restores the scrollback on
+exit; `plain`, `console` and `console-fullscreen` keep the plain report alone. The map describes a
+test run; a checks-only run (`--no-tests`) reads better in `--view console`. Any other `--view`
+runs a declared progress-view plugin. The UI lives in `crucible-ui` and is shared by PHP,
+JavaScript and Rust runs; it is POSIX-first, adds no dependency, and never runs under CI, in a
+pipe, with `TERM=dumb` or on a terminal narrower than 40 columns; those keep the plain report. An
+explicit `--view` needs `--format human`.
 
 With `--watch`, the live view stays open across runs. `q` quits and prints the last report, `r`
 reruns now, `a` runs the whole workspace and `f` runs the last-failed selection. Fullscreen uses
@@ -831,7 +838,8 @@ the document, or without the fence, a run declares nothing. The run's first line
 | `coverage` | the targets `--coverage` judges, by name: `{"Auth": {"path": "app/Auth", "min": 100}}` |
 | `checks` | what every run checks before its tests, by name (D-071) |
 | `impact` | a folder or file the class graph cannot see, and the test paths a change under it selects: `{"resources": ["tests/Browser"]}` |
-| `vitest` | run the project's Vitest too: `{}` or `{"binary": "scripts/vc-test"}` (D-070) |
+| `vitest` | run the project's Vitest too: `{}` or `{"binary": "scripts/vc-test"}` (D-070); not with `js` |
+| `js` | run the project's JavaScript test files (`*.test.*`, `*.spec.*`) on Crucible's own runner (`{}`) or a named worker (`{"runner": "scripts/vc-test/cli.mjs", "node": "node"}`) (D-081); not with `vitest` |
 | `browser` | drive Chromium through the project's Playwright; a page's requests are answered by this class in the test's process: `{"requestHandler": "Tests\\Browser\\Handler"}` (D-067) |
 | `plugins` | the report-format, subscriber and progress-view plugins, as section 6 describes them |
 
@@ -928,9 +936,27 @@ that does not pass fails the run (D-071). Browser tests drive Chromium through t
 Playwright, the pages answered in the test's own process (D-067). A declared `vitest` folds the
 project's JavaScript tests into the same run, report and exit code (D-070).
 
-## 10. Shared by both sides
+A declared `js` runs them on Crucible's own JavaScript side (D-081). Every script named
+`*.test.*` or `*.spec.*` under the run's paths runs, skipping hidden folders, `node_modules` and
+`vendor`; a test file is a JavaScript test file alone, never a PHP one. Files run on warm `node`
+workers (Node 22.15 or newer; older refuses by name), one module graph per file, up to `--jobs`
+adaptive workers with a V8 compile cache under the run's cache directory. The runner answers
+`import ... from 'vitest'` with its own API — `describe`, `it`/`test`, hooks, `it.each`, `expect`
+and its matchers — so no Vitest is installed; TypeScript runs through Node's type stripping and
+the project's Vite, when present, loads Vue single-file components, aliases and plugins. Outcomes
+are the rules' (`pass`, `fail` for `AssertionError`, `error` otherwise, `skip`, `incomplete` for
+a todo, `risky` when no expectation ran, and a file that does not load or whose `afterAll` throws
+is broken). `--filter` reaches the workers, `--changed`/`--related` select by the Vitest tier's
+decision and an Oxc import graph, and `--coverage` takes V8 precise coverage per test into the
+same lines/map artifacts PHP writes. `{"runner": "script"}` names a project runner that speaks
+`crates/js/PROTOCOL.md` (`--crucible-worker <rules.json> <root> <filter>`); vapor-chamber's
+vc-test is one, so its Vue and TypeScript suite runs under Crucible. `js` and `vitest` are
+mutually exclusive.
 
-What is not a language's is one lib (D-062, D-075), so it means the same on either side:
+## 10. Shared by every side
+
+What is not a language's is one lib (D-062, D-075, D-081, D-082), so it means the same on any
+side:
 
 - **Outcomes and exit codes.** pass, fail, error, skip, incomplete, risky; exit 0 for success, 1
   for failures or anything a fail-on switch promoted, 2 when the run could not proceed.
@@ -952,7 +978,10 @@ What is not a language's is one lib (D-062, D-075), so it means the same on eith
   `--testdox-summary` and `--log-otr`, fed each test as it finishes.
 - **The plugins.** Report formats, subscribers (`--subscriber NAME`) and progress views
   (`--view NAME`) are processes. The Rust side reads them from Cargo metadata, the PHP side from
-  the root `crucible.md`'s `plugins`.
+  the root `crucible.md`'s `plugins`. The built-in live views (`auto`, `map`, `map-fullscreen`,
+  `plain`, `console`, `console-fullscreen`) are the shared terminal UI's, not plugins.
+- **The terminal UI.** `crucible-ui` draws the live map and the report left after it for every
+  side (D-082).
 
 ## 11. Design record
 
@@ -1039,6 +1068,8 @@ The decisions live in `DESIGN.md`:
 - **D-078** — 1.0.0 on every crate.
 - **D-079** — the documents are held to the code.
 - **D-080** — project configuration in `crucible.toml`, configurable cache paths, `--config` and `--no-config`.
+- **D-081** — the JavaScript side is Crucible's runner, or one that speaks its protocol.
+- **D-082** — one terminal UI for every side.
 
 ## 12. Current limits and next decisions
 
@@ -1055,6 +1086,7 @@ dep-info or test-level measurement says otherwise.
 ## 13. Development
 
 ```bash
+npm ci --prefix crates/js/tests/fixture-vue
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
