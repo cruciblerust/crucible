@@ -25,6 +25,10 @@ export async function coverage(root) {
   await session.post('Debugger.enable');
   await session.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
 
+  const posix = (path) => path.replace(/^\\\\\?\\/, '').replaceAll('\\', '/');
+  const prefixPosix = posix(prefix);
+  const comparable = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
+
   /** The project file a V8 script URL names, root-relative; null outside it. */
   const projectPath = (url) => {
     let path = url;
@@ -35,9 +39,14 @@ export async function coverage(root) {
         return null;
       }
     }
-    path = path.replace(/\?.*$/, '');
-    if (!path.startsWith(prefix) || path.includes(`${sep}node_modules${sep}`)) return null;
-    return path.slice(prefix.length).split(sep).join('/');
+    path = posix(path.replace(/\?.*$/, ''));
+    if (
+      !comparable(path).startsWith(comparable(prefixPosix)) ||
+      comparable(path).includes('/node_modules/')
+    ) {
+      return null;
+    }
+    return path.slice(prefixPosix.length);
   };
 
   let scripts = {};

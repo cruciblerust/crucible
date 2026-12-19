@@ -45,8 +45,11 @@ Fixed:
 
 - PHPStan's `auto` coverage/observed-types data path also recognizes `crucible.toml` and
   `tests/crucible.toml` as Crucible project files.
-- The Vite loader canonicalizes the project root, so symlinked roots (macOS temp/workspace paths)
-  keep module ids, aliases and module-mock keys on one path.
+- The Vite loader canonicalizes the project root and normalizes separators, and the Node loader
+  passes alias targets as file URLs, so symlinked roots (macOS) and drive paths (Windows) keep
+  module ids, aliases and module-mock keys on one path.
+- JavaScript coverage maps V8 script paths to root-relative paths case- and separator-insensitively
+  on Windows.
 - Duplicate code removed from the scan walker, MCP command runner and test helpers (cpd clean).
 
 Breaking:

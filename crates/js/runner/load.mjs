@@ -14,7 +14,7 @@
 import * as nodeModule from 'node:module';
 import { createRequire, registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compileMarkdown } from './markdown.mjs';
 import { actualSpecifier, aliasEntries, applyAliases, decodeVirtual, transformModule, wrapperSource } from './mocks.mjs';
@@ -50,7 +50,8 @@ function resolveTs(specifier, context, next) {
     return next(specifier, context);
   } catch (e) {
     const ext = /\.[mc]?js$/.exec(specifier)?.[0];
-    if (e?.code !== 'ERR_MODULE_NOT_FOUND' || !ext || !(specifier.startsWith('.') || specifier.startsWith('/'))) throw e;
+    const addressable = specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('file:');
+    if (e?.code !== 'ERR_MODULE_NOT_FOUND' || !ext || !addressable) throw e;
     for (const ts of TS_FOR[ext]) {
       try {
         return next(specifier.slice(0, -ext.length) + ts, context);
@@ -58,6 +59,11 @@ function resolveTs(specifier, context, next) {
     }
     throw e;
   }
+}
+
+/** A filesystem path as the file URL Node's ESM hooks take, on every OS. */
+function toFileSpecifier(value) {
+  return isAbsolute(value) ? pathToFileURL(value).href : value;
 }
 
 function stripTypes(code) {
@@ -94,11 +100,11 @@ function nodeLoader(root, config = {}) {
       if (specifier === 'vitest' || specifier === 'crucible') return { url: API_URL, shortCircuit: true };
       for (const entry of aliases) {
         if (typeof entry.find === 'string' && (specifier === entry.find || specifier.startsWith(`${entry.find}/`))) {
-          specifier = specifier.replace(entry.find, entry.replacement);
+          specifier = toFileSpecifier(specifier.replace(entry.find, entry.replacement));
           break;
         }
         if (entry.find instanceof RegExp && entry.find.test(specifier)) {
-          specifier = specifier.replace(entry.find, entry.replacement);
+          specifier = toFileSpecifier(specifier.replace(entry.find, entry.replacement));
           break;
         }
       }
@@ -107,7 +113,7 @@ function nodeLoader(root, config = {}) {
       }
       if (specifier.startsWith('crucible-actual:')) {
         const { payload } = decodeVirtual(specifier);
-        const target = applyAliases(payload.specifier, aliases);
+        const target = toFileSpecifier(applyAliases(payload.specifier, aliases));
         const resolved = resolveTs(target, { ...context, parentURL: payload.importer }, next);
         return generated(resolved);
       }
@@ -174,7 +180,7 @@ async function viteLoader(root, vite, config = {}) {
   const virtual = new Map();
   let generation = 0;
   let mockedBare = new Set();
-  const rootPrefix = root.endsWith(sep) ? root : root + sep;
+  const rootPrefix = `${root.replaceAll('\\', '/').replace(/\/$/, '')}/`;
   const mocks = {
     name: 'crucible-mocks',
     enforce: 'pre',
@@ -194,7 +200,7 @@ async function viteLoader(root, vite, config = {}) {
     },
     transform(code, id) {
       if (id.startsWith('crucible-')) return null;
-      const clean = id.split('?')[0];
+      const clean = id.split('?')[0].replaceAll('\\', '/');
       if (!clean.startsWith(rootPrefix) || clean.includes('/node_modules/')) return null;
       if (!clean.endsWith('.crucible.md') && !/\.(?:js|mjs|cjs|jsx|ts|mts|cts)$/.test(clean)) return null;
       const result = transformModule(
