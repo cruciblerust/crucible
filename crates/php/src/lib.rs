@@ -11,7 +11,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crucible_rules::RULES_JSON;
 
@@ -52,13 +51,7 @@ pub fn judge_version(php: &str, said: &str) -> Result<String, String> {
 
 /// The runner's files, by their path inside its folder: each embedded from
 /// `runner/` under the same path, so a path is written once.
-macro_rules! runner_files {
-    ($($path:literal),* $(,)?; $($other:expr),* $(,)?) => {
-        &[$(($path, include_str!(concat!("../runner/", $path))),)* $($other,)*]
-    };
-}
-
-const FILES: &[(&str, &str)] = runner_files![
+const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "runner.php",
     "impact.php",
     "duplication.php",
@@ -119,54 +112,9 @@ const FILES: &[(&str, &str)] = runner_files![
 /// Exit code of a runner that could not read or load its file.
 pub const NOT_LOADED: i32 = 2;
 
-/// The runner as written to disk.
-#[derive(Debug, Clone)]
-pub struct Runner {
-    dir: PathBuf,
-}
+crucible_rules::runner_handle!("crucible-php", "runner.php", FILES);
 
 impl Runner {
-    /// Writes the runner into `base`, in a folder named by a fingerprint of
-    /// its files, and returns it. A folder already there is used as it is:
-    /// its name says its content. Two runs writing at once each write a
-    /// folder of their own and rename it into place; the second rename
-    /// finds the first's and keeps it.
-    pub fn install(base: &Path) -> io::Result<Self> {
-        let dir = base.join(format!("crucible-php-{:016x}", fingerprint()));
-        if dir.join("runner.php").is_file() {
-            return Ok(Self { dir });
-        }
-
-        // Named by process and by call, so no two writers share one.
-        static CALLS: AtomicU64 = AtomicU64::new(0);
-        let partial = base.join(format!(
-            "crucible-php-{:016x}.{}.{}",
-            fingerprint(),
-            std::process::id(),
-            CALLS.fetch_add(1, Ordering::Relaxed)
-        ));
-        for (path, content) in FILES {
-            let target = partial.join(path);
-            fs::create_dir_all(target.parent().expect("a runner file has a folder"))?;
-            fs::write(target, content)?;
-        }
-        if fs::rename(&partial, &dir).is_err() && dir.join("runner.php").is_file() {
-            fs::remove_dir_all(&partial)?;
-        }
-        if dir.join("runner.php").is_file() {
-            Ok(Self { dir })
-        } else {
-            Err(io::Error::other(format!(
-                "the runner did not land in {}",
-                dir.display()
-            )))
-        }
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
     /// `php` running `file`, a path relative to `root`, with `bootstrap`
     /// loaded first: the project's autoloader, so tests reach its classes,
     /// what the run `declared`, and what it `asked`.
@@ -184,8 +132,8 @@ impl Runner {
             command.arg("-d").arg(format!("{name}={value}"));
         }
         command
-            .arg(self.dir.join("runner.php"))
-            .arg(self.dir.join("rules.json"))
+            .arg(self.0.file("runner.php"))
+            .arg(self.0.file("rules.json"))
             .arg(bootstrap.map(Path::as_os_str).unwrap_or_default())
             .arg(root)
             .arg(file)
@@ -207,7 +155,7 @@ impl Runner {
     pub fn impact(&self, php: &str, root: &Path, bootstrap: Option<&Path>) -> Command {
         let mut command = Command::new(php);
         command
-            .arg(self.dir.join("impact.php"))
+            .arg(self.0.file("impact.php"))
             .arg(root)
             .arg(bootstrap.map(Path::as_os_str).unwrap_or_default())
             .current_dir(root);
@@ -226,7 +174,7 @@ impl Runner {
     ) -> Command {
         let mut command = Command::new(php);
         command
-            .arg(self.dir.join("duplication.php"))
+            .arg(self.0.file("duplication.php"))
             .arg(root)
             .arg(bootstrap.map(Path::as_os_str).unwrap_or_default())
             .arg(settings)
@@ -262,19 +210,6 @@ pub struct Declarations<'a> {
     /// The class that answers a page's requests, when the run drives a
     /// browser: the runner then answers Crucible's browser names.
     pub browser: Option<&'a str>,
-}
-
-/// FNV-1a over the runner's paths and content: changes whenever any file
-/// does, so a new build never runs an old runner.
-fn fingerprint() -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for (path, content) in FILES {
-        for byte in path.bytes().chain([0]).chain(content.bytes()).chain([0]) {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    hash
 }
 
 /// The test files under `paths`, relative to `root`, with `/` between parts,

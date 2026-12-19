@@ -38,6 +38,16 @@ fn stream(root: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Runs `crucible` on `root` with `args`, checks what it said and its exit
+/// code, then removes the project.
+fn run_says(root: PathBuf, args: &[&str], code: i32, expected: &[&str]) {
+    let output = crucible(&root, args);
+    let said = said(&output);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(&said, expected);
+    assert_eq!(Some(code), output.status.code(), "{said}");
+}
+
 #[test]
 fn a_declared_js_side_runs_its_test_files_and_reports_them_with_the_run() {
     let root = project(
@@ -115,10 +125,7 @@ fn php_and_js_files_share_one_run() {
             ),
         ],
     );
-    let output = crucible(&root, &[]);
-    std::fs::remove_dir_all(&root).unwrap();
-    says(&said(&output), &["2 tests in 2 files", "2 pass"]);
-    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
+    run_says(root, &[], 0, &["2 tests in 2 files", "2 pass"]);
 }
 
 #[test]
@@ -128,17 +135,16 @@ fn the_filter_reaches_the_workers() {
         "{}",
         &[("tests/a.test.mjs", PASSING), ("tests/b.test.mjs", FAILING)],
     );
-    let output = crucible(&root, &["--filter", "adds"]);
-    std::fs::remove_dir_all(&root).unwrap();
-    says(
-        &said(&output),
+    run_says(
+        root,
+        &["--filter", "adds"],
+        0,
         &[
             "1 tests in 2 files",
             "1 pass",
             "1 tests left out by the filter",
         ],
     );
-    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
 }
 
 #[test]
@@ -151,17 +157,16 @@ fn a_file_that_does_not_load_breaks_the_run() {
             ("tests/b.test.mjs", "import './missing.mjs';\n"),
         ],
     );
-    let output = crucible(&root, &[]);
-    std::fs::remove_dir_all(&root).unwrap();
-    says(
-        &said(&output),
+    run_says(
+        root,
+        &[],
+        1,
         &[
             "BROKE tests/b.test.mjs (exit 2)",
             "did not load",
             "1 files did not load",
         ],
     );
-    assert_eq!(Some(1), output.status.code(), "{}", said(&output));
 }
 
 /// A runner of the project's own that speaks the protocol: each file it is
@@ -262,17 +267,16 @@ fn related_runs_the_test_files_whose_imports_reach_the_change() {
             ),
         ],
     );
-    let output = crucible(&root, &["--related", "src/price.ts"]);
-    std::fs::remove_dir_all(&root).unwrap();
-    says(
-        &said(&output),
+    run_says(
+        root,
+        &["--related", "src/price.ts"],
+        0,
         &[
             "the JavaScript side runs the 1 of 2 test files that reach 1 changed modules",
             "1 tests in 1 files",
             "1 pass",
         ],
     );
-    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
 }
 
 #[test]
@@ -332,8 +336,10 @@ fn a_script_named_as_a_path_is_never_a_php_test_file() {
             ),
         ],
     );
-    let output = crucible(&root, &["tests/helper.ts", "tests/one.test.ts"]);
-    std::fs::remove_dir_all(&root).unwrap();
-    says(&said(&output), &["1 tests in 1 files", "1 pass"]);
-    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
+    run_says(
+        root,
+        &["tests/helper.ts", "tests/one.test.ts"],
+        0,
+        &["1 tests in 1 files", "1 pass"],
+    );
 }

@@ -15,11 +15,8 @@
 //! from 'vitest'`); the runner answers that import with its own API, so no
 //! Vitest is installed or started.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crucible_rules::RULES_JSON;
 
@@ -79,74 +76,27 @@ pub fn is_test_file(path: &str) -> bool {
         && (stem.ends_with(".test") || stem.ends_with(".spec"))
 }
 
-macro_rules! runner_files {
-    ($($path:literal),* $(,)?; $($other:expr),* $(,)?) => {
-        &[$(($path, include_str!(concat!("../runner/", $path))),)* $($other,)*]
-    };
-}
-
-const FILES: &[(&str, &str)] = runner_files![
+const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "runner.mjs",
     "api.mjs",
     "equals.mjs",
     "events.mjs",
     "coverage.mjs",
-    "load.mjs";
+    "load.mjs",
+    ;
     ("rules.json", RULES_JSON),
 ];
 
-/// The runner as written to disk.
-#[derive(Debug, Clone)]
-pub struct Runner {
-    dir: PathBuf,
-}
+crucible_rules::runner_handle!("crucible-js", "runner.mjs", FILES);
 
 impl Runner {
-    /// Writes the runner into `base`, in a folder named by a fingerprint of
-    /// its files, and returns it, as the PHP side's does: a folder already
-    /// there is used as it is, and two writers each write their own and
-    /// rename it into place.
-    pub fn install(base: &Path) -> io::Result<Self> {
-        let dir = base.join(format!("crucible-js-{:016x}", fingerprint()));
-        if dir.join("runner.mjs").is_file() {
-            return Ok(Self { dir });
-        }
-        static CALLS: AtomicU64 = AtomicU64::new(0);
-        let partial = base.join(format!(
-            "crucible-js-{:016x}.{}.{}",
-            fingerprint(),
-            std::process::id(),
-            CALLS.fetch_add(1, Ordering::Relaxed)
-        ));
-        for (path, content) in FILES {
-            let target = partial.join(path);
-            fs::create_dir_all(target.parent().expect("a runner file has a folder"))?;
-            fs::write(target, content)?;
-        }
-        if fs::rename(&partial, &dir).is_err() && dir.join("runner.mjs").is_file() {
-            fs::remove_dir_all(&partial)?;
-        }
-        if dir.join("runner.mjs").is_file() {
-            Ok(Self { dir })
-        } else {
-            Err(io::Error::other(format!(
-                "the runner did not land in {}",
-                dir.display()
-            )))
-        }
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
     /// `node` running `file`, a path relative to `root`, with `filter`, a
     /// `--filter` as the PHP side reads it, matched against each test's id.
     pub fn command(&self, node: &str, root: &Path, file: &str, filter: Option<&str>) -> Command {
         let mut command = Command::new(node);
         command
-            .arg(self.dir.join("runner.mjs"))
-            .arg(self.dir.join("rules.json"))
+            .arg(self.0.file("runner.mjs"))
+            .arg(self.0.file("rules.json"))
             .arg(root)
             .arg(file)
             .arg(filter.unwrap_or_default())
@@ -157,7 +107,7 @@ impl Runner {
     /// The built-in runner as a worker on `root` (`PROTOCOL.md`): it reads
     /// one test file a line on stdin.
     pub fn worker(&self, node: &str, root: &Path, filter: Option<&str>) -> Command {
-        self.external(node, &self.dir.join("runner.mjs"), root, filter)
+        self.external(node, &self.0.file("runner.mjs"), root, filter)
     }
 
     /// Another runner that speaks the protocol, `runner` (a script `node`
@@ -174,23 +124,12 @@ impl Runner {
         command
             .arg(runner)
             .arg(WORKER_FLAG)
-            .arg(self.dir.join("rules.json"))
+            .arg(self.0.file("rules.json"))
             .arg(root)
             .arg(filter.unwrap_or_default())
             .current_dir(root);
         command
     }
-}
-
-fn fingerprint() -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for (path, content) in FILES {
-        for byte in path.bytes().chain([0]).chain(content.bytes()).chain([0]) {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    hash
 }
 
 #[cfg(test)]
