@@ -81,6 +81,7 @@ const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [
                      [--no-config] [--only php,js,vitest] [--no-gate] \
                      [--tag TAG]... [--exclude-tag TAG]... [--ref KEY=VALUE]... \
                      [--exclude-ref KEY=VALUE]... [--group G]... [--exclude-group G]... \
+                     [--list-tests | --list-test-ids | --list-test-files | --list-tests-json] \
                      [--capabilities] [PATH ...]";
 
 /// What crucible keeps between runs, under the root.
@@ -127,6 +128,16 @@ struct Options {
     groups: Vec<String>,
     exclude_groups: Vec<String>,
     capabilities: bool,
+    list: Option<ListKind>,
+    line: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListKind {
+    Tests,
+    Ids,
+    Files,
+    Json,
 }
 
 /// What every runner of the run is asked, beside the declarations.
@@ -784,7 +795,9 @@ fn run() -> Result<u8, String> {
     let say = |human: &mut Box<dyn Write>, line: &str| -> Result<(), String> {
         writeln!(human, "{line}").map_err(|e| e.to_string())
     };
-    say(&mut human, &format!("crucible: {declared}"))?;
+    if options.list.is_none() {
+        say(&mut human, &format!("crucible: {declared}"))?;
+    }
     let runner = Runner::install(&std::env::temp_dir()).map_err(|e| format!("the runner: {e}"))?;
     let bootstrap = declared
         .bootstrap
@@ -815,13 +828,17 @@ fn run() -> Result<u8, String> {
         return Ok(0);
     }
 
-    let checked = checks::run(
-        &declared.checks,
-        &runner,
-        &options.php,
-        &options.root,
-        bootstrap.as_deref(),
-    );
+    let checked = if options.list.is_some() {
+        Vec::new()
+    } else {
+        checks::run(
+            &declared.checks,
+            &runner,
+            &options.php,
+            &options.root,
+            bootstrap.as_deref(),
+        )
+    };
     checks::report(&mut human, &checked).map_err(|e| e.to_string())?;
     let mut steps: Vec<_> = checked.iter().map(run_report::check).collect();
     let checks_failed = u8::from(checked.iter().any(|check| check.outcome != "pass"));
@@ -945,12 +962,6 @@ fn run() -> Result<u8, String> {
         files = selection.files;
     }
 
-    let memo_dir = cache.join("memo").join(format!(
-        "{}-{}",
-        std::process::id(),
-        started.elapsed().as_nanos()
-    ));
-    fs::create_dir_all(&memo_dir).map_err(|e| format!("{}: {e}", memo_dir.display()))?;
     let selection = if options.tags.is_empty()
         && options.exclude_tags.is_empty()
         && options.refs.is_empty()
@@ -972,6 +983,30 @@ fn run() -> Result<u8, String> {
             .to_string(),
         )
     };
+    let selection_json = selection.clone();
+    if let Some(kind) = options.list {
+        if files.is_empty() {
+            return Err(
+                "listing covers the PHP side and this selection has no PHP test file".to_owned(),
+            );
+        }
+        return list_tests(
+            &options,
+            &runner,
+            bootstrap.as_deref(),
+            &declared,
+            selection_json.as_deref(),
+            &files,
+            kind,
+        );
+    }
+
+    let memo_dir = cache.join("memo").join(format!(
+        "{}-{}",
+        std::process::id(),
+        started.elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&memo_dir).map_err(|e| format!("{}: {e}", memo_dir.display()))?;
     let asks = Asks {
         filter: options.filter.clone(),
         coverage: if options.coverage {
@@ -1495,18 +1530,13 @@ fn start(
         let php = options.php.clone();
         let root = options.root.clone();
         let exclude_filter = options.exclude_filter.clone();
+        let line = options.line;
         let update_snapshots = options.update_snapshots;
         let bootstrap = bootstrap.clone();
         let declared = Arc::clone(declared);
         let asks = Arc::clone(asks);
         thread::spawn(move || {
-            let names: Vec<&str> = declared.declare.iter().map(String::as_str).collect();
-            let source: Vec<&str> = declared.source.iter().map(String::as_str).collect();
-            let ini: Vec<(&str, &str)> = declared
-                .ini
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str()))
-                .collect();
+            let (names, source, ini) = declared_lists(&declared);
             let driver: Vec<(&str, &str)> = asks
                 .driver
                 .iter()
@@ -1533,6 +1563,7 @@ fn start(
                 browsers: asks.browsers.as_ref(),
                 memo: asks.memo.as_path(),
                 selection: asks.selection.as_deref(),
+                line,
             };
             loop {
                 let Some(file) = queue
@@ -1632,6 +1663,8 @@ struct Worker<'a> {
     memo: &'a Path,
     /// Selection criteria JSON.
     selection: Option<&'a str>,
+    /// Run only the test at or above this Markdown line.
+    line: Option<u64>,
 }
 
 /// Runs one file and sends its events as they come, then how it ended.
@@ -1653,6 +1686,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         browsers,
         memo,
         selection,
+        line,
     } = worker;
     let artifact = coverage.map(|dir| coverage::artifact(dir, &file));
     let observed = observe.map(|dir| coverage::artifact(dir, &file));
@@ -1664,6 +1698,8 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         observe: observed.as_deref(),
         memo: Some(memo),
         selection: *selection,
+        list_only: false,
+        line: *line,
         ini: driver,
     };
     let mut command = runner.command(php, root, *bootstrap, declarations, &asked, &file);
@@ -1810,6 +1846,103 @@ fn answer(
         }
         _ => None,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn declared_lists(declared: &Declared) -> (Vec<&str>, Vec<&str>, Vec<(&str, &str)>) {
+    let names = declared.declare.iter().map(String::as_str).collect();
+    let source = declared.source.iter().map(String::as_str).collect();
+    let ini = declared
+        .ini
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    (names, source, ini)
+}
+
+fn list_tests(
+    options: &Options,
+    runner: &Runner,
+    bootstrap: Option<&Path>,
+    declared: &Declared,
+    selection: Option<&str>,
+    files: &[String],
+    kind: ListKind,
+) -> Result<u8, String> {
+    let (names, source, ini) = declared_lists(declared);
+    let excluded: Vec<&str> = options.exclude_filter.iter().map(String::as_str).collect();
+    let mut entries: Vec<Value> = Vec::new();
+    for file in files {
+        let asked = Asked {
+            filter: options.filter.as_deref(),
+            exclude: &excluded,
+            coverage: None,
+            observe: None,
+            memo: None,
+            selection,
+            list_only: true,
+            line: options.line,
+            ini: &[],
+        };
+        let declarations = Declarations {
+            names: &names,
+            source: &source,
+            ini: &ini,
+            browser: declared.browser.as_deref(),
+        };
+        let output = runner
+            .command(
+                &options.php,
+                &options.root,
+                bootstrap,
+                &declarations,
+                &asked,
+                file,
+            )
+            .output()
+            .map_err(|e| format!("{} did not start: {e}", options.php))?;
+        if !output.status.success() {
+            return Err(format!(
+                "listing {file}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let entry: Value =
+                serde_json::from_str(line).map_err(|e| format!("listing {file}: {e}"))?;
+            entries.push(entry);
+        }
+    }
+    match kind {
+        ListKind::Json => {
+            let document = serde_json::json!({"version": 1, "tests": entries});
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&document).map_err(|e| e.to_string())?
+            );
+        }
+        ListKind::Files => {
+            let mut seen = BTreeSet::new();
+            for entry in &entries {
+                if let Some(file) = entry["file"].as_str()
+                    && seen.insert(file.to_owned())
+                {
+                    println!("{file}");
+                }
+            }
+        }
+        ListKind::Tests | ListKind::Ids => {
+            for entry in &entries {
+                if let Some(id) = entry["id"].as_str() {
+                    println!("{id}");
+                }
+            }
+        }
+    }
+    Ok(0)
 }
 
 fn run_start_payload(files: usize, jobs: usize, declared: &Declared) -> Vec<(&'static str, Value)> {
@@ -2008,6 +2141,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         groups: Vec::new(),
         exclude_groups: Vec::new(),
         capabilities: false,
+        list: None,
+        line: None,
     };
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -2101,6 +2236,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 options.coverage = true;
             }
             "--observe-types" => options.observe = true,
+            "--list-tests" => options.list = Some(ListKind::Tests),
+            "--list-test-ids" => options.list = Some(ListKind::Ids),
+            "--list-test-files" => options.list = Some(ListKind::Files),
+            "--list-tests-json" => options.list = Some(ListKind::Json),
             "--tag" => options.tags.push(value("--tag")?),
             "--exclude-tag" => options.exclude_tags.push(value("--exclude-tag")?),
             "--group" => options.groups.push(value("--group")?),
@@ -2170,13 +2309,30 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     None => return Err(format!("no option {flag}\n{USAGE}")),
                 }
             }
-            path => options.paths.push(PathBuf::from(path)),
+            path => {
+                if let Some((base, at)) = path.rsplit_once(':')
+                    && !base.is_empty()
+                    && let Ok(line) = at.parse::<u64>()
+                    && line > 0
+                {
+                    if options.line.is_some() {
+                        return Err(format!("only one path:line can be given\n{USAGE}"));
+                    }
+                    options.line = Some(line);
+                    options.paths.push(PathBuf::from(base));
+                } else {
+                    options.paths.push(PathBuf::from(path));
+                }
+            }
         }
     }
     if options.no_config && options.config.is_some() {
         return Err(format!(
             "--no-config and --config cannot be combined\n{USAGE}"
         ));
+    }
+    if options.line.is_some() && options.paths.len() != 1 {
+        return Err(format!("path:line takes one path\n{USAGE}"));
     }
     options.root =
         paths::canonical(&options.root).map_err(|e| format!("{}: {e}", options.root.display()))?;

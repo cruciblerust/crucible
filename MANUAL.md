@@ -1003,6 +1003,14 @@ together, exclusions always win, and the selection applies per test inside the P
 `--capabilities` prints a versioned JSON document of sides, selection criteria, formats, views,
 outcomes and checks for agents and editors, and exits 0.
 
+Listing options exit 0 and run no checks or tests: `--list-tests`/`--list-test-ids` print one id
+per line, `--list-test-files` the files, and `--list-tests-json` one document
+`{"version":1,"tests":[...]}` with id, file, name, anchor, dataset, declaration line, groups, tags,
+refs and skip reason. Listing happens after `--filter`, `--changed`/`--related`, tags/refs/groups and
+sides. A `path:line` positional argument (for example `tests/Cart.crucible.md:42`) runs only the
+test declared on the last test line at or above that Markdown line, with every dataset row; a line
+above the first test is refused (the file does not run).
+
 ### Coverage and types
 
 `--coverage` records the lines each test runs, one Xdebug or pcov window per test. It writes

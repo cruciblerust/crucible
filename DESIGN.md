@@ -1927,3 +1927,13 @@ workers wait, re-check, and read it. `memo($key, $closure)` exposes it directly,
   analysis. The extension parameters `crucibleCoverage.path` and `crucibleObservedTypes.path`
   default to `auto` (`.crucible.cache` when the project has Crucible files). No package dependency
   is added: the classes ship in the embedded runner and load through the extension's services.
+
+### D-088: test listing and `path:line` selection
+
+The PHP runner takes `CRUCIBLE_LIST_ONLY=1` and, after loading scopes, cells, frontmatter and
+selection criteria (but before hooks or bodies), prints one JSON line per selected test row with
+id, file, name, anchor, dataset, declaration line, groups, tags, refs and skip reason. The CLI's
+`--list-tests`, `--list-test-ids`, `--list-test-files` and `--list-tests-json` run after selection
+and sides, skip checks and workers, and exit 0. `CRUCIBLE_LINE` (from `path:line`) runs only the
+test declared on the last test line at or above that Markdown line; a line above the first test is
+refused and the file does not run.

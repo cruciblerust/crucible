@@ -193,6 +193,12 @@ impl Runner {
         if let Some(selection) = asked.selection {
             command.env("CRUCIBLE_SELECTION", selection);
         }
+        if asked.list_only {
+            command.env("CRUCIBLE_LIST_ONLY", "1");
+        }
+        if let Some(line) = asked.line {
+            command.env("CRUCIBLE_LINE", line.to_string());
+        }
         command
     }
 }
@@ -248,6 +254,10 @@ pub struct Asked<'a> {
     pub memo: Option<&'a Path>,
     /// Selection criteria JSON (`--tag`, `--ref`, `--group`).
     pub selection: Option<&'a str>,
+    /// Emit the selected tests as JSON lines instead of running them.
+    pub list_only: bool,
+    /// Run only the test declared at or above this Markdown line.
+    pub line: Option<u64>,
     /// PHP settings that load the coverage driver, after the declared ones.
     pub ini: &'a [(&'a str, &'a str)],
 }

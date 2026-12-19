@@ -149,6 +149,10 @@ and "Exit codes").
 | `--exclude-ref KEY=VALUE` | Never run tests with that ref; repeatable |
 | `--group NAME` | Run tests in `NAME` (from `->group()` or frontmatter `group`); repeatable (any) |
 | `--exclude-group NAME` | Never run tests in `NAME`; repeatable |
+| `--list-tests` | List the selected tests, one id per line, and exit 0 |
+| `--list-test-ids` | List the selected test ids, one per line, and exit 0 |
+| `--list-test-files` | List the test files holding selected tests, one per line |
+| `--list-tests-json` | List the selected tests as one JSON document (id, file, name, anchor, dataset, line, groups, tags, refs, skipped) |
 | `--capabilities` | Print the machine-readable capability document (JSON) and exit |
 | `--no-gate` | Run the tests even when a gating check (PHPStan by default) fails |
 | `--view NAME` | The live view: `auto` and `map` (the default on a terminal that redraws) draw the run as a map inline, one cell per test, with the running test, elapsed and remaining time and a progress bar, then leave the passed tree and the verdict; `map-fullscreen` draws it on the alternate screen; `plain`, `console` and `console-fullscreen` keep the report alone; any other name runs that declared progress-view plugin |

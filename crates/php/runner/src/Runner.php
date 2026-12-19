@@ -30,13 +30,19 @@ final class Runner
      * @param ?Filter   $filter   the tests to run; the others are left out, counted and not reported
      * @param ?Coverage $coverage the lines each test runs, when the run asked for them
      */
-    /** @param ?array<string, mixed> $selection tag/ref/group criteria from the CLI */
+    /**
+     * @param ?array<string, mixed> $selection tag/ref/group criteria from the CLI
+     * @param bool                  $listOnly  emit the selected tests as JSON lines and run none
+     * @param ?int                  $line      run only the test declared at or above this Markdown line
+     */
     public function __construct(
         private readonly Events $events,
         private readonly string $root,
         private readonly ?Filter $filter = null,
         private readonly ?Coverage $coverage = null,
         private readonly ?array $selection = null,
+        private readonly bool $listOnly = false,
+        private readonly ?int $line = null,
     ) {}
 
     /**
@@ -119,6 +125,15 @@ final class Runner
             return 2;
         }
         $multi = count($cells) > 1;
+        $chosenLine = $this->chosenLine($groups);
+        if ($this->line !== null && $chosenLine === null) {
+            fwrite(STDERR, "crucible runner: line {$this->line} is above the first test in {$file}\n");
+
+            return 2;
+        }
+        if ($this->listOnly) {
+            return $this->listFile($file, $groups, $multi, $chosenLine);
+        }
 
         // A file (or any of its cells) that runs alone says so and waits for
         // crucible's answer, sent once no other file runs.
@@ -243,7 +258,8 @@ final class Runner
             $stepPassed = [];
 
             foreach ($calls as $call) {
-                $selected = $this->selectionMatches($context, $call->groups);
+                $selected = ($this->line === null || $call->line === $chosenLine)
+                    && $this->selectionMatches($context, $call->groups);
                 $after = [];
                 try {
                     $rows  = $this->rows($call, $own);
@@ -700,6 +716,86 @@ final class Runner
         });
 
         return $registry;
+    }
+
+    /**
+     * The test line a `path:line` selection asks for: the last test declared
+     * at or above the given Markdown line, or null when none is.
+     *
+     * @param list<array<string, mixed>> $groups
+     */
+    private function chosenLine(array $groups): ?int
+    {
+        if ($this->line === null) {
+            return null;
+        }
+        $chosen = null;
+        foreach ($groups as $group) {
+            if ($group['error'] !== null) {
+                continue;
+            }
+            foreach ($group['registry']->tests as $call) {
+                if ($call->line !== null && $call->line <= $this->line && ($chosen === null || $call->line > $chosen)) {
+                    $chosen = $call->line;
+                }
+            }
+        }
+
+        return $chosen;
+    }
+
+    /**
+     * Emit the tests a run would select as JSON lines, one per dataset row,
+     * without executing any test body or hook.
+     *
+     * @param list<array<string, mixed>> $groups
+     */
+    private function listFile(string $file, array $groups, bool $multi, ?int $chosenLine): int
+    {
+        foreach ($groups as $group) {
+            if ($group['error'] !== null) {
+                continue;
+            }
+            $context = $group['context'] ?? [];
+            Context::set($context);
+            $anchor = $group['anchor'];
+            $prefix = $file . ($multi ? '#' . $anchor : '') . '::';
+            foreach ($group['registry']->tests as $call) {
+                if (($this->line !== null && $call->line !== $chosenLine)
+                    || !$this->selectionMatches($context, $call->groups)) {
+                    continue;
+                }
+                try {
+                    $rows = $this->rows($call, $group['registry']);
+                } catch (Throwable) {
+                    $rows = ['' => []];
+                }
+                foreach (array_keys($rows) as $key) {
+                    $key = (string) $key;
+                    $id = $prefix . $call->id() . ($key === '' ? '' : '#' . $key);
+                    if ($this->filter !== null && !$this->filter->matches($id)) {
+                        continue;
+                    }
+                    $tags = $context['tags'] ?? [];
+                    $refs = $context['refs'] ?? [];
+                    $entry = [
+                        'id'       => $id,
+                        'file'     => $file,
+                        'name'     => $call->id(),
+                        'anchor'   => $multi ? $anchor : null,
+                        'dataset'  => $key === '' ? null : $key,
+                        'line'     => $call->line,
+                        'groups'   => $call->groups,
+                        'tags'     => is_array($tags) ? array_values($tags) : [$tags],
+                        'refs'     => is_array($refs) ? (object) $refs : (object) [],
+                        'skipped'  => $call->skip,
+                    ];
+                    fwrite(STDOUT, json_encode($entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
+                }
+            }
+        }
+
+        return 0;
     }
 
     /**
