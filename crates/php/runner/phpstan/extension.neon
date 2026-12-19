@@ -1,0 +1,31 @@
+parameters:
+    bootstrapFiles:
+        - bootstrap.php
+    scanFiles:
+        - ../functions.php
+    universalObjectCratesClasses:
+        - Crucible2\Runner\TestCase
+
+services:
+    -
+        class: Crucible2\Runner\PHPStan\AssertStaticMethodTypeSpecifyingExtension
+        tags:
+            - phpstan.typeSpecifier.staticMethodTypeSpecifyingExtension
+    -
+        class: Crucible2\Runner\PHPStan\ExpectationNarrowing
+    -
+        class: Crucible2\Runner\PHPStan\ExpectationChainReturnTypeExtension
+        tags:
+            - phpstan.broker.dynamicMethodReturnTypeExtension
+    -
+        class: Crucible2\Runner\PHPStan\ExpectFunctionReturnTypeExtension
+        tags:
+            - phpstan.broker.dynamicFunctionReturnTypeExtension
+    -
+        class: Crucible2\Runner\PHPStan\ExpectationSubjectTypeSpecifyingExtension
+        tags:
+            - phpstan.typeSpecifier.methodTypeSpecifyingExtension
+    -
+        class: Crucible2\Runner\PHPStan\AssertMethodTypeSpecifyingExtension
+        tags:
+            - phpstan.typeSpecifier.methodTypeSpecifyingExtension

@@ -20,7 +20,120 @@ namespace Crucible2\Runner;
  */
 class TestCase extends PhpUnit\Assert
 {
+    private ?Double\Factory $doubles = null;
+
     final public function __construct(private readonly string $name) {}
+
+    private function doubles(): Double\Factory
+    {
+        return $this->doubles ??= new Double\Factory();
+    }
+
+    /** @param class-string $originalClassName */
+    final protected function createMock(string $originalClassName): object
+    {
+        return $this->doubles()->create($originalClassName);
+    }
+
+    /** @param class-string $originalClassName */
+    final protected function createStub(string $originalClassName): object
+    {
+        return $this->doubles()->create($originalClassName, null, true);
+    }
+
+    /** @param class-string $originalClassName */
+    final protected function createPartialMock(string $originalClassName, array $methods): object
+    {
+        return $this->doubles()->create($originalClassName, array_values($methods));
+    }
+
+    /** @param class-string $originalClassName @param array<string, mixed> $configuration */
+    final protected function createConfiguredMock(string $originalClassName, array $configuration): object
+    {
+        $mock = $this->createMock($originalClassName);
+        foreach ($configuration as $method => $value) {
+            $mock->method((string) $method)->willReturn($value);
+        }
+
+        return $mock;
+    }
+
+    /** @param class-string $originalClassName @param array<string, mixed> $configuration */
+    final protected function createConfiguredStub(string $originalClassName, array $configuration): object
+    {
+        $stub = $this->createStub($originalClassName);
+        foreach ($configuration as $method => $value) {
+            $stub->method((string) $method)->willReturn($value);
+        }
+
+        return $stub;
+    }
+
+    /** @param class-string $className */
+    final protected function getMockBuilder(string $className): Double\MockBuilder
+    {
+        return new Double\MockBuilder($this->doubles(), $className);
+    }
+
+    /** @param class-string $className */
+    final protected function getStubBuilder(string $className): Double\MockBuilder
+    {
+        return $this->getMockBuilder($className);
+    }
+
+    /** @param list<class-string> $interfaces */
+    final protected function createMockForIntersectionOfInterfaces(array $interfaces): object
+    {
+        return $this->doubles()->create($interfaces);
+    }
+
+    /** @param list<class-string> $interfaces */
+    final protected function createStubForIntersectionOfInterfaces(array $interfaces): object
+    {
+        return $this->doubles()->create($interfaces, null, true);
+    }
+
+    final protected function any(): Double\InvocationCount
+    {
+        return Double\InvocationCount::any();
+    }
+
+    final protected function never(): Double\InvocationCount
+    {
+        return Double\InvocationCount::never();
+    }
+
+    final protected function once(): Double\InvocationCount
+    {
+        return Double\InvocationCount::once();
+    }
+
+    final protected function exactly(int $count): Double\InvocationCount
+    {
+        return Double\InvocationCount::exactly($count);
+    }
+
+    final protected function atLeastOnce(): Double\InvocationCount
+    {
+        return Double\InvocationCount::atLeastOnce();
+    }
+
+    final protected function atLeast(int $count): Double\InvocationCount
+    {
+        return Double\InvocationCount::atLeast($count);
+    }
+
+    final protected function atMost(int $count): Double\InvocationCount
+    {
+        return Double\InvocationCount::atMost($count);
+    }
+
+    /** Called by the runner after tearDown; unmet expectations fail the test. */
+    final public function verifyTestDoubles(): void
+    {
+        $this->doubles?->verify();
+        $this->doubles = null;
+    }
 
     /** The test's name, as its id writes it after the file. */
     final public function name(): string

@@ -929,6 +929,36 @@ fails it too.
 `--observe-types` loads the declared source with probes and fails the run on a phpdoc a call
 contradicts, naming the value (D-072).
 
+### Test doubles, assertions, snapshots and static analysis
+
+The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
+
+- **Test doubles**: `$this->createMock()`, `createStub()`, `createPartialMock()`,
+  `createConfiguredMock()`, `getMockBuilder()->onlyMethods(...)->getMock()`,
+  `expects($this->once())->method(...)->with(...)->willReturn(...)`, argument matching and
+  automatic verification after `tearDown()`. Final, readonly classes and enums are refused by name.
+- **Assertions and matchers**: the common PHPUnit `assert*` surface (types, strings, arrays,
+  files and directories, JSON, XML, snapshots, shapes) and Pest-style expectation matchers,
+  including Kaly-style `notTo*` aliases, `value()`, and an external `check()` helper.
+- **Property tests**: `Gen::int()`, `Gen::string()`, `Gen::bool()`, `Gen::float()`,
+  `Gen::array()`, `Gen::oneOf()` and `Gen::of('<PHPStan type>')` feed `property(name, ...$gens,
+  $fn)` (25 draws by default); `table($subject, $rows)` registers one test per row.
+- **Architecture rules**: `toUse`, `toOnlyUse`, `toUseNothing`, `toOnlyBeUsedIn`,
+  `toBeUsedInNothing`, `toUseStrictTypes`, `toBeFinal`, `toBeReadonly`, `toBeAbstract`,
+  `toBeInterfaces`, `toBeClasses`, `toBeTraits`, `toBeEnums`, `toBeIntBackedEnums`,
+  `toBeStringBackedEnums`, `toExtend`, `toImplement`, `toExtendNothing`, `toImplementNothing`,
+  `toUseTrait`, `toHaveSuffix`, `toHaveMethodsDocumented`, `toHavePropertiesDocumented`, with
+  `ignoring()`.
+- **Snapshots**: `expect($value)->toMatchSnapshot()`, `toMatchInlineSnapshot()`,
+  `$this->assertMatchesSnapshot()` and `assertMatchesInlineSnapshot()` share the
+  `__snapshots__/<file>.snap` store shape with the JavaScript side; `--update-snapshots` records
+  or replaces values.
+- **PHPStan**: the runner embeds an extension for `expect()` generics and narrowing
+  (`toBeString()` narrows the subject, `$this->assertIs*` narrows like `if`), `toMatchShape()`
+  and assertion conditions. The declared `phpstan` check includes it automatically; `--phpstan-init`
+  writes `phpstan-crucible.neon` and copies the runner into `.crucible.cache/phpstan-runner/`
+  (run PHPStan with `--autoload-file=.crucible.cache/phpstan-runner/phpstan/autoload.php`).
+
 ### Checks, browser and JavaScript
 
 The checks a run declares (`command`, `phpstan`, `phpcpd`) run at once before its tests, and one
@@ -1082,6 +1112,9 @@ Not yet:
 - the Laravel for Rust adapter;
 - test-level impact selection on the Rust side (a change selects packages; the selectors of
   section 4 select tests); the PHP side selects test files by its class graph (section 9);
+- PHP's bundled PHPStan extension covers the assertion and expectation narrowing surface; the
+  dataset/table closure typing and Pest `$this` hook-property extensions of PHP Crucible are not
+  ported yet, and `mutate` is a small comparison-operator mutation proof over covered lines.
 - the built-in JavaScript runner's Vitest API is `describe`, `test`/`it`, hooks,
   `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` and
   fake timers (`vi.useFakeTimers` with advance/run and `vi.setSystemTime`), `expect.extend`,

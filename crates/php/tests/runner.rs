@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crucible_events::Frame;
 use crucible_php::{Asked, Declarations, Runner, discover};
@@ -76,6 +77,206 @@ fn left_out(frames: &[Frame]) -> u64 {
     finish.payload["left_out"]
         .as_u64()
         .expect("left_out is a count")
+}
+
+fn outcomes(root: &Path, file: &str) -> BTreeMap<String, String> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let name = format!("temp-suite-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let output = output(&name, root, &[], &[], file);
+    let frames = frames(&output);
+    finished(&frames, file, "outcome")
+        .into_iter()
+        .map(|(id, outcome)| (id.to_owned(), outcome.to_owned()))
+        .collect()
+}
+
+#[test]
+fn phpunit_style_doubles_configure_and_verify() {
+    let root = scratch("doubles");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(
+        root.join("tests/Doubles.crucible.md"),
+        r#"# Doubles
+
+```php
+interface Gateway
+{
+    public function charge(int $amount): bool;
+}
+
+it('configures a mock', function (): void {
+    $mock = $this->createMock(Gateway::class);
+    $mock->expects($this->once())->method('charge')->with(50)->willReturn(true);
+    expect($mock->charge(50))->toBeTrue();
+});
+
+it('configures a stub', function (): void {
+    $stub = $this->createStub(Gateway::class);
+    $stub->method('charge')->willReturn(true);
+    expect($stub->charge(1))->toBeTrue();
+});
+
+it('fails an unmet expectation', function (): void {
+    $mock = $this->createMock(Gateway::class);
+    $mock->expects($this->once())->method('charge')->willReturn(true);
+    expect(1)->toBe(1);
+});
+
+it('fails a wrong argument', function (): void {
+    $mock = $this->createMock(Gateway::class);
+    $mock->expects($this->once())->method('charge')->with(50)->willReturn(true);
+    expect($mock->charge(10))->toBeFalse();
+});
+```
+"#,
+    )
+    .unwrap();
+    let outcomes = outcomes(&root, "tests/Doubles.crucible.md");
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        outcomes.get("it configures a mock").map(String::as_str),
+        Some("pass")
+    );
+    assert_eq!(
+        outcomes.get("it configures a stub").map(String::as_str),
+        Some("pass")
+    );
+    assert_eq!(
+        outcomes
+            .get("it fails an unmet expectation")
+            .map(String::as_str),
+        Some("fail")
+    );
+    assert_eq!(
+        outcomes
+            .get("it fails a wrong argument")
+            .map(String::as_str),
+        Some("fail")
+    );
+}
+
+#[test]
+fn more_assertions_matchers_and_snapshots_work() {
+    let root = scratch("more-assertions");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(
+        root.join("tests/More.crucible.md"),
+        r#"# More
+
+```php
+it('asserts broadly', function (): void {
+    $this->assertIsString('abc');
+    $this->assertIsNotInt('abc');
+    $this->assertStringStartsWith('a', 'abc');
+    $this->assertStringEndsWith('c', 'abc');
+    $this->assertMatchesRegularExpression('/^a.c$/', 'abc');
+    $this->assertContainsOnlyString(['a', 'b']);
+    $this->assertJson('{"a":1}');
+    $this->assertJsonStringEqualsJsonString('{"a":1}', '{"a":1}');
+    $this->assertXmlStringEqualsXmlString('<a><b>1</b></a>', '<a><b>1</b></a>');
+    $this->assertContainsEquals(['a' => 1], [['a' => '1']]);
+    $this->assertObjectHasProperty('x', (object) ['x' => 1]);
+});
+
+it('matches broadly', function (): void {
+    expect(true)->toBeBool()->toBeTruthy();
+    expect([1, 2])->toBeList()->toHaveLength(2)->toContainEqual(2);
+    expect('abc')->toBeLowercase()->toBeAlpha();
+    expect('a@example.com')->toBeEmail();
+    expect('https://example.com')->toBeUrl();
+    expect(123)->toBeBetween(100, 200);
+    expect(['a' => 1])->toHaveKeys(['a'])->toHaveKey('a');
+});
+
+it('snapshots values', function (): void {
+    expect(['a' => 1])->toMatchSnapshot('object');
+    expect('inline')->toMatchInlineSnapshot('inline');
+    $this->assertMatchesSnapshot('asserted', 'asserted');
+});
+```
+"#,
+    )
+    .unwrap();
+    let first = outcomes(&root, "tests/More.crucible.md");
+    let second = outcomes(&root, "tests/More.crucible.md");
+    assert!(
+        root.join("tests/__snapshots__/More.crucible.md.snap")
+            .is_file()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    for run in [first, second] {
+        assert_eq!(
+            run.get("it asserts broadly").map(String::as_str),
+            Some("pass")
+        );
+        assert_eq!(
+            run.get("it matches broadly").map(String::as_str),
+            Some("pass")
+        );
+        assert_eq!(
+            run.get("it snapshots values").map(String::as_str),
+            Some("pass")
+        );
+    }
+}
+
+#[test]
+fn property_tests_and_the_expanded_arch_rules_work() {
+    let root = scratch("property-arch");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("src/FinalThing.php"),
+        "<?php\ndeclare(strict_types=1);\nnamespace App;\nfinal class FinalThing {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/Prop.crucible.md"),
+        r#"# Property and arch
+
+```php
+property('adds positive numbers', Gen::int(1, 5), Gen::int(1, 5), function (int $a, int $b): void {
+    expect($a + $b)->toBeGreaterThan(1);
+});
+
+arch('the source is final and strict')->expect('App')->toBeFinal()->toUseStrictTypes();
+
+arch('the source has the class suffix')->expect('App')->toHaveSuffix('Thing');
+```
+"#,
+    )
+    .unwrap();
+    let output = output(
+        "property-arch-runner",
+        &root,
+        &[],
+        &["src"],
+        "tests/Prop.crucible.md",
+    );
+    let outcomes = finished(&frames(&output), "tests/Prop.crucible.md", "outcome")
+        .into_iter()
+        .map(|(id, outcome)| (id.to_owned(), outcome.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        outcomes.get("adds positive numbers").map(String::as_str),
+        Some("pass"),
+        "out: {}\nerr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        outcomes
+            .get("the source is final and strict")
+            .map(String::as_str),
+        Some("pass")
+    );
+    assert_eq!(
+        outcomes
+            .get("the source has the class suffix")
+            .map(String::as_str),
+        Some("pass")
+    );
 }
 
 #[test]
@@ -418,7 +619,7 @@ fn an_arch_rule_names_each_class_that_breaks_it() {
     );
     assert_eq!(
         "Expected Fixture\\Modules to use strict types.\n\
-         Fixture\\Modules\\Chat\\Handlers\\Send does not (src/Modules/Chat/Handlers/Send.php)",
+         Fixture\\Modules\\Chat\\Handlers\\Send does not declare strict types",
         messages["every module declares strict types"]
     );
     messages_hold(
@@ -426,7 +627,7 @@ fn an_arch_rule_names_each_class_that_breaks_it() {
         &[
             (
                 "every handler is final",
-                "Expected Fixture\\Modules\\*\\Handlers\\* to be final.\nFixture\\Modules\\Chat\\Handlers\\Send is not",
+                "Expected Fixture\\Modules\\*\\Handlers\\* to be final.\nFixture\\Modules\\Chat\\Handlers\\Send is not final",
             ),
             (
                 "a rule about no class",
@@ -440,7 +641,7 @@ fn an_arch_rule_names_each_class_that_breaks_it() {
     );
     let unjudged = &messages["a rule crucible does not judge"];
     assert!(
-        unjudged.contains("crucible does not judge toHaveSuffix yet: it judges toOnlyBeUsedIn, toUseStrictTypes and toBeFinal."),
+        unjudged.contains("crucible does not judge toHaveMagic yet."),
         "{unjudged}"
     );
 }

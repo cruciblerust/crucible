@@ -6,6 +6,7 @@ declare(strict_types=1);
 // file's code expects it. Each function hands its call to the file being read.
 
 use Crucible2\Runner\ArchCall;
+use Crucible2\Runner\Gen;
 use Crucible2\Runner\Expectation;
 use Crucible2\Runner\Registry;
 use Crucible2\Runner\Running;
@@ -93,4 +94,60 @@ function dataset(string $name, iterable|Closure $rows): void
 function expect(mixed $value = null, string $message = ''): Expectation
 {
     return new Expectation($value, message: $message);
+}
+
+/**
+ * A property test: draw each generator (or callable) argument a number of
+ * times and run the last closure with them. A failure names the drawn values.
+ */
+function property(string $description, mixed ...$arguments): TestCall
+{
+    $call = Registry::current()->test($description, null);
+    $call->body = function () use ($arguments): mixed {
+        $fn = array_pop($arguments);
+        if (!$fn instanceof Closure) {
+            throw new Error('property() takes generators and a final closure');
+        }
+        for ($round = 0; $round < 25; $round++) {
+            $values = [];
+            foreach ($arguments as $gen) {
+                $values[] = $gen instanceof Gen ? $gen->draw() : ($gen instanceof Closure ? $gen() : $gen);
+            }
+            try {
+                Closure::bind($fn, $this, $this::class)(...$values);
+            } catch (\Throwable $e) {
+                throw new \Crucible2\Runner\AssertionFailed(
+                    "Property failed on round " . ($round + 1) . " with " . \Crucible2\Runner\Export::value($values) . ": " . $e->getMessage(),
+                );
+            }
+        }
+        return null;
+    };
+
+    return $call;
+}
+
+/** Run `$subject` once for each row of `$rows` as separate tests. */
+function table(callable $subject, iterable $rows): void
+{
+    $index = 0;
+    foreach ($rows as $key => $row) {
+        $args = is_array($row) ? $row : [$row];
+        $name = is_int($key) ? (string) $index : (string) $key;
+        Registry::current()->test($name, static fn (): mixed => $subject(...$args));
+        $index++;
+    }
+}
+
+if (!class_exists('Gen', false)) {
+    class_alias(\Crucible2\Runner\Gen::class, 'Gen');
+}
+
+/** A standalone boolean assertion, as Kaly Tests names it. */
+function check(bool $condition, string $message = ''): void
+{
+    if (!$condition) {
+        throw new \Crucible2\Runner\AssertionFailed($message === '' ? 'The check did not hold.' : $message);
+    }
+    \Crucible2\Runner\Assertions::$count++;
 }

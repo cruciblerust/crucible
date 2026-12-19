@@ -47,6 +47,15 @@ Changed:
 - Cross-repo conformance: vapor-chamber's CI job `crucible-worker` builds `cargo-crucible` and
   runs its vc-test worker through a fixture with `--coverage` and `--related`; Crucible's tests
   cover both runner choices and concurrent PHP/JavaScript workers.
+- PHP parity (D-083): PHPUnit-style test doubles with expectation verification; a broad
+  PHPUnit/Pest assertion and matcher surface; shared-format file/inline snapshots with
+  `--update-snapshots`; `Gen::of()`/`property()`/`table()`; the full Pest architecture-rule
+  vocabulary with `ignoring()`; an embedded PHPStan extension (expectation generics/subject
+  narrowing, assertion conditions, shape narrowing) automatically used by the `phpstan` check
+  and installable with `--phpstan-init`; and PHP CLI additions (`--parallel`, `--shard`,
+  `--dirty`, `--exclude-filter`, `--run-test-id`, `--test-id-filter-file`, `--test-files-file`,
+  `--watch`, plus `extensions`, `migrate-config`, `mutation-index`, `mutate` and the mild
+  lekoala/kaly-tests harvest of `notTo*`/`value()`/`check()`).
 
 ## v1.1.0 — 2026-12-18
 

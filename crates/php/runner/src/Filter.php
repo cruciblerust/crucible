@@ -14,19 +14,33 @@ final class Filter
 {
     private readonly string $pattern;
 
-    public function __construct(string $filter)
-    {
-        if (@preg_match($filter, '') !== false) {
-            $this->pattern = $filter;
+    /** @var list<string> */
+    private readonly array $excludes;
 
-            return;
-        }
-        $parts         = array_map(static fn (string $part): string => preg_quote($part, '/'), explode('*', $filter));
-        $this->pattern = '/' . implode('.*', $parts) . '/i';
+    /** @param list<string> $excludes patterns that must not match */
+    public function __construct(string $filter, array $excludes = [])
+    {
+        $compile = static function (string $text): string {
+            if (@preg_match($text, '') !== false) {
+                return $text;
+            }
+            $parts = array_map(static fn (string $part): string => preg_quote($part, '/'), explode('*', $text));
+            return '/' . implode('.*', $parts) . '/i';
+        };
+        $this->pattern = $compile($filter);
+        $this->excludes = array_map($compile, $excludes);
     }
 
     public function matches(string $id): bool
     {
-        return preg_match($this->pattern, $id) === 1;
+        if (preg_match($this->pattern, $id) !== 1) {
+            return false;
+        }
+        foreach ($this->excludes as $exclude) {
+            if (preg_match($exclude, $id) === 1) {
+                return false;
+            }
+        }
+        return true;
     }
 }

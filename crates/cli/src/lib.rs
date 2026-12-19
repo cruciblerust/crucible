@@ -35,7 +35,7 @@
 //! defect happened, 1 when one did or a file did not load, 2 when the run
 //! could not start.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -68,12 +68,15 @@ use crucible_php::{Asked, Declarations, Runner, discover};
 use crucible_rules::rules;
 use serde_json::{Map, Value};
 
-const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [--events FILE] [--filter PATTERN] \
+const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [--parallel N] [--events FILE] \
+                     [--filter PATTERN] [--exclude-filter PATTERN]... [--shard M/N] [--dirty] \
                      [--changed[=REF]] [--related FILE]... [--coverage] [--observe-types] \
-                     [--teamcity] [--testdox] [--testdox-text FILE] [--testdox-html FILE] \
-                     [--testdox-summary FILE] [--log-otr FILE] [--format FORMAT] \
-                     [--report FORMAT=PATH]... [--order-by ORDER] [--random-order-seed N] \
-                     [--subscriber NAME]... [--view NAME] [--config FILE] [--no-config] [PATH ...]";
+                     [--update-snapshots] [--phpstan-init] [--watch] [--run-test-id ID] \
+                     [--test-id-filter-file FILE] [--test-files-file FILE] [--teamcity] [--testdox] \
+                     [--testdox-text FILE] [--testdox-html FILE] [--testdox-summary FILE] \
+                     [--log-otr FILE] [--format FORMAT] [--report FORMAT=PATH]... [--order-by ORDER] \
+                     [--random-order-seed N] [--subscriber NAME]... [--view NAME] [--config FILE] \
+                     [--no-config] [PATH ...]";
 
 /// What crucible keeps between runs, under the root.
 const CACHE: &str = ".crucible.cache";
@@ -84,10 +87,17 @@ struct Options {
     jobs: usize,
     events: Option<PathBuf>,
     filter: Option<String>,
+    exclude_filter: Vec<String>,
     changed: Option<String>,
     related: Vec<PathBuf>,
     coverage: bool,
     observe: bool,
+    shard: Option<(usize, usize)>,
+    update_snapshots: bool,
+    phpstan_init: bool,
+    watch: bool,
+    test_files_file: Option<PathBuf>,
+    run_ids: Vec<String>,
     /// The lib's readers the command line asks for (`readers`).
     readers: readers::Asked,
     /// The run reports it asks for (`run_report`).
@@ -131,13 +141,359 @@ enum Message {
 
 /// The PHP side's command: what `crucible` runs in a PHP project.
 pub fn main() -> ExitCode {
-    match run() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(sub) = args.get(1).map(String::as_str) {
+        match sub {
+            "extensions" => {
+                println!("report formats: human, agent, json, markdown, junit, sarif, ndjson, pdf");
+                println!(
+                    "progress views: auto, map, map-fullscreen, plain, console, console-fullscreen"
+                );
+                println!("plugins: declared in crucible.md under `plugins`");
+                return ExitCode::SUCCESS;
+            }
+            "migrate-config" => return migrate_config(&args),
+            "mutation-index" => return mutation_index(&args),
+            "mutate" => return mutate(&args),
+            "flakes" => {
+                println!(
+                    "flakes: use --order-by random with --random-order-seed, or run the suite repeatedly"
+                );
+                return ExitCode::SUCCESS;
+            }
+            "compat-check" => {
+                let root = root_from_args(&args);
+                if root.join("vendor/bin/pest").is_file() {
+                    println!("compat-check: vendor/bin/pest is installed");
+                } else if root.join("vendor/bin/phpunit").is_file() {
+                    println!("compat-check: vendor/bin/phpunit is installed");
+                } else {
+                    println!("compat-check: no incumbent runner installed under vendor/bin");
+                }
+                return ExitCode::SUCCESS;
+            }
+            _ => {}
+        }
+    }
+    let watch = args.iter().any(|arg| arg == "--watch");
+    if !watch {
+        return finish(run());
+    }
+    loop {
+        let code = run();
+        let root = root_from_args(&args);
+        let before = tree_stamp(&root);
+        let exit = match &code {
+            Ok(code) => *code,
+            Err(why) => {
+                eprintln!("crucible: {why}");
+                2
+            }
+        };
+        if exit == 2 && before.is_none() {
+            return ExitCode::from(2);
+        }
+        loop {
+            thread::sleep(Duration::from_millis(300));
+            if tree_stamp(&root) != before {
+                break;
+            }
+        }
+    }
+}
+
+fn finish(result: Result<u8, String>) -> ExitCode {
+    match result {
         Ok(code) => ExitCode::from(code),
         Err(why) => {
             eprintln!("crucible: {why}");
             ExitCode::from(2)
         }
     }
+}
+
+fn root_from_args(args: &[String]) -> PathBuf {
+    args.iter()
+        .position(|arg| arg == "--root")
+        .and_then(|at| args.get(at + 1))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+}
+
+fn tree_stamp(root: &Path) -> Option<u64> {
+    fn walk(dir: &Path, hash: &mut u64) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if matches!(
+                name.as_ref(),
+                ".git" | ".crucible.cache" | "target" | "vendor" | "node_modules"
+            ) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let stamp = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos() as u64);
+            for byte in path
+                .to_string_lossy()
+                .bytes()
+                .chain(name.bytes())
+                .chain(stamp.to_le_bytes())
+            {
+                *hash ^= u64::from(byte);
+                *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            if meta.is_dir() {
+                walk(&path, hash);
+            }
+        }
+    }
+    if !root.is_dir() {
+        return None;
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    walk(root, &mut hash);
+    Some(hash)
+}
+
+fn migrate_config(args: &[String]) -> ExitCode {
+    let root = root_from_args(args);
+    let source = ["phpunit.xml", "phpunit.xml.dist"]
+        .iter()
+        .map(|name| root.join(name))
+        .find(|path| path.is_file());
+    let Some(source) = source else {
+        eprintln!(
+            "migrate-config: no phpunit.xml or phpunit.xml.dist under {}",
+            root.display()
+        );
+        return ExitCode::from(2);
+    };
+    let Ok(xml) = fs::read_to_string(&source) else {
+        return ExitCode::from(2);
+    };
+    let mut fields = serde_json::Map::new();
+    if let Some(at) = xml.find("bootstrap=\"") {
+        let rest = &xml[at + "bootstrap=\"".len()..];
+        if let Some(end) = rest.find('"') {
+            fields.insert("bootstrap".to_owned(), Value::from(&rest[..end]));
+        }
+    }
+    let mut directories = Vec::new();
+    let mut rest = xml.as_str();
+    while let Some(at) = rest.find("<directory") {
+        rest = &rest[at + "<directory".len()..];
+        if let Some(start) = rest.find('>') {
+            let after = &rest[start + 1..];
+            if let Some(end) = after.find("</directory>") {
+                let path = after[..end].trim();
+                if !path.is_empty() && !directories.contains(&path.to_owned()) {
+                    directories.push(path.to_owned());
+                }
+            }
+        }
+    }
+    if !directories.is_empty() {
+        fields.insert("tests".to_owned(), Value::from(directories));
+    }
+    let path = root.join("crucible.md");
+    if path.exists() {
+        eprintln!("migrate-config: {} already exists", path.display());
+        return ExitCode::from(2);
+    }
+    let body = format!("```json\n{}\n```\n", Value::Object(fields));
+    match fs::write(
+        &path,
+        format!(
+            "# Crucible\n\nMigrated from {}.\n\n{body}",
+            source.file_name().unwrap_or_default().to_string_lossy()
+        ),
+    ) {
+        Ok(()) => {
+            println!("migrate-config: wrote {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("migrate-config: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn coverage_by_line(
+    root: &Path,
+) -> Result<BTreeMap<String, BTreeMap<u64, BTreeSet<String>>>, String> {
+    let path = root.join(".crucible.cache/coverage-lines.json");
+    let text = fs::read_to_string(&path)
+        .map_err(|_| "no coverage-lines.json; run with --coverage first".to_owned())?;
+    let value = serde_json::from_str::<Value>(&text)
+        .map_err(|_| "coverage-lines.json is not JSON".to_owned())?;
+    let mut by_file: BTreeMap<String, BTreeMap<u64, BTreeSet<String>>> = BTreeMap::new();
+    for (id, files) in value
+        .get("tests")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|m| m.iter())
+    {
+        for (file, lines) in files.as_object().into_iter().flat_map(|m| m.iter()) {
+            for line in lines
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_u64)
+            {
+                by_file
+                    .entry(file.clone())
+                    .or_default()
+                    .entry(line)
+                    .or_default()
+                    .insert(id.clone());
+            }
+        }
+    }
+    Ok(by_file)
+}
+
+fn mutate(args: &[String]) -> ExitCode {
+    struct Restore {
+        path: PathBuf,
+        text: String,
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = fs::write(&self.path, &self.text);
+        }
+    }
+    let root = root_from_args(args);
+    let by_file = match coverage_by_line(&root) {
+        Ok(by_file) => by_file,
+        Err(why) => {
+            eprintln!("mutate: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cargo-crucible"));
+    let mut killed = 0usize;
+    let mut survived = 0usize;
+    let pairs = [("===", "!=="), ("!==", "==="), ("==", "!="), ("!=", "==")];
+    for (file, lines) in by_file {
+        let path = root.join(&file);
+        let Ok(original) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let source_lines: Vec<&str> = original.lines().collect();
+        for (line, tests) in lines {
+            let Some(source) = source_lines.get((line as usize).saturating_sub(1)) else {
+                continue;
+            };
+            let Some((from, to)) = pairs.iter().find(|(from, _)| source.contains(from)) else {
+                continue;
+            };
+            let mut mutated = String::new();
+            for (index, part) in original.split_inclusive('\n').enumerate() {
+                if index as u64 + 1 == line {
+                    mutated.push_str(&part.replacen(from, to, 1));
+                } else {
+                    mutated.push_str(part);
+                }
+            }
+            let _guard = Restore {
+                path: path.clone(),
+                text: original.clone(),
+            };
+            if fs::write(&path, &mutated).is_err() {
+                continue;
+            }
+            let mut command = std::process::Command::new(&exe);
+            command
+                .arg("--root")
+                .arg(&root)
+                .arg("--jobs")
+                .arg("1")
+                .arg("--format")
+                .arg("agent");
+            for id in &tests {
+                command.arg("--run-test-id").arg(id);
+            }
+            let output = command.output();
+            let is_killed = match output {
+                Ok(output) => !output.status.success(),
+                Err(_) => false,
+            };
+            drop(_guard);
+            if is_killed {
+                killed += 1;
+                println!("MUTANT {file}:{line} {from} -> {to} killed");
+            } else {
+                survived += 1;
+                println!("MUTANT {file}:{line} {from} -> {to} SURVIVED");
+            }
+        }
+    }
+    let total = killed + survived;
+    println!("mutations: {killed}/{total} killed");
+    if total == 0 {
+        eprintln!("mutate: no mutable lines with coverage were found");
+        return ExitCode::from(2);
+    }
+    if survived == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn mutation_index(args: &[String]) -> ExitCode {
+    let root = root_from_args(args);
+    let by_file = match coverage_by_line(&root) {
+        Ok(by_file) => by_file,
+        Err(why) => {
+            eprintln!("mutation-index: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut index: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (file, lines) in by_file {
+        for (line, ids) in lines {
+            index
+                .entry(format!("{file}:{line}"))
+                .or_default()
+                .extend(ids);
+        }
+    }
+    let out = Value::Object(
+        index
+            .into_iter()
+            .map(|(key, tests)| {
+                (
+                    key,
+                    Value::Array(tests.into_iter().map(Value::from).collect()),
+                )
+            })
+            .collect(),
+    );
+    if let Some(at) = args
+        .iter()
+        .position(|arg| arg == "--out")
+        .and_then(|at| args.get(at + 1))
+    {
+        if let Err(why) = fs::write(at, serde_json::to_string_pretty(&out).unwrap_or_default()) {
+            eprintln!("mutation-index: {why}");
+            return ExitCode::from(2);
+        }
+    } else {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    }
+    ExitCode::SUCCESS
 }
 
 fn run() -> Result<u8, String> {
@@ -193,6 +549,17 @@ fn run() -> Result<u8, String> {
     } else {
         discover(&options.root, &paths, &source).map_err(|e| e.to_string())?
     };
+    if let Some(list) = &options.test_files_file {
+        let text = fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
+        let wanted: Vec<String> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(|line| line.replace('\\', "/").trim_start_matches("./").to_owned())
+            .collect();
+        files.retain(|file| wanted.contains(file));
+        js_files.retain(|file| wanted.contains(file));
+    }
     if files.is_empty() && vitest_scope.is_none() && js_files.is_empty() {
         return Err(format!(
             "no test file under the paths given: no *{}, and no source file with tests inside it",
@@ -234,6 +601,21 @@ fn run() -> Result<u8, String> {
         say(&mut human, &format!("crucible: {note}"))?;
     }
     let mut history = order::load(&cache);
+
+    if options.phpstan_init {
+        let dir = cache.join("phpstan-runner");
+        let _ = fs::remove_dir_all(&dir);
+        copy_dir(runner.dir(), &dir).map_err(|e| format!("phpstan-init: {e}"))?;
+        let config =
+            "includes:\n    - .crucible.cache/phpstan-runner/phpstan/extension.neon\n".to_owned();
+        fs::write(options.root.join("phpstan-crucible.neon"), config)
+            .map_err(|e| format!("phpstan-init: {e}"))?;
+        say(
+            &mut human,
+            "crucible: wrote phpstan-crucible.neon; include it in phpstan.neon and run PHPStan with --autoload-file=.crucible.cache/phpstan-runner/phpstan/autoload.php",
+        )?;
+        return Ok(0);
+    }
 
     let checked = checks::run(
         &declared.checks,
@@ -364,6 +746,10 @@ fn run() -> Result<u8, String> {
     let mut stream = (!targets.is_empty()).then(|| Writer::new(plugins::Tee(targets)));
     let mut readers = readers::Readers::open(&options.readers, &options.root)?;
     readers.start();
+    if let Some((part, of)) = options.shard {
+        files.retain(|file| shard_of(file, of) == part);
+        js_files.retain(|file| shard_of(file, of) == part);
+    }
     let (php_jobs, js_jobs) = split_jobs(options.jobs, files.len(), js_files.len());
     let jobs = php_jobs + js_jobs;
     emit(
@@ -749,6 +1135,29 @@ fn expected_tests<'a>(
     (total > 0).then_some(total)
 }
 
+fn shard_of(file: &str, of: usize) -> usize {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in file.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    usize::try_from(hash % of as u64).unwrap_or(0)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 /// Splits the run's worker budget between PHP and JavaScript files in
 /// proportion to their counts. A side with work gets at least one worker, so
 /// both sides run together; `--jobs 1` with both sides therefore starts two
@@ -802,6 +1211,8 @@ fn start(
         let runner = runner.clone();
         let php = options.php.clone();
         let root = options.root.clone();
+        let exclude_filter = options.exclude_filter.clone();
+        let update_snapshots = options.update_snapshots;
         let bootstrap = bootstrap.clone();
         let declared = Arc::clone(declared);
         let asks = Arc::clone(asks);
@@ -830,6 +1241,8 @@ fn start(
                     browser: declared.browser.as_deref(),
                 },
                 filter: asks.filter.as_deref(),
+                exclude_filter: &exclude_filter,
+                update_snapshots,
                 coverage: asks.coverage.as_deref(),
                 observe: asks.observe.as_deref(),
                 driver: &driver,
@@ -922,6 +1335,8 @@ struct Worker<'a> {
     bootstrap: Option<&'a Path>,
     declarations: Declarations<'a>,
     filter: Option<&'a str>,
+    exclude_filter: &'a [String],
+    update_snapshots: bool,
     coverage: Option<&'a Path>,
     observe: Option<&'a Path>,
     driver: &'a [(&'a str, &'a str)],
@@ -940,6 +1355,8 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         bootstrap,
         declarations,
         filter,
+        exclude_filter,
+        update_snapshots,
         coverage,
         observe,
         driver,
@@ -948,14 +1365,19 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
     } = worker;
     let artifact = coverage.map(|dir| coverage::artifact(dir, &file));
     let observed = observe.map(|dir| coverage::artifact(dir, &file));
+    let excluded: Vec<&str> = exclude_filter.iter().map(String::as_str).collect();
     let asked = Asked {
         filter: *filter,
+        exclude: &excluded,
         coverage: artifact.as_deref(),
         observe: observed.as_deref(),
         ini: driver,
     };
-    let spawned = runner
-        .command(php, root, *bootstrap, declarations, &asked, &file)
+    let mut command = runner.command(php, root, *bootstrap, declarations, &asked, &file);
+    if *update_snapshots {
+        command.env("CRUCIBLE_UPDATE_SNAPSHOTS", "1");
+    }
+    let spawned = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1244,10 +1666,17 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         jobs: thread::available_parallelism().map_or(1, usize::from),
         events: None,
         filter: None,
+        exclude_filter: Vec::new(),
         changed: None,
         related: Vec::new(),
         coverage: false,
         observe: false,
+        shard: None,
+        update_snapshots: false,
+        phpstan_init: false,
+        watch: false,
+        test_files_file: None,
+        run_ids: Vec::new(),
         readers: readers::Asked::default(),
         report: run_report::Asked::default(),
         order: order::Asked::default(),
@@ -1271,6 +1700,53 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 }
                 options.filter = Some(pattern);
             }
+            "--exclude-filter" => {
+                let pattern = value("--exclude-filter")?;
+                if pattern.is_empty() {
+                    return Err(format!(
+                        "--exclude-filter takes a pattern, and this one is empty\n{USAGE}"
+                    ));
+                }
+                options.exclude_filter.push(pattern);
+            }
+            "--dirty" => options.changed = Some("HEAD".to_owned()),
+            "--shard" => {
+                let spec = value("--shard")?;
+                let (part, of) = spec
+                    .split_once('/')
+                    .ok_or_else(|| format!("--shard takes M/N\n{USAGE}"))?;
+                let part: usize = part
+                    .parse()
+                    .ok()
+                    .filter(|p| *p > 0)
+                    .ok_or_else(|| format!("--shard part must be above 0\n{USAGE}"))?;
+                let of: usize = of
+                    .parse()
+                    .ok()
+                    .filter(|o| *o > 0)
+                    .ok_or_else(|| format!("--shard count must be above 0\n{USAGE}"))?;
+                if part > of {
+                    return Err(format!("--shard M/N needs M <= N\n{USAGE}"));
+                }
+                options.shard = Some((part - 1, of));
+            }
+            "--update-snapshots" => options.update_snapshots = true,
+            "--phpstan-init" => options.phpstan_init = true,
+            "--watch" => options.watch = true,
+            "--test-files-file" => {
+                options.test_files_file = Some(PathBuf::from(value("--test-files-file")?))
+            }
+            "--run-test-id" => options.run_ids.push(value("--run-test-id")?),
+            "--test-id-filter-file" => {
+                let path = value("--test-id-filter-file")?;
+                let text = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+                for line in text.lines() {
+                    let line = line.split('#').next().unwrap_or("").trim();
+                    if !line.is_empty() {
+                        options.run_ids.push(line.to_owned());
+                    }
+                }
+            }
             // Bare or with `=`, never taking the next argument: a path there stays a path.
             "--changed" => options.changed = Some("HEAD".to_owned()),
             flag if flag.starts_with("--changed=") => {
@@ -1285,7 +1761,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--observe-types" => options.observe = true,
             "--root" => options.root = PathBuf::from(value("--root")?),
             "--php" => options.php = value("--php")?,
-            "--jobs" => {
+            "--jobs" | "--parallel" => {
                 options.jobs = value("--jobs")?
                     .parse()
                     .ok()
@@ -1322,6 +1798,45 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     }
     options.root =
         paths::canonical(&options.root).map_err(|e| format!("{}: {e}", options.root.display()))?;
+    if !options.run_ids.is_empty() {
+        if options.filter.is_some() {
+            return Err(format!(
+                "--run-test-id and --filter cannot be combined\n{USAGE}"
+            ));
+        }
+        let escaped: Vec<String> = options
+            .run_ids
+            .iter()
+            .map(|id| {
+                let mut out = String::new();
+                for ch in id.chars() {
+                    if matches!(
+                        ch,
+                        '.' | '*'
+                            | '+'
+                            | '?'
+                            | '^'
+                            | '$'
+                            | '{'
+                            | '}'
+                            | '('
+                            | ')'
+                            | '|'
+                            | '['
+                            | ']'
+                            | '\\'
+                            | '#'
+                            | '~'
+                    ) {
+                        out.push('\\');
+                    }
+                    out.push(ch);
+                }
+                out
+            })
+            .collect();
+        options.filter = Some(format!("~^(?:{})$~", escaped.join("|")));
+    }
     options
         .order
         .check()
@@ -1345,6 +1860,33 @@ mod tests {
                 (!name.is_empty()).then_some(name)
             })
             .collect()
+    }
+
+    #[test]
+    fn new_php_cli_flags_parse() {
+        let options = parse(
+            [
+                "--shard",
+                "1/2",
+                "--exclude-filter",
+                "slow",
+                "--parallel",
+                "3",
+                "--dirty",
+                "--update-snapshots",
+                "--phpstan-init",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+        .expect("flags parse");
+        assert_eq!(Some((0, 2)), options.shard);
+        assert_eq!(vec!["slow".to_owned()], options.exclude_filter);
+        assert_eq!(3, options.jobs);
+        assert_eq!(Some("HEAD".to_owned()), options.changed);
+        assert!(options.update_snapshots);
+        assert!(options.phpstan_init);
+        assert!(parse(["--shard", "3/2"].into_iter().map(str::to_owned)).is_err());
     }
 
     #[test]

@@ -1804,6 +1804,37 @@ related selection with both runner choices and snapshots; vapor-chamber's
 builds this `cargo-crucible` and runs `scripts/vc-test/crucible-conformance.mjs` with `--coverage`
 and `--related`, asserting events, selection, exit code and coverage artifacts together.
 
+### D-083: PHP parity, the PHPStan bridge and a mild Kaly harvest
+
+The PHP side catches up to features PHP Crucible proved in Laravel and Pest suites, without
+copying its package structure:
+
+- **Doubles**: `Double\Factory` generates a mock class from reflection (methods typed as the
+  target declares), `DoubleState` records calls and expectations, and `TestCase` verifies unmet
+  expectations after `tearDown()`. PHPUnit's `createMock`/`createStub`/partial/configured/builders
+  and `any`/`never`/`once`/`exactly`/`atLeast`/`atMost` are the spellings.
+- **Assertions**: `MoreAssertions` and `MoreMatchers` add the common PHPUnit/Pest surface;
+  `check()` and `notTo*`/`value()` are a mild harvest from lekoala/kaly-tests (its explicit
+  negated spellings and value accessor are useful without adopting its resource planner).
+- **Snapshots**: `Snapshot` uses the same `__snapshots__/<file>.snap` `exports[...] = ...;` shape
+  as the JavaScript runner, written when absent and matched when present; `--update-snapshots`
+  replaces them. This is the shared cross-side snapshot design.
+- **Property tests and arch rules**: `Gen` draws simple PHPStan types and `property()`/`table()`
+  register generated and row tests; `Arch::detail` reads extends/implements/traits/backing
+  types/methods/properties per class and `ArchCall` judges the Pest architecture vocabulary,
+  with `ignoring()`.
+- **PHPStan**: the embedded extension adapts PHP Crucible's `AssertConditions`,
+  `ExpectationNarrowing` and chain/subject extensions to `Crucible2\Runner`; `checks.rs` wraps
+  the project phpstan.neon with the extension and passes `--autoload-file` for the runner's
+  autoload. `--phpstan-init` materialises `phpstan-crucible.neon` and the runner under the cache.
+  The type-test suite and dataset closure typing remain future work.
+- **Developer loop**: `--parallel`, `--shard M/N`, `--dirty`, `--exclude-filter`,
+  `--run-test-id`, `--test-id-filter-file`, `--test-files-file`, `--watch`,
+  `--update-snapshots`, `--phpstan-init`; helper subcommands `extensions`, `migrate-config`
+  (phpunit.xml to a starter crucible.md), `mutation-index` (covered lines to tests) and `mutate`
+  (comparison-operator mutation proof using the coverage index). A full Kaly-style resource
+  planner/proof engine is not ported.
+
 ### D-082: one terminal UI for every side
 
 The terminal pieces the Rust side kept in `crates/rust/src/tui` (capabilities, presenter, screen,

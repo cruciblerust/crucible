@@ -21,9 +21,13 @@ use Throwable;
  * `->eventually()` asks it again until it holds (Eventually). A matcher a
  * file or scope adds (`expect()->extend()`) answers before the value's own
  * methods.
+ *
+ * @template-covariant TValue = mixed
  */
 final class Expectation
 {
+    use MoreMatchers;
+
     /** @var array<string, Closure> the matchers files and scopes added, by name, for the process */
     private static array $added = [];
 

@@ -112,6 +112,16 @@ and "Exit codes").
 | `--jobs N` | Test files at once; the machine's cores by default |
 | `--events FILE` | Write the run's event stream to `FILE` |
 | `--filter PATTERN` | Run the tests whose id matches: a regular expression, else a case-insensitive part of the id, `*` any run of characters |
+| `--exclude-filter PATTERN` | Leave out tests whose id matches `PATTERN`; repeatable |
+| `--shard M/N` | Run only the Mth of N hash-stable slices of the test files |
+| `--dirty` | Alias for `--changed` over the working tree and untracked files |
+| `--parallel N` | Alias for `--jobs N` |
+| `--update-snapshots` | Record or replace snapshots instead of failing a mismatch |
+| `--phpstan-init` | Write `phpstan-crucible.neon` and the bundled PHPStan extension into `.crucible.cache` and exit |
+| `--watch` | Re-run when the project changes; Ctrl-C stops it |
+| `--run-test-id ID` | Run only the test with this id; repeatable |
+| `--test-id-filter-file FILE` | Run the ids listed in `FILE`, one per line, `#` comments allowed |
+| `--test-files-file FILE` | Run only the test files listed in `FILE`, one per line |
 | `--changed[=REF]` | Run the test files that reach what differs from `REF` (`HEAD` by default), the working tree and untracked files with it |
 | `--related FILE` | Run the test files that reach `FILE`; repeatable |
 | `--coverage` | Record the lines each test runs with Xdebug or pcov, write the published coverage formats and judge the declared targets |

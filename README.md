@@ -133,7 +133,13 @@ folders, PHP settings, coverage floors, checks, the JavaScript side (Crucible's 
 worker, or Vitest), the browser tier and plugins. Nothing is inferred from what the project
 installs, and an unknown key refuses the run.
 
-PHP 8.4, 8.5 or 8.6; an older PHP refuses the run by name. Xdebug or pcov for coverage. See the
+PHP 8.4, 8.5 or 8.6; an older PHP refuses the run by name. Xdebug or pcov for coverage. The
+side also carries PHPUnit-style test doubles (`createMock`, `createStub`, partial mocks and
+builders), a broad PHPUnit/Pest assertion surface, `Gen::of()`/`property()` tests, expanded
+arch rules, file and inline snapshots, and a bundled PHPStan extension whose narrowing is used
+by the `phpstan` check or installed with `--phpstan-init`. `--exclude-filter`, `--shard`,
+`--run-test-id`, `--test-files-file`, `--watch`, `--update-snapshots`, `extensions`,
+`migrate-config`, `mutation-index` and `mutate` cover the PHP developer loop. See the
 [manual](MANUAL.md), section 9.
 
 ## The JavaScript side

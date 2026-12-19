@@ -345,5 +345,5 @@ arch('a rule with no expectation')
 
 arch('a rule crucible does not judge')
     ->expect('Fixture\Modules')
-    ->toHaveSuffix('Handler');
+    ->toHaveMagic('Handler');
 ```

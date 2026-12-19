@@ -34,7 +34,7 @@ final class Arch
 
     private static string $root = '';
 
-    /** @var array<string, array{name: string, kind: string, final: bool, strict: bool, file: string, uses: list<string>}>|null by lowercase name */
+    /** @var array<string, array<string, mixed>>|null by lowercase name */
     private static ?array $classes = null;
 
     /**
@@ -154,10 +154,14 @@ final class Arch
             } elseif ($token->is([T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM]) && $next !== null && $next->is(T_STRING)
                 && ($previous === null || !$previous->is([T_DOUBLE_COLON, T_NEW]))) {
                 $final = $token->is(T_ENUM);
+                $abstract = false;
+                $readonly = false;
                 for ($back = $at - 1; $back >= 0 && $tokens[$back]->is([T_FINAL, T_ABSTRACT, T_READONLY]); $back--) {
                     $final = $final || $tokens[$back]->is(T_FINAL);
+                    $abstract = $abstract || $tokens[$back]->is(T_ABSTRACT);
+                    $readonly = $readonly || $tokens[$back]->is(T_READONLY);
                 }
-                $declared[] = [ltrim($namespace . '\\' . $next->text, '\\'), strtolower($token->text), $final];
+                $declared[] = [ltrim($namespace . '\\' . $next->text, '\\'), strtolower($token->text), $final, $abstract, $readonly, $at, $namespace, $imports];
                 $at++;
             } elseif ($token->is(T_NAME_FULLY_QUALIFIED)) {
                 $uses[] = substr($token->text, 1);
@@ -175,16 +179,108 @@ final class Arch
         $uses = array_values(array_unique(array_map(strtolower(...), $uses)));
 
         return array_map(
-            static fn (array $class): array => [
-                'name'   => $class[0],
-                'kind'   => $class[1],
-                'final'  => $class[2],
-                'strict' => $strict,
-                'file'   => $file,
-                'uses'   => $uses,
-            ],
+            static function (array $class) use ($strict, $file, $uses, $tokens, $code): array {
+                $detail = self::detail($tokens, $class[5], $class[6], $class[7], $code);
+                return [
+                    'name'   => $class[0],
+                    'kind'   => $class[1],
+                    'final'  => $class[2],
+                    'abstract' => $class[3],
+                    'readonly' => $class[4],
+                    'strict' => $strict,
+                    'file'   => $file,
+                    'uses'   => $uses,
+                    ...$detail,
+                ];
+            },
             $declared,
         );
+    }
+
+    /**
+     * The class's header and body facts for arch rules.
+     *
+     * @param list<PhpToken> $tokens
+     * @param array<string, string> $imports
+     * @return array<string, mixed>
+     */
+    private static function detail(array $tokens, int $at, string $namespace, array $imports, string $code): array
+    {
+        $name = $tokens[$at + 1]?->text ?? '';
+        $count = count($tokens);
+        $extends = [];
+        $implements = [];
+        $traits = [];
+        $methods = [];
+        $properties = [];
+        $backing = null;
+        $mode = null;
+        $open = null;
+        for ($i = $at + 2; $i < $count; $i++) {
+            $t = $tokens[$i];
+            if ($t->is(T_EXTENDS)) { $mode = 'extends'; continue; }
+            if ($t->is(T_IMPLEMENTS)) { $mode = 'implements'; continue; }
+            if ($t->is(':')) { $mode = null; if (($tokens[$i + 1] ?? null)?->is([T_STRING, T_ARRAY]) || ($tokens[$i + 1] ?? null)?->text === 'string' || ($tokens[$i + 1] ?? null)?->text === 'int') { $backing = $tokens[$i + 1]->text; $i++; } continue; }
+            if ($t->is('{')) { $open = $i; break; }
+            if ($mode !== null && $t->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])) {
+                $resolved = strtolower($t->is(T_NAME_FULLY_QUALIFIED) ? ltrim($t->text, '\\') : self::resolve($t->text, $namespace, $imports));
+                if ($mode === 'extends') { $extends[] = $resolved; }
+                elseif ($mode === 'implements') { $implements[] = $resolved; }
+            }
+        }
+        if ($open !== null) {
+            $depth = 0;
+            $end = $count - 1;
+            for ($i = $open; $i < $count; $i++) {
+                if ($tokens[$i]->is('{')) { $depth++; }
+                elseif ($tokens[$i]->is('}')) { $depth--; if ($depth === 0) { $end = $i; break; } }
+            }
+            $depth = 1;
+            for ($i = $open + 1; $i < $end; $i++) {
+                $t = $tokens[$i];
+                if ($t->is('{')) { $depth++; continue; }
+                if ($t->is('}')) { $depth--; continue; }
+                if ($depth !== 1) { continue; }
+                if ($t->is(T_USE)) {
+                    $j = $i + 1;
+                    while ($j < $end && !$tokens[$j]->is([';', '{'])) {
+                        if ($tokens[$j]->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])) {
+                            $traits[] = strtolower($tokens[$j]->is(T_NAME_FULLY_QUALIFIED) ? ltrim($tokens[$j]->text, '\\') : self::resolve($tokens[$j]->text, $namespace, $imports));
+                        }
+                        $j++;
+                    }
+                    $i = $j > $i ? $j : $i + 1;
+                } elseif ($t->is(T_FUNCTION)) {
+                    $j = $i + 1;
+                    if (($tokens[$j] ?? null)?->is('&')) { $j++; }
+                    if (($tokens[$j] ?? null)?->is(T_STRING)) { $methods[] = $tokens[$j]->text; $i = $j; }
+                } elseif ($t->is(T_VARIABLE)) {
+                    $properties[] = ltrim($t->text, '$');
+                }
+            }
+        }
+        $undocumentedMethods = [];
+        foreach ($methods as $method) {
+            if (preg_match('/\/\*\*[\s\S]*?\*\/\s*(?:(?:public|protected|private|static|final|abstract|readonly)\s+)*function\s+&?\s*' . preg_quote($method, '/') . '\b/', $code) !== 1) {
+                $undocumentedMethods[] = $method;
+            }
+        }
+        $undocumentedProperties = [];
+        foreach ($properties as $property) {
+            if (preg_match('/\/\*\*[\s\S]*?\*\/\s*(?:(?:public|protected|private|static|readonly|var)\s+)*[^;{}]*\$' . preg_quote($property, '/') . '\b/', $code) !== 1) {
+                $undocumentedProperties[] = $property;
+            }
+        }
+        return [
+            'extends' => $extends,
+            'implements' => $implements,
+            'traits' => $traits,
+            'backing' => $backing,
+            'methods' => $methods,
+            'properties' => $properties,
+            'undocumented_methods' => $undocumentedMethods,
+            'undocumented_properties' => $undocumentedProperties,
+        ];
     }
 
     /** @param list<PhpToken> $tokens `declare(strict_types=1)` at `$at` */

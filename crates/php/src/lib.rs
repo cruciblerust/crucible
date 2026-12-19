@@ -71,15 +71,25 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/Browser/RequestHandler.php",
     "src/Browser/Selector.php",
     "src/Coverage.php",
+    "src/Double/DoubleCreationException.php",
+    "src/Double/DoubleState.php",
+    "src/Double/Factory.php",
+    "src/Double/InvocationCount.php",
+    "src/Double/MethodStub.php",
+    "src/Double/MockApi.php",
+    "src/Double/MockBuilder.php",
+    "src/Double/Runtime.php",
     "src/Each.php",
     "src/Events.php",
     "src/Eventually.php",
     "src/Expectation.php",
     "src/Export.php",
     "src/Filter.php",
+    "src/Gen.php",
     "src/Graph.php",
     "src/Inline.php",
     "src/Markdown.php",
+    "src/MoreMatchers.php",
     "src/Observe/Deferred.php",
     "src/Observe/Docs.php",
     "src/Observe/Files.php",
@@ -87,6 +97,14 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/Observe/Probes.php",
     "src/Observe/Run.php",
     "src/Observe/Values.php",
+    "src/PHPStan/AssertConditions.php",
+    "src/PHPStan/AssertMethodTypeSpecifyingExtension.php",
+    "src/PHPStan/AssertStaticMethodTypeSpecifyingExtension.php",
+    "src/PHPStan/ExpectationChainReturnTypeExtension.php",
+    "src/PHPStan/ExpectationNarrowing.php",
+    "src/PHPStan/ExpectationSteps.php",
+    "src/PHPStan/ExpectationSubjectTypeSpecifyingExtension.php",
+    "src/PHPStan/ExpectFunctionReturnTypeExtension.php",
     "src/PhpUnit/Assert.php",
     "src/PhpUnit/AssertionFailedError.php",
     "src/PhpUnit/ComparisonFailure.php",
@@ -94,12 +112,14 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/PhpUnit/Exception.php",
     "src/PhpUnit/ExpectationFailedException.php",
     "src/PhpUnit/Exporter.php",
+    "src/PhpUnit/MoreAssertions.php",
     "src/PhpUnit/LogicalNot.php",
     "src/PhpUnit/Names.php",
     "src/References.php",
     "src/Registry.php",
     "src/Runner.php",
     "src/Running.php",
+    "src/Snapshot.php",
     "src/Shape.php",
     "src/Skipped.php",
     "src/TestCall.php",
@@ -107,6 +127,9 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/UsesCall.php",
     ;
     ("rules.json", RULES_JSON),
+    ("phpstan/autoload.php", include_str!("../runner/phpstan/autoload.php")),
+    ("phpstan/bootstrap.php", include_str!("../runner/phpstan/bootstrap.php")),
+    ("phpstan/extension.neon", include_str!("../runner/phpstan/extension.neon")),
 ];
 
 /// Exit code of a runner that could not read or load its file.
@@ -144,6 +167,9 @@ impl Runner {
             .arg(asked.observe.map(Path::as_os_str).unwrap_or_default())
             .arg(declared.browser.unwrap_or_default())
             .current_dir(root);
+        if !asked.exclude.is_empty() {
+            command.env("CRUCIBLE_EXCLUDE_FILTERS", asked.exclude.join("\u{1f}"));
+        }
         command
     }
 }
@@ -188,6 +214,8 @@ impl Runner {
 pub struct Asked<'a> {
     /// The pattern a test's id must match to run (`--filter`).
     pub filter: Option<&'a str>,
+    /// Patterns that must not match (`--exclude-filter`).
+    pub exclude: &'a [&'a str],
     /// Where the runner writes the lines each test ran (`--coverage`).
     pub coverage: Option<&'a Path>,
     /// Where the runner writes the types each source function was called

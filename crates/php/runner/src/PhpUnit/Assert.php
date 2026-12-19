@@ -22,6 +22,8 @@ use Crucible2\Runner\Skipped;
  */
 abstract class Assert
 {
+    use MoreAssertions;
+
     final public static function assertTrue(mixed $condition, string $message = ''): void
     {
         self::check($condition === true, Export::value($condition) . ' is true', $message);

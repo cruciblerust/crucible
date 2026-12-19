@@ -65,6 +65,7 @@ final class Runner
             Binary::ask('suite:alone', ['file' => $file]);
         }
 
+        Snapshot::begin($path);
         $this->events->emit('suite:start', ['file' => $file]);
         $counts  = [];
         $leftOut = 0;
@@ -142,6 +143,7 @@ final class Runner
             }
         }
 
+        Snapshot::finish();
         $this->events->emit('suite:finish', ['file' => $file, 'counts' => $counts === [] ? (object) [] : $counts, 'left_out' => $leftOut]);
 
         // After the last test no test is left to carry an error, so a file or
@@ -224,6 +226,7 @@ final class Runner
     private function test(string $id, TestCall $call, array|Throwable $args, ?string $unmet, string $case, ?Throwable $caseErr, array $hooks): array
     {
         $this->events->emit('test:start', ['id' => $id]);
+        Snapshot::test($call->id());
         Assertions::$count = 0;
         $started = hrtime(true);
         $level   = ob_get_level();
@@ -347,6 +350,9 @@ final class Runner
                 }
                 if (method_exists($object, 'tearDown')) {
                     (fn () => $this->tearDown())->call($object);
+                }
+                if (method_exists($object, 'verifyTestDoubles')) {
+                    $object->verifyTestDoubles();
                 }
             } catch (Throwable $e) {
                 // A failing teardown is the test's outcome when the body passed.

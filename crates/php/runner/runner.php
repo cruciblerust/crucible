@@ -72,7 +72,9 @@ try {
     if ($observeFile !== '') {
         Crucible2\Runner\Observe\Run::start(getcwd(), $folders);
     }
-    $run =new Crucible2\Runner\Runner($events, getcwd(), $filter === '' ? null : new Crucible2\Runner\Filter($filter), $coverage);
+    $rawExcludes = (string) getenv('CRUCIBLE_EXCLUDE_FILTERS');
+    $excludes = $rawExcludes === '' ? [] : explode("\x1f", $rawExcludes);
+    $run = new Crucible2\Runner\Runner($events, getcwd(), $filter === '' && $excludes === [] ? null : new Crucible2\Runner\Filter($filter === '' ? '*' : $filter, $excludes), $coverage);
 } catch (Throwable $e) {
     fwrite(STDERR, 'crucible runner: ' . $e->getMessage() . "\n");
     exit(2);

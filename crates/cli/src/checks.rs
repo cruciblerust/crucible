@@ -10,6 +10,7 @@
 //! check that cannot reach a verdict (not started, killed at its timeout,
 //! no report) errors. Both fail the run.
 
+use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -50,7 +51,9 @@ pub fn run<'a>(
                     let started = Instant::now();
                     let (outcome, reason) = match check {
                         Check::Command { argv, timeout } => command(argv, *timeout, root),
-                        Check::Phpstan { configuration } => phpstan(php, root, configuration),
+                        Check::Phpstan { configuration } => {
+                            phpstan(php, root, configuration, runner)
+                        }
                         Check::Phpcpd { settings, clones } => {
                             phpcpd(runner, php, root, bootstrap, settings, *clones)
                         }
@@ -163,8 +166,12 @@ fn command(argv: &[String], timeout: Option<f64>, root: &Path) -> (&'static str,
     }
 }
 
+fn toml_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
 /// How many findings PHPStan reports, against none.
-fn phpstan(php: &str, root: &Path, configuration: &str) -> (&'static str, String) {
+fn phpstan(php: &str, root: &Path, configuration: &str, runner: &Runner) -> (&'static str, String) {
     let binary = root.join("vendor/bin/phpstan");
     if !binary.is_file() {
         return (
@@ -172,6 +179,35 @@ fn phpstan(php: &str, root: &Path, configuration: &str) -> (&'static str, String
             format!("PHPStan is not installed at {}", binary.display()),
         );
     }
+    // Include the project's configuration and Crucible's extension (stubs and
+    // assertion narrowing) in one wrapper, so a project needs no extra wiring.
+    let user = {
+        let path = Path::new(configuration);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join(path)
+        }
+    };
+    let wrapper = root.join(".crucible.cache/phpstan.neon");
+    let extension = runner.dir().join("phpstan/extension.neon");
+    let config = match (
+        user.is_file(),
+        fs::create_dir_all(wrapper.parent().unwrap_or(root)),
+    ) {
+        (true, Ok(())) => {
+            let text = format!(
+                "includes:\n  - {}\n  - {}\n",
+                toml_path(&user),
+                toml_path(&extension)
+            );
+            match fs::write(&wrapper, text) {
+                Ok(()) => wrapper.clone(),
+                Err(_) => user.clone(),
+            }
+        }
+        _ => user,
+    };
     let output = Command::new(php)
         .arg(&binary)
         .args([
@@ -180,7 +216,11 @@ fn phpstan(php: &str, root: &Path, configuration: &str) -> (&'static str, String
             "--no-progress",
             "--no-interaction",
         ])
-        .arg(format!("--configuration={configuration}"))
+        .arg(format!("--configuration={}", config.display()))
+        .arg(format!(
+            "--autoload-file={}",
+            runner.dir().join("phpstan/autoload.php").display()
+        ))
         .current_dir(root)
         .stdin(Stdio::null())
         .output();
