@@ -500,3 +500,35 @@ fn only_selects_the_php_or_javascript_side() {
     assert!(js_stream.contains("tests/a.test.mjs::adds"), "{js_stream}");
     assert!(!js_stream.contains("P.crucible.md"), "{js_stream}");
 }
+
+#[test]
+fn js_tests_read_frontmatter_context() {
+    let root = project(
+        "meta",
+        "{}",
+        &[
+            (
+                "tests/crucible.md",
+                "---\nvars:\n  source: src\n  threshold: 3\nrefs:\n  ticket: PROJ-7\ntags: [js, meta]\n---\n\n# Scope\n",
+            ),
+            (
+                "tests/meta.test.mjs",
+                r#"import { expect, it, meta } from 'crucible';
+
+it('reads context by parameter and meta()', ({ source, threshold }) => {
+  expect(source).toBe('src');
+  expect(threshold).toBe(3);
+  expect(meta('source')).toBe('src');
+  expect(meta('refs.ticket')).toBe('PROJ-7');
+  expect(meta('tags')).toEqual(['js', 'meta']);
+});
+"#,
+            ),
+        ],
+    );
+    let output = crucible(&root, &[]);
+    let said = said(&output);
+    std::fs::remove_dir_all(&root).unwrap();
+    says(&said, &["1 tests in 1 files", "1 pass"]);
+    assert_eq!(Some(0), output.status.code(), "{said}");
+}

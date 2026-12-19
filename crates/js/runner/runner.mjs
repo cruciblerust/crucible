@@ -22,7 +22,7 @@ import { dirname, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { format } from 'node:util';
-import { _beginFile, _endFile, _reset, _state, DEFAULT_TIMEOUT } from './api.mjs';
+import { _beginFile, _endFile, _metaObject, _reset, _setMeta, _state, DEFAULT_TIMEOUT } from './api.mjs';
 import { Events } from './events.mjs';
 import { coverage } from './coverage.mjs';
 import { loader } from './load.mjs';
@@ -101,6 +101,15 @@ function filterOf(text) {
   return new RegExp(text.split('*').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*'), 'i');
 }
 const filter = filterOf(filterText);
+
+// Frontmatter context per file (CRUCIBLE_JS_META_FILE, JSON object keyed by file).
+let metaByFile = {};
+try {
+  const metaFile = process.env.CRUCIBLE_JS_META_FILE;
+  if (metaFile) metaByFile = JSON.parse(readFileSync(metaFile, 'utf8')) ?? {};
+} catch {
+  metaByFile = {};
+}
 
 // A rejection nobody handled, or an exception thrown outside the test's own
 // stack, while a test runs: that test errors, never passes quietly.
@@ -195,11 +204,11 @@ class FileRun {
     else if (suiteError !== null) [outcome, message] = ['error', `a beforeAll failed: ${describeError(suiteError)}`];
     else {
       try {
-        for (const h of eachHooks(t.parent, 'beforeEach')) await run(h, DEFAULT_TIMEOUT);
+        for (const h of eachHooks(t.parent, 'beforeEach')) await run(() => h(_metaObject()), DEFAULT_TIMEOUT);
         try {
-          await run(t.fn, t.timeout);
+          await run(() => t.fn(_metaObject()), t.timeout);
         } finally {
-          for (const h of eachHooks(t.parent, 'afterEach')) await run(h, DEFAULT_TIMEOUT);
+          for (const h of eachHooks(t.parent, 'afterEach')) await run(() => h(_metaObject()), DEFAULT_TIMEOUT);
         }
         // A rejection left behind settles on a later turn: give it one.
         await new Promise((r) => setImmediate(r));
@@ -229,7 +238,7 @@ class FileRun {
     let suiteError = null;
     if (live) {
       try {
-        for (const h of s.hooks.beforeAll) await run(h, DEFAULT_TIMEOUT);
+        for (const h of s.hooks.beforeAll) await run(() => h(_metaObject()), DEFAULT_TIMEOUT);
       } catch (e) {
         suiteError = e;
       }
@@ -242,7 +251,7 @@ class FileRun {
     if (live) {
       for (const h of s.hooks.afterAll) {
         try {
-          await run(h, DEFAULT_TIMEOUT);
+          await run(() => h(_metaObject()), DEFAULT_TIMEOUT);
         } catch (e) {
           this.afterAllFailed = e;
         }
@@ -254,6 +263,7 @@ class FileRun {
 /** Runs one file through `load`, writes its events; returns the code it comes to. */
 async function runFile(load, file) {
   _reset();
+  _setMeta(metaByFile[file] ?? {});
   _beginFile(file);
   await cov?.take();
   try {

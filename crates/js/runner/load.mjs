@@ -61,7 +61,7 @@ function nodeLoader(root) {
   let generation = 0;
   registerHooks({
     resolve(specifier, context, next) {
-      if (specifier === 'vitest') return { url: API_URL, shortCircuit: true };
+      if (specifier === 'vitest' || specifier === 'crucible') return { url: API_URL, shortCircuit: true };
       const resolved = resolveTs(specifier, context, next);
       const url = resolved.url;
       if (url.startsWith(project) && !url.includes('/node_modules/') && !url.includes('?')) {
@@ -88,7 +88,7 @@ async function viteLoader(root, vite) {
     clearScreen: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
-    resolve: { alias: [{ find: /^vitest$/, replacement: API }] },
+    resolve: { alias: [{ find: /^(?:vitest|crucible)$/, replacement: API }] },
   });
   const via = `vite ${vite.version}`;
   if (typeof vite.createServerModuleRunner !== 'function') {

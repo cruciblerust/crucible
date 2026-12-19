@@ -24,6 +24,7 @@ const state = (globalThis[KEY] ??= (() => {
     only: false,
     customMatchers: new Map(),
     currentTest: '',
+    meta: {},
     snapshotCounters: new Map(),
     snapshots: null,
   };
@@ -96,6 +97,28 @@ export function _state() {
   return state;
 }
 
+/** The merged frontmatter context of the current file. */
+export function _setMeta(values) {
+  state.meta = values && typeof values === 'object' && !Array.isArray(values) ? values : {};
+}
+
+export function _metaObject() {
+  return state.meta;
+}
+
+/** Read a frontmatter context value (`meta()` returns all of it; dotted keys read nested maps). */
+export function meta(key = null, fallback = null) {
+  if (key === null) return state.meta;
+  let value = state.meta;
+  for (const part of String(key).split('.')) {
+    if (value == null || typeof value !== 'object' || !(part in value)) return fallback;
+    value = value[part];
+  }
+  return value;
+}
+
+globalThis.crucibleMeta = meta;
+
 /** A fresh tree, before the next file of a worker loads. */
 export function _reset() {
   state.root = newSuite('', null, 'run');
@@ -104,6 +127,7 @@ export function _reset() {
   state.only = false;
   state.customMatchers.clear();
   state.currentTest = '';
+  state.meta = {};
   state.snapshotCounters.clear();
   state.snapshots = null;
   vi._reset();

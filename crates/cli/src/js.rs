@@ -99,6 +99,27 @@ pub struct Start<'a> {
     pub compile_cache: PathBuf,
     /// Where each file's raw coverage goes, under `--coverage`.
     pub coverage: Option<PathBuf>,
+    /// The merged frontmatter context per file, as JSON.
+    pub meta_file: Option<PathBuf>,
+}
+
+/// Write the merged frontmatter context of every JavaScript test file for
+/// the runner's `meta()`, or None when no file has any context.
+pub fn write_meta(root: &Path, cache: &Path, files: &[String]) -> Result<Option<PathBuf>, String> {
+    let mut map = serde_json::Map::new();
+    for file in files {
+        let context = crate::declared::context_for(root, file)?;
+        if !context.is_empty() {
+            map.insert(file.clone(), serde_json::Value::Object(context));
+        }
+    }
+    if map.is_empty() {
+        return Ok(None);
+    }
+    let path = cache.join("js-meta.json");
+    let text = serde_json::to_string(&serde_json::Value::Object(map)).map_err(|e| e.to_string())?;
+    crate::cache::replace(&path, &text)?;
+    Ok(Some(path))
 }
 
 impl Start<'_> {
@@ -118,6 +139,9 @@ impl Start<'_> {
         command.env("NODE_COMPILE_CACHE", &self.compile_cache);
         if let Some(dir) = &self.coverage {
             command.env("CRUCIBLE_JS_COVERAGE", dir);
+        }
+        if let Some(meta) = &self.meta_file {
+            command.env("CRUCIBLE_JS_META_FILE", meta);
         }
         command
     }
@@ -154,6 +178,7 @@ struct Parts {
     filter: Option<String>,
     compile_cache: PathBuf,
     coverage: Option<PathBuf>,
+    meta_file: Option<PathBuf>,
 }
 
 impl Parts {
@@ -165,6 +190,7 @@ impl Parts {
             filter: start.filter.map(str::to_owned),
             compile_cache: start.compile_cache.clone(),
             coverage: start.coverage.clone(),
+            meta_file: start.meta_file.clone(),
         }
     }
 
@@ -176,6 +202,7 @@ impl Parts {
             filter: self.filter.as_deref(),
             compile_cache: self.compile_cache.clone(),
             coverage: self.coverage.clone(),
+            meta_file: self.meta_file.clone(),
         }
         .command()
     }

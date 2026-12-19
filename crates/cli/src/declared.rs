@@ -42,11 +42,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-const KNOWN: &str = "bootstrap, declare, source, ini, environment, coverage, checks, impact, vitest, js, browser, plugins, cacheDirectory, tests";
+const KNOWN: &str = "bootstrap, declare, source, ini, environment, coverage, checks, impact, vitest, js, browser, plugins, cacheDirectory, tests, vars, tags, refs, fixtures";
 
 #[derive(Debug, Default)]
 pub struct Declared {
@@ -368,6 +368,9 @@ impl Declared {
                     declared.plugins = crucible_report::plugins::configure(specs)
                         .map_err(|e| format!("crucible.md: {e}"))?;
                 }
+                // Test/scope context keys are read by the runners; the run
+                // configuration itself has no use for them.
+                "vars" | "tags" | "refs" | "fixtures" => {}
                 _ => {
                     return Err(format!(
                         "crucible.md declares `{key}`, which crucible does not know: it knows {KNOWN}"
@@ -800,6 +803,70 @@ fn parse_yaml(text: &str) -> Result<Value, String> {
         return Err("crucible.md frontmatter is no mapping of keys to values".to_owned());
     }
     Ok(value)
+}
+
+/// The YAML frontmatter of `markdown` as an object, or None when there is none.
+pub(crate) fn frontmatter_values(markdown: &str) -> Result<Option<Map<String, Value>>, String> {
+    let Some(yaml) = frontmatter_block(markdown)? else {
+        return Ok(None);
+    };
+    let value = parse_yaml(&yaml)?;
+    match value {
+        Value::Object(map) => Ok(Some(map)),
+        _ => Err("Markdown frontmatter is no mapping of keys to values".to_owned()),
+    }
+}
+
+pub(crate) fn merge_context(base: &mut Map<String, Value>, over: &Map<String, Value>) {
+    for (key, value) in over {
+        let merged = match (base.get(key), value) {
+            (Some(Value::Object(old)), Value::Object(new)) => {
+                let mut merged = old.clone();
+                merge_context(&mut merged, new);
+                Value::Object(merged)
+            }
+            _ => value.clone(),
+        };
+        base.insert(key.clone(), merged);
+    }
+}
+
+/// The context a file reads: ancestor scope frontmatter root first, `vars`
+/// promoted to names of their own, as the PHP runner's Context::values does.
+pub(crate) fn context_for(root: &Path, file: &str) -> Result<Map<String, Value>, String> {
+    let mut meta = Map::new();
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    let root_scope = root.join("crucible.md");
+    if root_scope.is_file() {
+        paths.push(root_scope);
+    }
+    let file_dir = Path::new(file).parent().unwrap_or(Path::new(""));
+    let mut dir = PathBuf::new();
+    for part in file_dir.components() {
+        dir.push(part);
+        let scope = root.join(&dir).join("crucible.md");
+        if scope.is_file() && scope != root.join("crucible.md") {
+            paths.push(scope);
+        }
+    }
+    for path in paths {
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(map) =
+            frontmatter_values(&text).map_err(|e| format!("{}: {e}", path.display()))?
+        {
+            merge_context(&mut meta, &map);
+        }
+    }
+    let vars = meta.remove("vars");
+    if let Some(Value::Object(vars)) = vars {
+        merge_context(&mut meta, &vars);
+    } else if let Some(other) = vars
+        && !other.is_null()
+    {
+        return Err("frontmatter `vars` is no mapping".to_owned());
+    }
+    Ok(meta)
 }
 
 /// The content of each ` ```json ` fence, each fence alone on its line at

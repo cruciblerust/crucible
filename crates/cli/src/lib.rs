@@ -1170,6 +1170,9 @@ fn run() -> Result<u8, String> {
     });
     let js_rx = js_runner.as_ref().and_then(|js_runner| {
         let declared_js = declared.js.as_ref()?;
+        let meta_file = js::write_meta(&options.root, &cache, &js_files)
+            .ok()
+            .flatten();
         let start = js::Start {
             runner: js_runner,
             declared: declared_js,
@@ -1177,6 +1180,7 @@ fn run() -> Result<u8, String> {
             filter: options.filter.as_deref(),
             compile_cache: cache.join("node-compile"),
             coverage: asks.coverage.clone(),
+            meta_file,
         };
         Some(js::start(&start, js_files.clone(), js_jobs))
     });

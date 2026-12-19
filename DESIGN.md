@@ -1960,3 +1960,13 @@ existing selection flags, so MCP stays a thin adapter over the CLI contract: lis
 `--list-tests-json`, running is `--format json`, and last-failed reads
 `.crucible.cache/results.json`. Successful runs return pure JSON stdout as the tool text; exit
 codes >= 2 are marked `isError` and include stderr.
+
+### D-091: frontmatter context on the JavaScript side
+
+`declared::context_for` merges root and ancestor `crucible.md` frontmatter in Rust (reusing the
+same YAML subset parser as run declarations) and promotes `vars` to top-level values, writing the
+per-file map to `.crucible.cache/js-meta.json` (`CRUCIBLE_JS_META_FILE`). The built-in JavaScript
+runner sets the context before loading each file; `api.mjs` exports `meta(key, fallback)` (also on
+`globalThis.crucibleMeta`) and aliases `crucible` beside `vitest` in both Node and Vite loaders, and
+test/hook bodies receive the context object as their first argument. Root declaration frontmatter
+accepts `vars`, `tags`, `refs` and `fixtures` as context keys without changing run configuration.

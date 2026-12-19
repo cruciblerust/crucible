@@ -1099,6 +1099,10 @@ that does not pass fails the run (D-071). Browser tests drive Chromium through t
 Playwright, the pages answered in the test's own process (D-067). A declared `vitest` folds the
 project's JavaScript tests into the same run, report and exit code (D-070).
 
+A declared `js` runs them on Crucible's own JavaScript side (D-081). Its test files read the merged
+frontmatter context from the root and ancestor `crucible.md` scopes: `import { meta } from
+'vitest'` (or `'crucible'`) with `meta('vars.key')`/`meta()`, and every test and hook body receives
+the context object as its first argument (`it('reads', ({ source }) => ...)`).
 A declared `js` runs them on Crucible's own JavaScript side (D-081). Every script named
 `*.test.*` or `*.spec.*` under the run's paths runs, skipping hidden folders, `node_modules` and
 `vendor`; a test file is a JavaScript test file alone, never a PHP one. Files run on warm `node`
@@ -1249,7 +1253,7 @@ Not yet:
   dataset/table closure typing and Pest `$this` hook-property extensions of PHP Crucible are not
   ported yet, `mutate` is a small comparison-operator mutation proof over covered lines, and
   Markdown documents do not yet carry JS/TS cells.
-- JS and Rust sides do not yet expose the frontmatter context (`meta()`) — only the PHP side does;
+- the Rust side does not yet expose the frontmatter context; JS exposes it as `meta()` from `vitest`/`crucible` and a context object on test/hook bodies;
 - the built-in JavaScript runner's Vitest API is `describe`, `test`/`it`, hooks,
   `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` and
   fake timers (`vi.useFakeTimers` with advance/run and `vi.setSystemTime`), `expect.extend`,
