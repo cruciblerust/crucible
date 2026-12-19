@@ -1,20 +1,24 @@
 //! The JavaScript side: a project's test files run on warm workers that
 //! speak Crucible's event stream (`crates/js/PROTOCOL.md`), crucible's own
-//! runner or the one `crucible.md` names (`declared::Js`), folded into the
+//! runner or the one `crucible.toml` names (`declared::Js`), folded into the
 //! run as the PHP files are: the same stream, report and exit code.
 //!
-//! Which files: every `*.test.*` and `*.spec.*` script under the run's paths
-//! (`crucible_js::is_test_file`), dependencies and hidden folders left out.
-//! Under `--changed` and `--related` the decision is the Vitest tier's
-//! (`vitest::impact`): nothing JavaScript changed leaves them out; a
-//! deletion, a folder or a change to what configures them runs them all;
-//! changed modules run the test files whose imports reach them
+//! Which files: every `*.crucible.md` holding a `js`/`ts` fence; standalone
+//! scripts under the run's paths are discovered only when a `[scan] js` glob
+//! matches them. Dependencies and hidden folders are left out either way.
+//! A document's `crucible.js_runner` frontmatter picks `built-in` or a named
+//! `[js.runners.<name>]` worker for that document; the project default is
+//! `[js] runner`.
+//! Under `--changed` and `--related`, nothing JavaScript changed leaves them
+//! out; a deletion, a folder or a change to what configures them runs them
+//! all; changed modules run the test files whose imports reach them
 //! (`crucible_js::graph`), read in Rust with Oxc, no node started.
 //!
 //! Each worker gets V8's compile cache under the run's cache folder
 //! (`NODE_COMPILE_CACHE`), so a module node compiled in one run, the
 //! project's Vite included, is not compiled again in the next.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,15 +28,19 @@ use std::thread;
 use crucible_js::pool::{self, Said};
 
 use crate::Message;
-use crate::declared::Js;
+use crate::declared::{Js, JsTest};
 use crate::select::Change;
 
-/// The JavaScript test files under `path`, relative to the root.
-pub fn collect(root: &Path, path: &Path, found: &mut Vec<String>) {
+/// The JavaScript test files under `path`, relative to the root. Every
+/// `*.crucible.md` holding a `js`/`ts` fence is included; standalone script
+/// files are included only when a `[scan] js` glob matches them, and
+/// [`filter`] narrows the list to `[js] include`/`exclude`.
+pub fn collect(root: &Path, path: &Path, found: &mut Vec<String>, scan: &[String]) {
     let absolute = root.join(path);
     if absolute.is_file() {
-        if js_test_file(&absolute, &path.to_string_lossy()) {
-            found.push(relative(root, &absolute));
+        let relative = relative(root, &absolute);
+        if js_test_file(&absolute, &relative, scan) {
+            found.push(relative);
         }
         return;
     }
@@ -50,19 +58,87 @@ pub fn collect(root: &Path, path: &Path, found: &mut Vec<String>) {
             continue;
         }
         if entry.is_dir() {
-            collect(root, &entry, found);
-        } else if js_test_file(&entry, &name) {
-            found.push(relative(root, &entry));
+            collect(root, &entry, found, scan);
+        } else {
+            let relative = relative(root, &entry);
+            if js_test_file(&entry, &relative, scan) {
+                found.push(relative);
+            }
         }
     }
 }
 
-fn js_test_file(path: &Path, name: &str) -> bool {
-    if crucible_js::is_test_file(name) {
-        return true;
+fn js_test_file(path: &Path, relative_name: &str, scan: &[String]) -> bool {
+    let name = relative_name.rsplit('/').next().unwrap_or(relative_name);
+    if name.ends_with(".crucible.md") {
+        return std::fs::read_to_string(path)
+            .is_ok_and(|text| crucible_js::markdown_has_script(&text));
     }
-    name.ends_with(".crucible.md")
-        && std::fs::read_to_string(path).is_ok_and(|text| crucible_js::markdown_has_script(&text))
+    if name.ends_with(".json") || !crucible_js::is_script(name) {
+        return false;
+    }
+    scan.iter()
+        .any(|pattern| crucible_rules::glob::matches(pattern, relative_name))
+}
+
+/// Standalone scripts anywhere under `root` matching a `[scan] js` glob,
+/// skipping hidden folders, `node_modules`, `vendor` and `target`. Markdown
+/// documents still come from the configured paths through [`collect`].
+pub fn scan(root: &Path, scan: &[String], found: &mut Vec<String>) {
+    if scan.is_empty() {
+        return;
+    }
+    let mut by_prefix: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for pattern in scan {
+        by_prefix
+            .entry(crucible_rules::glob::root_prefix(pattern))
+            .or_default()
+            .push(pattern.clone());
+    }
+    for (prefix, patterns) in by_prefix {
+        let start = if prefix.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(prefix.trim_end_matches('/'))
+        };
+        if start.is_dir() {
+            walk(root, &start, &patterns, found);
+        }
+    }
+}
+
+fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    entries.sort();
+    for entry in entries {
+        let name = entry
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "vendor" | "target") {
+            continue;
+        }
+        if entry.is_dir() {
+            walk(root, &entry, scan, found);
+        } else {
+            let relative = relative(root, &entry);
+            if relative.ends_with(".crucible.md") {
+                continue;
+            }
+            let name = relative.rsplit('/').next().unwrap_or(&relative);
+            if !name.ends_with(".json")
+                && crucible_js::is_script(name)
+                && scan
+                    .iter()
+                    .any(|pattern| crucible_rules::glob::matches(pattern, &relative))
+            {
+                found.push(relative);
+            }
+        }
+    }
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -72,6 +148,49 @@ fn relative(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+const MANIFESTS: &[&str] = &[
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lock",
+    "bun.lockb",
+    "pnpm-workspace.yaml",
+    "nx.json",
+    "turbo.json",
+    ".npmrc",
+    "jsconfig.json",
+];
+
+const MODULES: &[&str] = &[
+    "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "vue", "svelte", "astro", "css", "scss",
+    "sass", "less",
+];
+
+fn configures(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let stem_is = |stems: &[&str]| {
+        stems.iter().any(|stem| {
+            name.strip_prefix(stem).is_some_and(|rest| {
+                ["js", "ts", "mjs", "cjs", "mts", "cts"]
+                    .iter()
+                    .any(|ext| rest.strip_prefix('.') == Some(ext))
+            })
+        })
+    };
+    MANIFESTS.contains(&name)
+        || stem_is(&["vitest.config", "vite.config", "vitest.workspace"])
+        || (name.starts_with("tsconfig") && name.ends_with(".json"))
+        || name == ".env"
+        || name.starts_with(".env.")
+}
+
+fn is_module(file: &str) -> bool {
+    file.rsplit_once('.')
+        .is_some_and(|(_, ext)| MODULES.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
 /// The files a change runs, of `files`, and what the run says about it.
 pub fn impact(
     root: &Path,
@@ -79,48 +198,193 @@ pub fn impact(
     widened: bool,
     files: &[String],
 ) -> (Vec<String>, String) {
-    let (scope, note) = crate::vitest::impact(root, change, widened);
-    let note = note.replacen("Vitest", "the JavaScript side", 1);
-    match scope {
-        None => (Vec::new(), note),
-        Some(crate::vitest::Scope::Run(_)) => (files.to_vec(), note),
-        Some(crate::vitest::Scope::Related(modules)) => {
-            let selected = crucible_js::graph::affected(root, files, &modules);
-            let note = format!(
-                "the JavaScript side runs the {} of {} test files that reach {} changed modules",
-                selected.len(),
-                files.len(),
-                modules.len()
-            );
-            (selected, note)
-        }
+    if widened {
+        return (
+            files.to_vec(),
+            "the JavaScript side runs whole: every test runs".to_owned(),
+        );
     }
+    if let Some(deleted) = change.deleted.iter().next() {
+        return (
+            files.to_vec(),
+            format!("the JavaScript side runs whole: {deleted} was deleted"),
+        );
+    }
+    if let Some(folder) = change.files.iter().find(|file| root.join(file).is_dir()) {
+        return (
+            files.to_vec(),
+            format!("the JavaScript side runs whole: {folder} is a folder, a gitlink"),
+        );
+    }
+    if let Some(changed) = change.files.iter().find(|file| configures(file)) {
+        return (
+            files.to_vec(),
+            format!("the JavaScript side runs whole: {changed} configures it"),
+        );
+    }
+    let modules: Vec<String> = change
+        .files
+        .iter()
+        .filter(|file| is_module(file))
+        .cloned()
+        .collect();
+    if modules.is_empty() {
+        return (
+            Vec::new(),
+            "the JavaScript side is left out: no JavaScript changed".to_owned(),
+        );
+    }
+    let selected = crucible_js::graph::affected(root, files, &modules);
+    let note = format!(
+        "the JavaScript side runs the {} of {} test files that reach {} changed modules",
+        selected.len(),
+        files.len(),
+        modules.len()
+    );
+    (selected, note)
+}
+
+/// Keep the discovered JavaScript test files the project's `include` and
+/// `exclude` patterns allow: the same globs apply to `*.crucible.md` documents
+/// and standalone script files.
+pub fn filter(files: &mut Vec<String>, test: &JsTest) {
+    files.retain(|file| {
+        let normalized = file.replace('\\', "/");
+        let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
+        if test
+            .exclude
+            .iter()
+            .any(|pattern| crucible_rules::glob::matches(pattern, normalized))
+        {
+            return false;
+        }
+        test.include.as_ref().is_none_or(|patterns| {
+            patterns
+                .iter()
+                .any(|pattern| crucible_rules::glob::matches(pattern, normalized))
+        })
+    });
+}
+
+/// One runner pool's files: what starts the pool, and the files it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerGroup {
+    /// `built-in` or the named runner.
+    pub name: String,
+    /// The external worker script; none means Crucible's built-in runner.
+    pub script: Option<String>,
+    /// The node binary for this pool.
+    pub node: String,
+    pub files: Vec<String>,
+}
+
+/// The merged frontmatter contexts of `files`, read and validated once per
+/// file. Runner grouping and the worker's `meta()` file both read this map.
+pub fn contexts(
+    root: &Path,
+    files: &[String],
+) -> Result<BTreeMap<String, serde_json::Value>, String> {
+    let mut map = BTreeMap::new();
+    for file in files {
+        let context = crucible_rules::frontmatter::context_for(root, file)?;
+        map.insert(file.clone(), serde_json::Value::Object(context));
+    }
+    Ok(map)
+}
+
+/// Group `files` by their effective runner using contexts already read by
+/// [`contexts`]: `crucible.js_runner` in root, ancestor scope or document
+/// frontmatter overrides `[js] runner`. Every value must be `built-in` or a
+/// name declared under `[js.runners.<name>]`.
+pub fn groups_with(
+    declared: &Js,
+    files: &[String],
+    contexts: &BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<RunnerGroup>, String> {
+    let mut groups: BTreeMap<String, RunnerGroup> = BTreeMap::new();
+    for file in files {
+        let context = contexts
+            .get(file)
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let name = match context.get("js_runner") {
+            Some(serde_json::Value::String(name)) if !name.trim().is_empty() => name.clone(),
+            Some(_) => {
+                return Err(format!(
+                    "{file}: frontmatter `crucible.js_runner` is no runner name"
+                ));
+            }
+            None => declared.runner.clone(),
+        };
+        if !groups.contains_key(&name) {
+            let (script, node) = if name == "built-in" {
+                (None, declared.node.clone())
+            } else {
+                let Some(runner) = declared.runners.get(&name) else {
+                    let mut known = vec!["built-in".to_owned()];
+                    known.extend(declared.runners.keys().cloned());
+                    return Err(format!(
+                        "{file}: js_runner `{name}` names no [js.runners.{name}] (known: {})",
+                        known.join(", ")
+                    ));
+                };
+                (
+                    Some(runner.script.clone()),
+                    runner.node.clone().or_else(|| declared.node.clone()),
+                )
+            };
+            groups.insert(
+                name.clone(),
+                RunnerGroup {
+                    name: name.clone(),
+                    script,
+                    node: node.unwrap_or_else(|| "node".to_owned()),
+                    files: Vec::new(),
+                },
+            );
+        }
+        groups
+            .get_mut(&name)
+            .expect("the group was inserted")
+            .files
+            .push(file.clone());
+    }
+    Ok(groups.into_values().collect())
 }
 
 /// What starts the run's workers.
 pub struct Start<'a> {
     pub runner: &'a crucible_js::Runner,
-    pub declared: &'a Js,
     pub root: &'a Path,
     pub filter: Option<&'a str>,
+    /// The external worker script; none means Crucible's own runner.
+    pub script: Option<&'a str>,
+    /// The `node` binary that starts the pool.
+    pub node: &'a str,
     /// The folder V8's compile cache lives in.
     pub compile_cache: PathBuf,
     /// Where each file's raw coverage goes, under `--coverage`.
     pub coverage: Option<PathBuf>,
     /// The merged frontmatter context per file, as JSON.
     pub meta_file: Option<PathBuf>,
+    /// The project's TOML config file (`CRUCIBLE_CONFIG_FILE`); none: no config.
+    pub config_file: Option<PathBuf>,
+    /// Rewrite existing JS file snapshots instead of failing a mismatch.
+    pub update_snapshots: bool,
 }
 
-/// Write the merged frontmatter context of every JavaScript test file for
-/// the runner's `meta()`, or None when no file has any context.
-pub fn write_meta(root: &Path, cache: &Path, files: &[String]) -> Result<Option<PathBuf>, String> {
-    let mut map = serde_json::Map::new();
-    for file in files {
-        let context = crucible_rules::frontmatter::context_for(root, file)?;
-        if !context.is_empty() {
-            map.insert(file.clone(), serde_json::Value::Object(context));
-        }
-    }
+/// Write the merged frontmatter context per JavaScript test file for the
+/// runner's `meta()`, or None when no file has any context.
+pub fn write_meta(
+    cache: &Path,
+    contexts: &BTreeMap<String, serde_json::Value>,
+) -> Result<Option<PathBuf>, String> {
+    let map: serde_json::Map<String, serde_json::Value> = contexts
+        .iter()
+        .filter(|(_, context)| context.as_object().is_some_and(|map| !map.is_empty()))
+        .map(|(file, context)| (file.clone(), context.clone()))
+        .collect();
     if map.is_empty() {
         return Ok(None);
     }
@@ -133,14 +397,14 @@ pub fn write_meta(root: &Path, cache: &Path, files: &[String]) -> Result<Option<
 impl Start<'_> {
     /// The `node` the workers run on.
     pub fn node(&self) -> &str {
-        self.declared.node.as_deref().unwrap_or("node")
+        self.node
     }
 
     fn command(&self) -> Command {
-        let mut command = match &self.declared.runner {
-            Some(runner) => {
+        let mut command = match self.script {
+            Some(script) => {
                 self.runner
-                    .external(self.node(), &self.root.join(runner), self.root, self.filter)
+                    .external(self.node(), &self.root.join(script), self.root, self.filter)
             }
             None => self.runner.worker(self.node(), self.root, self.filter),
         };
@@ -150,6 +414,16 @@ impl Start<'_> {
         }
         if let Some(meta) = &self.meta_file {
             command.env("CRUCIBLE_JS_META_FILE", meta);
+        }
+        command.env(
+            "CRUCIBLE_CONFIG_FILE",
+            self.config_file
+                .as_deref()
+                .map(|path| path.as_os_str())
+                .unwrap_or_else(|| std::ffi::OsStr::new("")),
+        );
+        if self.update_snapshots {
+            command.env("CRUCIBLE_JS_UPDATE_SNAPSHOTS", "1");
         }
         command
     }
@@ -181,36 +455,45 @@ pub fn start(start: &Start<'_>, files: Vec<String>, jobs: usize) -> mpsc::Receiv
 /// A `Start`, owned, for the pool's thread.
 struct Parts {
     runner: crucible_js::Runner,
-    declared: Js,
     root: PathBuf,
     filter: Option<String>,
+    script: Option<String>,
+    node: String,
     compile_cache: PathBuf,
     coverage: Option<PathBuf>,
     meta_file: Option<PathBuf>,
+    config_file: Option<PathBuf>,
+    update_snapshots: bool,
 }
 
 impl Parts {
     fn of(start: &Start<'_>) -> Self {
         Self {
             runner: start.runner.clone(),
-            declared: start.declared.clone(),
             root: start.root.to_owned(),
             filter: start.filter.map(str::to_owned),
+            script: start.script.map(str::to_owned),
+            node: start.node.to_owned(),
             compile_cache: start.compile_cache.clone(),
             coverage: start.coverage.clone(),
             meta_file: start.meta_file.clone(),
+            config_file: start.config_file.clone(),
+            update_snapshots: start.update_snapshots,
         }
     }
 
     fn command(&self) -> Command {
         Start {
             runner: &self.runner,
-            declared: &self.declared,
             root: &self.root,
             filter: self.filter.as_deref(),
+            script: self.script.as_deref(),
+            node: &self.node,
             compile_cache: self.compile_cache.clone(),
             coverage: self.coverage.clone(),
             meta_file: self.meta_file.clone(),
+            config_file: self.config_file.clone(),
+            update_snapshots: self.update_snapshots,
         }
         .command()
     }
@@ -265,4 +548,79 @@ pub fn coverage_artifacts(
     }
     let _ = std::fs::remove_dir_all(dir.join("sources"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(files: &[&str], include: Option<&[&str]>, exclude: &[&str]) -> Vec<String> {
+        let test = JsTest {
+            include: include.map(|list| list.iter().map(|s| (*s).to_owned()).collect()),
+            exclude: exclude.iter().map(|s| (*s).to_owned()).collect(),
+            ..JsTest::default()
+        };
+        let mut files: Vec<String> = files.iter().map(|s| (*s).to_owned()).collect();
+        filter(&mut files, &test);
+        files
+    }
+
+    #[test]
+    fn include_and_exclude_globs_filter_standalone_but_not_markdown() {
+        let files = [
+            "tests/a.test.mjs",
+            "tests/deep/b.spec.ts",
+            "tests/skip.test.mjs",
+            "tests/M.crucible.md",
+        ];
+        assert_eq!(
+            kept(&files, None, &[]),
+            [
+                "tests/a.test.mjs",
+                "tests/deep/b.spec.ts",
+                "tests/skip.test.mjs",
+                "tests/M.crucible.md"
+            ]
+        );
+        assert_eq!(
+            kept(&files, Some(&["tests/**/*.test.mjs"]), &[]),
+            ["tests/a.test.mjs", "tests/skip.test.mjs"]
+        );
+        assert_eq!(
+            kept(
+                &files,
+                Some(&["tests/**/*.test.mjs", "tests/**/*.crucible.md"]),
+                &[]
+            ),
+            [
+                "tests/a.test.mjs",
+                "tests/skip.test.mjs",
+                "tests/M.crucible.md"
+            ]
+        );
+        assert_eq!(
+            kept(&files, None, &["**/skip.test.mjs"]),
+            [
+                "tests/a.test.mjs",
+                "tests/deep/b.spec.ts",
+                "tests/M.crucible.md"
+            ]
+        );
+        assert_eq!(
+            kept(
+                &files,
+                Some(&["**/*.{test,spec}.?(c|m)[jt]s?(x)"]),
+                &["**/*.spec.*"]
+            ),
+            ["tests/a.test.mjs", "tests/skip.test.mjs"]
+        );
+        assert_eq!(
+            kept(&files, None, &["tests/**/*.crucible.md"]),
+            [
+                "tests/a.test.mjs",
+                "tests/deep/b.spec.ts",
+                "tests/skip.test.mjs"
+            ]
+        );
+    }
 }

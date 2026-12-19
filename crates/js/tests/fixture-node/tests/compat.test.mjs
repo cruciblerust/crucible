@@ -84,6 +84,10 @@ describe('custom matchers, poll and snapshots', () => {
     expect(12).not.toBeDivisibleBy(5);
     let n = 0;
     await expect.poll(() => ++n, { interval: 5, timeout: 500 }).toBe(3);
-    expect({ a: 1 }).toMatchInlineSnapshot('{ a: 1 }');
+    expect({ a: 1 }).toMatchInlineSnapshot(`
+      {
+        "a": 1,
+      }
+    `);
   });
 });

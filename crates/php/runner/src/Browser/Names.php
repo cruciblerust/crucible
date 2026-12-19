@@ -8,7 +8,7 @@ use LogicException;
 
 /**
  * The names Crucible's browser tier gives a test, answered by crucible's own classes once
- * the run declares a browser (`"browser"` in the root crucible.md). Aliased before the
+ * the run declares a browser (`[php.browser]` in the root crucible.toml). Aliased before the
  * bootstrap, as the phpunit names are: a project that installs Crucible too still reaches
  * crucible's here, and a name already declared refuses the run.
  */

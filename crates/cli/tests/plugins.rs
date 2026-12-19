@@ -1,5 +1,5 @@
 //! The lib's process plugins on the PHP side, declared in the root
-//! `crucible.md`: a subscriber fed the event stream, a progress view whose
+//! `crucible.toml`: a subscriber fed the event stream, a progress view whose
 //! stdout is the run's while it goes, and a report-format plugin handed the
 //! run report's JSON.
 
@@ -9,15 +9,13 @@ use common::{crucible, said, says};
 const TESTS: &str =
     "# A\n\n```php\nit('adds', function (): void { expect(1 + 1)->toBe(2); });\n```\n";
 
-/// `plugins`, the JSON object the root `crucible.md` declares.
+/// `[plugins]`, the root `crucible.toml` declares.
 fn project(test: &str, plugins: &str) -> std::path::PathBuf {
     let root = common::root("plugins", test, &["tests"]);
     std::fs::write(root.join("tests/A.crucible.md"), TESTS).unwrap();
-    std::fs::write(
-        root.join("crucible.md"),
-        format!("# The run\n\n```json\n{{\"plugins\": {plugins}}}\n```\n"),
-    )
-    .unwrap();
+    let value: serde_json::Value =
+        serde_json::from_str(&format!("{{\"plugins\": {plugins}}}")).unwrap();
+    common::write_config(&root, &value);
     root
 }
 
@@ -84,7 +82,7 @@ fn what_no_plugin_can_do_is_refused() {
     for (args, why) in [
         (
             &["--subscriber", "copy"][..],
-            "no subscriber `copy`: crucible.md declares plugins under `plugins`, and tap are",
+            "no subscriber `copy`: crucible.toml declares plugins under `plugins`, and tap are",
         ),
         (
             &["--view", "count", "--format", "json"][..],
@@ -108,7 +106,7 @@ fn what_no_plugin_can_do_is_refused() {
     let said = said(&output);
     says(
         &said,
-        &["crucible.md: the plugin `p` has an unknown kind `reporter`"],
+        &["crucible.toml: the plugin `p` has an unknown kind `reporter`"],
     );
     assert_eq!(Some(2), output.status.code(), "{said}");
 }

@@ -6,10 +6,17 @@ pub const MANUAL: &str = include_str!("../MANUAL.md");
 /// The starter `crucible.toml` written at the project root.
 pub fn starter() -> String {
     "\
+#:schema https://cruciblerust.github.io/crucible/schema/config.schema.json
 # Crucible configuration for this project.
 # cacheDirectory = \".temp/crucible\"
 
-# Each check, runner and plugin is a table under this one, and
+# Shared settings stay at the top level; each side owns its table:
+#   [php]   bootstrap, declare, source, ini, environment, coverage, impact, browser
+#   [js]    runner, runners, node, setupFiles, globals, timeouts, include/exclude
+#   [rust]  laravel, runners
+#   [scan]  php/js glob patterns for legacy inline PHP and standalone JS files
+#
+# Each check and plugin is a table under this one, and
 # `cargo crucible extensions` lists them. A check, for example:
 #
 # [checks.cpd]

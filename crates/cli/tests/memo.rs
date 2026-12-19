@@ -13,7 +13,7 @@ fn memo_and_fixtures_compute_once_across_parallel_workers() {
     std::fs::write(
         root.join("tests/crucible.md"),
         format!(
-            "---\nfixtures:\n  shared:\n    command: [sh, -c, \"printf x >> {fixture_path}; printf value\"]\n  config:\n    value: {{ ticket: PROJ-1 }}\n---\n\n# Scope\n"
+            "---\ncrucible:\n  fixtures:\n    shared:\n      command: [sh, -c, \"printf x >> {fixture_path}; printf value\"]\n    config:\n      value: {{ ticket: PROJ-1 }}\n---\n\n# Scope\n"
         ),
     )
     .unwrap();

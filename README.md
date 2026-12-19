@@ -8,7 +8,7 @@
 Laravel, Laravel for Rust and Vitest-style JavaScript: one binary, one set of rules, one event
 stream, one report.
 
-**Version 1.2.1** · `cargo-crucible` on crates.io · Rust 1.99 or newer · PHP 8.4, 8.5 and 8.6 ·
+**Version 1.3.0** · `cargo-crucible` on crates.io · Rust 1.99 or newer · PHP 8.4, 8.5 and 8.6 ·
 Node 22.15 or newer · MIT
 
 Site: [cruciblerust.github.io/crucible](https://cruciblerust.github.io/crucible/) ·
@@ -34,8 +34,8 @@ Use it for:
 
 - **a Rust project**, the loop below;
 - **a PHP or Laravel project**, with selection by the class graph, coverage, browser tests
-  through the project's Playwright, its JavaScript side (Crucible's own runner, Vitest, or any
-  runner speaking its worker protocol such as vapor-chamber's vc-test), and its checks
+  through the project's Playwright, its JavaScript side (Crucible's own runner, or any runner
+  speaking its worker protocol such as vapor-chamber's vc-test), and its checks
   (PHPStan, phpcpd, any command) in one run;
 - **a JavaScript or Vue project**, its Vitest-style tests with V8 coverage and the same report;
 - **a system made of several**, each side tested by the same tool and read the same way;
@@ -127,11 +127,21 @@ it('creates a user', function () {
 ```
 ````
 
-The project's root `crucible.md` declares the run in one `json` fence: the bootstrap, the
-foreign names to answer (`phpunit`, for the Laravel and vendor code that calls them), the source
-folders, PHP settings, coverage floors, checks, the JavaScript side (Crucible's runner, a named
-worker, or Vitest), the browser tier and plugins. Nothing is inferred from what the project
-installs, and an unknown key refuses the run.
+The project's `crucible.toml` declares the run in side-owned tables: `[php]` holds the bootstrap,
+the foreign names to answer (`phpunit`, for the Laravel and vendor code that calls them), the
+source folders, PHP settings, coverage floors, impact rules and the browser tier; `[js]` holds
+the JavaScript runner and test options; `[rust]` holds the Laravel rules and Markdown block
+runners; shared `[checks]`, `[plugins]`, `tests` and `cacheDirectory` stay at the top level, and
+`[scan]` names explicit legacy globs (`php` for inline `.php` tests, `js` for standalone
+`*.test.*`/`*.spec.*` files). The same TOML file is the project configuration of every side; it
+is at the root, else `tests/crucible.toml`, and `--config FILE` / `--no-config` override it.
+Nothing is inferred from what the project installs, and every file is checked against the
+shipped [config schema](https://cruciblerust.github.io/crucible/schema/config.schema.json): an
+unknown key or old shape refuses the run. See [BREAKING-CHANGES.md](BREAKING-CHANGES.md) for the
+namespaced shape and mechanical replacements. Markdown frontmatter uses the same split:
+`crucible:` holds engine controls (`uses`, `datasets`, `group`, `skip`, `alone`, `tags`, `refs`,
+`vars`, `fixtures`, `cells`, `cache`, `js_runner`) and `meta:` holds custom context, validated
+against the [frontmatter schema](https://cruciblerust.github.io/crucible/schema/frontmatter.schema.json).
 
 PHP 8.4, 8.5 or 8.6; an older PHP refuses the run by name. Xdebug or pcov for coverage. The
 side also carries PHPUnit-style test doubles (`createMock`, `createStub`, partial mocks and
@@ -147,13 +157,27 @@ cover the PHP developer loop. See the
 
 ## The JavaScript side
 
-Declare `js` in the root `crucible.md` and Crucible runs the project's `*.test.*` and `*.spec.*`
-files on warm workers, one module graph per file, in the same run, report and exit code as the
-PHP tests (D-081).
+Declare `js` in `crucible.toml` and Crucible runs the `js` and `ts` fences of your
+`.crucible.md` documents on warm workers, one module graph per file, in the same run, report and
+exit code as the PHP tests (D-081).
 
-```json
-{"js": {}}
+```toml
+[js]
 ```
+
+````md
+# Sum
+
+```js
+import { expect, it } from 'vitest';
+it('adds', () => { expect(1 + 1).toBe(2); });
+```
+````
+
+Standalone Vitest-style `*.test.*` and `*.spec.*` files are the legacy shape and are not scanned
+by default; opt in with `[scan] js = ["**/*.test.*", "**/*.spec.*"]` in `crucible.toml`. The same
+rule holds for PHP inline tests: `#[Check]`/`@crucible` `.php` files are discovered only when
+`[scan] php` names matching globs, such as `php = ["app/**/*.php"]`.
 
 Crucible's runner answers `import { describe, it, expect } from 'vitest'` with its own API: no
 Vitest is installed or started. TypeScript and TSX run with Node's type stripping, and when the
@@ -161,39 +185,55 @@ project has its own Vite, files load through it, so Vue single-file components, 
 plugins work as in the project's build. It covers `describe`, `test`/`it`, hooks,
 `only`/`skip`/`todo`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` (with the mock matchers
 `toHaveBeenCalled*` and `toHaveReturned*`), fake timers (`vi.useFakeTimers`, advance/run,
-`vi.setSystemTime`), `expect.extend`, `expect.poll`, and file or inline snapshots
-(`toMatchSnapshot`, `toMatchInlineSnapshot`). Module mocking (`vi.mock`) is not built in;
-projects needing it use the `vitest` declaration (D-070) or a named worker. `--filter`,
-`--changed`, `--related` (by an Oxc import graph) and `--coverage` (V8 precise coverage per
-test, in the same artifacts as PHP) reach it.
+`vi.setSystemTime`), `expect.extend`, `expect.poll`, module mocking (`vi.mock`, `vi.hoisted`,
+`vi.doMock`, `vi.unmock`, `vi.importActual`, `vi.importMock`) and file or inline snapshots
+(`toMatchSnapshot`, `toMatchInlineSnapshot`). The `[js]` table of `crucible.toml` supplies
+`setupFiles`, `globals`, `testTimeout`, `hookTimeout`, `environment: 'jsdom'`, `alias`/`define`,
+`include`/`exclude` for standalone files and the mock reset flags. `--filter`, `--changed`,
+`--related` (by an Oxc import graph) and
+`--coverage` (V8 precise coverage per test, in the same artifacts as PHP) reach it.
 
 ```sh
 cargo-crucible --filter 'adds' --coverage
 ```
 
-Any runner that speaks the worker protocol in `crates/js/PROTOCOL.md` can take Crucible's place:
+Any runner that speaks the worker protocol in `crates/js/PROTOCOL.md` can take Crucible's place,
+as a named runner, and a document can pick its runner in `crucible.js_runner` frontmatter:
 
-```json
-{"js": {"runner": "scripts/vc-test/cli.mjs", "node": "node"}}
+```toml
+[js]
+runner = "vc-test"
+node = "node"
+
+[js.runners.vc-test]
+script = "scripts/vc-test/cli.mjs"
+```
+
+```md
+---
+crucible:
+  js_runner: vc-test
+---
 ```
 
 vapor-chamber's vc-test speaks that protocol (`--crucible-worker`), so its Vue and TypeScript
-suite runs under Crucible with the same live map and coverage. `js` and `vitest` are mutually
-exclusive: a project's JavaScript tests run on one of them. Node 22.15 or newer; an older Node
-refuses the run by name.
+suite runs under Crucible with the same live map and coverage. `cargo-crucible schema
+config|frontmatter` prints the JSON Schemas that bind the shapes, and MCP exposes them through
+`crucible_schema`. Node 22.15 or newer; an older Node refuses the run by name.
 
 ## The shape
 
 On the JavaScript side:
 
-- **Vitest-style tests** — `describe`, `it`, `test`, `expect`, hooks and `it.each`; files named
-  `*.test.*` or `*.spec.*`.
+- **Vitest-style tests** — `describe`, `it`, `test`, `expect`, hooks and `it.each`; in
+  `.crucible.md` `js`/`ts` fences (standalone `*.test.*`/`*.spec.*` files opt in through
+  `[scan] js`).
 - **Warm workers** — files run one after another on adaptive `node` workers (measured on 120 Vue
   SFC files: 1.24 s at `--jobs 1`, 0.99 s at `--jobs 2`, 1.02 s at `--jobs 4`, 1.22 s at
   `--jobs 8`), each file in its own module graph, with a V8 compile cache under the run's cache
   directory. PHP and JavaScript files run together, sharing the `--jobs` budget.
-- **A named worker** — `js.runner` starts a script that speaks `crates/js/PROTOCOL.md`; vc-test
-  is one.
+- **A named worker** — `[js] runner = "name"` selects `[js.runners.name]`, a script that speaks
+  `crates/js/PROTOCOL.md`; `crucible.js_runner` picks one per document; vc-test is one.
 - **V8 coverage** — per-test precise coverage becomes the same lines/map artifacts PHP writes.
 
 On the PHP side:
@@ -204,7 +244,7 @@ On the PHP side:
   written for Pest is read as Pest means it, with no Pest installed.
 - **The PHPUnit names** — answered only when the run declares them, for the Laravel and vendor
   code that calls them; no way to write a test.
-- **Checks** — `command`, `phpstan` and `phpcpd`, declared in the root `crucible.md`, run before
+- **Checks** — `command`, `phpstan` and `phpcpd`, declared in `crucible.toml`, run before
   the tests, in the same report.
 
 On the Rust side:
@@ -245,14 +285,15 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
   SARIF, NDJSON and PDF.
 - **The cache formats** PHP Crucible publishes, which the PHP and JavaScript sides write under
   `.crucible.cache`.
-- **The root `crucible.md` declarations** of the PHP side (json fence or frontmatter), and the
-  `.crucible.md` test file with frontmatter metadata/context and multi-file documents.
+- **The `crucible.toml` project configuration** shared by PHP, JavaScript and Rust (with the PHP
+  side's run declarations), and the `.crucible.md` test file with frontmatter metadata/context and
+  multi-file documents.
 - **The JavaScript side** (D-081): Vitest-style tests on Node 22.15+, its own runner or a named
   worker speaking `crates/js/PROTOCOL.md`, V8 coverage, and the shared live map (D-082).
 
 ## Status
 
-Version 1.2.1. `cargo-crucible` and its seven libs, requiring Rust 1.99; the PHP side runs on
+Version 1.3.0. `cargo-crucible` and its seven libs, requiring Rust 1.99; the PHP side runs on
 PHP 8.4, 8.5 and 8.6, and the JavaScript side on Node 22.15 or newer. The Laravel pass is the
 default for a Laravel for Rust project; nextest, configured checks and structured findings are in
 place. More framework rules are next.

@@ -106,8 +106,8 @@ and "Exit codes").
 | Option | Meaning |
 |---|---|
 | `--root DIR` | The project's root, which holds `crucible.md` or `composer.json`; the working directory by default |
-| `--config FILE` | Read declarations from `FILE` instead of `<root>/crucible.md` |
-| `--no-config` | Ignore `crucible.md` declarations and use defaults (cache `.crucible.cache`, tests under `tests`) |
+| `--config FILE` | Read configuration from `FILE` instead of `<root>/crucible.toml` (or `<root>/tests/crucible.toml`) |
+| `--no-config` | Ignore `crucible.toml` configuration and use defaults (cache `.crucible.cache`, tests under `tests`) |
 | `--php BIN` | The `php` each test file runs in; `php` by default |
 | `--jobs N` | Test files at once; the machine's cores by default |
 | `--events FILE` | Write the run's event stream to `FILE` |
@@ -142,7 +142,7 @@ and "Exit codes").
 | `--order-by ORDER` | Run the files in `default`, `defects`, `duration`, `random` or `reverse` order |
 | `--random-order-seed N` | Seed `--order-by random`; the clock by default, and said |
 | `--subscriber NAME` | Feed a declared subscriber plugin the event stream; repeatable |
-| `--only SIDES` | Run only these sides, comma-separated: `php`, `js`, `vitest` |
+| `--only SIDES` | Run only these sides, comma-separated: `php`, `js` |
 | `--tag TAG` | Run tests whose document/cell frontmatter tags include `TAG`; repeatable (any) |
 | `--exclude-tag TAG` | Never run tests with `TAG`; repeatable |
 | `--ref KEY=VALUE` | Run tests whose frontmatter refs contain `KEY: VALUE`; repeatable (any) |
@@ -159,6 +159,13 @@ and "Exit codes").
 | `--lock-timeout SECONDS` | Wait this long for another run's file lock before failing (default 300) |
 | `--view NAME` | The live view: `auto` and `map` (the default on a terminal that redraws) draw the run as a map inline, one cell per test, with the running test, elapsed and remaining time and a progress bar, then leave the passed tree and the verdict; `map-fullscreen` draws it on the alternate screen; `plain`, `console` and `console-fullscreen` keep the report alone; any other name runs that declared progress-view plugin |
 | `--help` | Print the usage |
+
+Subcommands of the PHP-side binary: `config` (print the normalized configuration JSON),
+`schema config|frontmatter` (print the JSON Schemas that bind `crucible.toml` and Markdown
+frontmatter), `migrate-config` (write the current `crucible.toml` shape from `phpunit.xml`),
+`extensions`, and `mcp` (Model Context Protocol over stdio). The same schemas are published
+at `https://cruciblerust.github.io/crucible/schema/` and served by MCP `crucible_schema`; see
+BREAKING-CHANGES.md for the namespaced config/frontmatter shape.
 
 ## Formats
 
@@ -200,16 +207,17 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 ### Report, subscriber and progress-view plugins
 
 A plugin is a program in any language, as a check is (D-050), configured under
-`[package.metadata.crucible.plugins.<name>]` or the workspace's table, a package's entry
-replacing the workspace's:
+`crucible.toml`'s `[plugins.<name>]`; the Rust side falls back to Cargo metadata
+(`[package.metadata.crucible.plugins.<name>]` or the workspace's table, a package's entry
+replacing the workspace's) when no file exists:
 
 ```toml
-[package.metadata.crucible.plugins.html]
+[plugins.html]
 kind = "report-format"
 argv = ["python3", "tools/html.py", "{output}"]
 description = "A one-page summary"
 
-[package.metadata.crucible.plugins.dots]
+[plugins.dots]
 kind = "progress-view"
 argv = ["./tools/dots.sh"]
 ```
@@ -310,14 +318,15 @@ changed file counts, as cpd's own `--changed` does.
 ## Runners for other languages
 
 A block in another language runs through a runner configured for its tag (D-044), in
-`[package.metadata.crucible.runners.<name>]` or the workspace's table. A runner that reads
+`crucible.toml`'s `[rust.runners.<name>]`; the Rust side falls back to Cargo metadata
+(`[package.metadata.crucible.runners.<name>]` or the workspace's table) when no file exists. A runner that reads
 standard input gets a document's blocks of its tag piped in, every other line blank, so a
 failure's line is the Markdown's. A runner that cannot, Vitest among them, is a report
 source: Crucible runs the tool's own tests as the tool defines them and reads its report, in a
 step of its own name, each test named by the file the tool names for it.
 
 ```toml
-[package.metadata.crucible.runners.js]
+[rust.runners.js]
 argv = ["node", "--input-type=module", "--test-reporter=junit", "{options}", "-"]
 stdin = true
 source = "[eval1]"
@@ -325,7 +334,7 @@ format = "junit"
 filter = ["--test-name-pattern={}"]
 skip = ["--test-skip-pattern={}"]
 
-[package.metadata.crucible.runners.vitest]
+[rust.runners.vitest]
 argv = ["npx", "vitest", "run", "--reporter=json", "--includeTaskLocation", "--outputFile={results}"]
 format = "vitest-json"
 filter = ["-t", "{}"]
@@ -642,10 +651,10 @@ replace Clippy, and it needs the project to depend on `laravel-rust`. It current
 - `template-target`: an `extends`, `include`, `import` or `from` template target with no matching
   file.
 
-Rules can be ignored in `crucible.toml` (`[laravel] ignore = [...]`) or Cargo metadata; the step still reports how many findings it suppressed:
+Rules can be ignored in `crucible.toml` (`[rust.laravel] ignore = [...]`); the Rust side falls back to Cargo metadata (`[package.metadata.crucible.laravel]` and the workspace's table) when no file exists. The step still reports how many findings it suppressed:
 
 ```toml
-[package.metadata.crucible.laravel]
+[rust.laravel]
 ignore = ["view-missing"]
 ```
 
@@ -669,7 +678,7 @@ is declared in configuration, and Crucible reads its `schema_version: 1` JSON. T
 `--check cpd` is the same contract with no config.
 
 ```toml
-[package.metadata.crucible.checks.cpd]
+[checks.cpd]
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
 changed = true
@@ -682,8 +691,9 @@ cpd is not a dependency. Install it where you want the check:
 cargo install cargo-cpd
 ```
 
-For a workspace, use `[workspace.metadata.crucible.checks.<name>]`. A root-package entry wins
-over a workspace entry with the same name. Configured checks run after the tests, in addition to
+With no `crucible.toml`, the Rust side falls back to Cargo metadata
+(`[workspace.metadata.crucible.checks.<name>]` / `[package.metadata.crucible.checks.<name>]`);
+a root-package entry wins over a workspace entry with the same name. Configured checks run after the tests, in addition to
 any `--check` names.
 
 | Format | Contract |

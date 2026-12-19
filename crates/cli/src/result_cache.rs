@@ -3,7 +3,7 @@
 //! byte-identical to a previous all-pass run is not run again; its tests are
 //! reported `cached`. Only passes/skips are ever stored; failures, risky,
 //! flaky, filtered/selected runs, coverage/observe/update-snapshots, browser
-//! runs and frontmatter `cache: false` are never cached.
+//! runs and frontmatter `crucible.cache: false` are never cached.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -33,7 +33,7 @@ struct FileDeps {
 }
 
 /// The run's cache plan: per file either its dependency list or None when the
-/// file cannot be cached (frontmatter `cache: false`, unreadable dependency).
+/// file cannot be cached (frontmatter `crucible.cache: false`, unreadable dependency).
 pub struct ResultCache {
     root: PathBuf,
     dir: PathBuf,
@@ -223,7 +223,11 @@ fn config_hash(
         bytes.extend_from_slice(value.as_bytes());
         bytes.push(0);
     }
-    let mut paths: Vec<PathBuf> = vec![root.join("crucible.md")];
+    let mut paths: Vec<PathBuf> = vec![
+        root.join("crucible.md"),
+        root.join("crucible.toml"),
+        root.join("tests/crucible.toml"),
+    ];
     if let Some(path) = config_path {
         paths.push(if path.is_absolute() {
             path.to_path_buf()
@@ -350,23 +354,14 @@ fn fingerprint_for(root: &Path, config: &str, file: &str, deps: &[String]) -> Op
     Some(cache::sha256::hex(&bytes))
 }
 
-/// Whether a document's frontmatter declares `cache: false`.
+/// Whether a document's frontmatter declares `crucible.cache: false`.
 fn cache_disabled(path: &Path) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return true;
     };
-    let mut lines = text.lines();
-    if lines.next().map(str::trim) != Some("---") {
-        return false;
+    match crucible_rules::frontmatter::frontmatter_values(&text) {
+        Ok(Some(values)) => matches!(values.get("cache"), Some(serde_json::Value::Bool(false))),
+        Ok(None) => false,
+        Err(_) => true,
     }
-    for line in lines {
-        let line = line.trim();
-        if line == "---" || line == "..." {
-            return false;
-        }
-        if let Some(value) = line.strip_prefix("cache:") {
-            return value.trim() == "false";
-        }
-    }
-    false
 }

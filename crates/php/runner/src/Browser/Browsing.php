@@ -28,7 +28,7 @@ final class Browsing
     public static function visit(array|string $url, mixed $options = null): Page
     {
         if (self::$handler === null) {
-            throw new ProtocolError('visit(): the run declares no browser; the root crucible.md declares one with "browser": {"requestHandler": ...}');
+            throw new ProtocolError('visit(): the run declares no browser; the root crucible.toml declares one with [php.browser] requestHandler = ...');
         }
         if (!is_string($url) || $options !== null) {
             throw new Error('visit() in crucible takes one address and no context options');

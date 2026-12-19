@@ -12,8 +12,6 @@ use std::process::{Command, Stdio};
 use crucible_php::Runner;
 use serde_json::Value;
 
-use crate::declared::TypeTests;
-
 pub struct TypeResult {
     pub id: String,
     pub outcome: &'static str,
@@ -35,10 +33,11 @@ pub fn run(
     runner: &Runner,
     php: &str,
     root: &Path,
-    config: &TypeTests,
+    paths: &[String],
+    phpstan: Option<&str>,
 ) -> (Vec<TypeResult>, usize) {
     let mut docs = Vec::new();
-    if let Err(why) = collect(root, &config.paths, &mut docs) {
+    if let Err(why) = collect(root, paths, &mut docs) {
         return (
             vec![TypeResult {
                 id: "types::files".to_owned(),
@@ -108,17 +107,7 @@ pub fn run(
         compiled_args.push(compiled_path.display().to_string());
     }
     if type_files == 0 {
-        return (
-            vec![TypeResult {
-                id: "types::files".to_owned(),
-                outcome: "error",
-                message: format!(
-                    "no *.crucible.md document with a `types` fence under {}",
-                    config.paths.join(", ")
-                ),
-            }],
-            0,
-        );
+        return (Vec::new(), 0);
     }
 
     let binary = root.join("vendor/bin/phpstan");
@@ -133,7 +122,7 @@ pub fn run(
         );
     }
     let wrapper = root.join(".crucible.cache/phpstan-types.neon");
-    let user_config = config.phpstan.as_deref().unwrap_or("phpstan.neon");
+    let user_config = phpstan.unwrap_or("phpstan.neon");
     let user_path = if Path::new(user_config).is_absolute() {
         PathBuf::from(user_config)
     } else {
@@ -361,7 +350,7 @@ fn collect(root: &Path, paths: &[String], found: &mut Vec<String>) -> Result<(),
         } else if path.is_dir() {
             walk(root, &path, found);
         } else {
-            return Err(format!("typeTests path {configured} does not exist"));
+            return Err(format!("type-test path {configured} does not exist"));
         }
     }
     Ok(())

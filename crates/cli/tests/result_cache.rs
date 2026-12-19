@@ -90,7 +90,7 @@ fn changing_a_required_php_source_invalidates_the_cache() {
 
 #[test]
 fn frontmatter_cache_false_never_reuses_a_result() {
-    let (root, marker) = project("optout", "---\ncache: false\n---\n", "");
+    let (root, marker) = project("optout", "---\ncrucible:\n  cache: false\n---\n", "");
     for expected in ["x", "xx"] {
         let output = crucible(&root, &["--jobs", "1"]);
         let said = said(&output);

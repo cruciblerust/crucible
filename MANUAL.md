@@ -1,6 +1,6 @@
 # Crucible — Manual
 
-**Status:** `1.2.1`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
+**Status:** `1.3.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
 crates.io. This manual describes what the binary does today, and marks the next decisions
 separately. It is the document the website renders. Sections 3 to 8 are the Rust side, section 9
 the PHP and JavaScript sides, section 10 what every side shares.
@@ -27,9 +27,10 @@ when uncertain, run more rather than silently select less.
 Crucible 1.0 runs a PHP project's tests too, with the same binary (D-062). The PHP side brings
 its own PHP runner, built in: a project's `.crucible.md` tests, and tests written for Pest, read
 as Pest means them, with no PHPUnit or Pest installed (section 9). Crucible 1.2 adds the
-JavaScript side (D-081): a root `crucible.md` that declares `js` runs the project's
-`*.test.*`/`*.spec.*` files on warm `node` workers with Crucible's own runner, or a runner that
-speaks its protocol, in the same run, report and exit code. Every side shares the rules, the
+JavaScript side (D-081): a `crucible.toml` that declares `js` runs the `js`/`ts` cells of
+`*.crucible.md` documents on warm `node` workers with Crucible's own runner, or a runner that
+speaks its protocol (legacy standalone `*.test.*`/`*.spec.*` files opt in with
+`[scan] js` globs), in the same run, report and exit code. Every side shares the rules, the
 event stream, the reports, the readers, the plugins and the live terminal map (section 10), so a
 run reads the same in a terminal, in CI and to an agent.
 
@@ -66,8 +67,8 @@ For the PHP side:
   refuses the run by name, before any test file runs.
 - Xdebug or pcov (optional), for `--coverage`. An Xdebug loaded in another mode is switched to
   coverage mode; one not loaded is loaded by name (D-076).
-- Node with the project's Playwright and its Chromium (optional), for browser tests; the
-  project's Vitest (optional), for its JavaScript tests.
+- Node 22.15 or newer with the project's Vite and jsdom (optional), for JavaScript tests;
+  the project's Playwright and its Chromium (optional), for browser tests.
 - PHPStan, phpcpd-next (optional), for the checks a run declares.
 
 From crates.io:
@@ -404,14 +405,16 @@ replace Clippy, and it needs the project to depend on `laravel-rust`. It current
 - two `#[command("name")]` functions with the same command name;
 - an `extends`, `include`, `import` or `from` template target with no matching file.
 
-Rules can be ignored in Cargo metadata. The step still reports how many findings it suppressed:
+Rules can be ignored in `crucible.toml` (`[rust.laravel] ignore = [...]`); when no file exists, the Rust
+side falls back to Cargo metadata (`[package.metadata.crucible.laravel]`, and the workspace's
+table, whose lists are combined). The step still reports how many findings it suppressed:
 
 ```toml
-[package.metadata.crucible.laravel]
+[rust.laravel]
 ignore = ["view-missing"]
 ```
 
-`[workspace.metadata.crucible.laravel]` works too; the two lists are combined. An unknown rule is
+An unknown rule is
 an error, not a silent no-op. `cargo crucible --rules` lists the names and what each reports;
 `--explain <rule>` prints one. Neither reads the project.
 
@@ -420,13 +423,16 @@ framework checks later without changing the report shape.
 
 ### Check plugins
 
-A tool can wire itself in through Cargo metadata; no separate config file is needed. This is the
-check-plugin surface: any tool that can be invoked as an argv and speak one of the formats below
-is compatible. cpd is the reference plugin; it stays a separate crates.io tool and Crucible reads
-its `schema_version: 1` JSON. The built-in `--check cpd` is the same contract without config.
+A tool can wire itself in through `crucible.toml` (`[checks.<name>]`); when no file exists, the
+Rust side falls back to Cargo metadata (`[package.metadata.crucible.checks.<name>]` and the
+workspace's table, a root-package entry winning over a workspace entry of the same name). This is
+the check-plugin surface: any tool that can be invoked as an argv and speak one of the formats
+below is compatible. cpd is the reference plugin; it stays a separate crates.io tool and Crucible
+reads its `schema_version: 1` JSON. The built-in `--check cpd` is the same contract without
+config.
 
 ```toml
-[package.metadata.crucible.checks.cpd]
+[checks.cpd]
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
 changed = true
@@ -439,8 +445,7 @@ cpd is not a dependency. Install it where you want the check:
 cargo install cargo-cpd
 ```
 
-Use `[workspace.metadata.crucible.checks.<name>]` for a workspace; a root-package entry with the
-same name wins. Configured checks run after the tests, in addition to explicit `--check` names.
+Configured checks run after the tests, in addition to explicit `--check` names.
 
 The formats are `exit` (exit code only), `cpd-json` (cpd schema 1) and `crucible-json`:
 
@@ -544,16 +549,17 @@ cargo crucible --format agent --report junit=target/crucible-junit.xml \
 #### Report, subscriber and progress-view plugins
 
 A plugin is a program in any language, as a check is (D-050), configured under
-`[package.metadata.crucible.plugins.<name>]` or the workspace's table, a package's entry
-replacing the workspace's:
+`crucible.toml`'s `[plugins.<name>]`; the Rust side falls back to Cargo metadata
+(`[package.metadata.crucible.plugins.<name>]` or the workspace's table, a package's entry
+replacing the workspace's) when no file exists:
 
 ```toml
-[package.metadata.crucible.plugins.html]
+[plugins.html]
 kind = "report-format"
 argv = ["python3", "tools/html.py", "{output}"]
 description = "A one-page summary"
 
-[package.metadata.crucible.plugins.dots]
+[plugins.dots]
 kind = "progress-view"
 argv = ["./tools/dots.sh"]
 ```
@@ -675,14 +681,15 @@ changed file counts, as cpd's own `--changed` does.
 ### Runners for other languages
 
 A block in another language runs through a runner configured for its tag (D-044), in
-`[package.metadata.crucible.runners.<name>]` or the workspace's table. A runner that reads
-standard input gets a document's blocks of its tag piped in, every other line blank, so a
-failure's line is the Markdown's. A runner that cannot, Vitest among them, is a report
+`crucible.toml`'s `[rust.runners.<name>]`; the Rust side falls back to Cargo metadata
+(`[package.metadata.crucible.runners.<name>]` or the workspace's table) when no file exists. A
+runner that reads standard input gets a document's blocks of its tag piped in, every other line
+blank, so a failure's line is the Markdown's. A runner that cannot, Vitest among them, is a report
 source: Crucible runs the tool's own tests as the tool defines them and reads its report, in a
 step of its own name, each test named by the file the tool names for it.
 
 ```toml
-[package.metadata.crucible.runners.js]
+[rust.runners.js]
 argv = ["node", "--input-type=module", "--test-reporter=junit", "{options}", "-"]
 stdin = true
 source = "[eval1]"
@@ -690,7 +697,7 @@ format = "junit"
 filter = ["--test-name-pattern={}"]
 skip = ["--test-skip-pattern={}"]
 
-[package.metadata.crucible.runners.vitest]
+[rust.runners.vitest]
 argv = ["npx", "vitest", "run", "--reporter=json", "--includeTaskLocation", "--outputFile={results}"]
 format = "vitest-json"
 filter = ["-t", "{}"]
@@ -705,24 +712,58 @@ that exits non-zero without reporting a failing test fails its step.
 
 ### Project configuration
 
-The Rust side reads per-project configuration from `crucible.toml` at the project root,
+Every side reads per-project configuration from `crucible.toml` at the project root,
 falling back to `tests/crucible.toml`. `--config FILE` names another file and `--no-config`
-ignores files and Cargo metadata, leaving the built-in defaults. When no file exists,
-Cargo metadata (`[package.metadata.crucible]` / `[workspace.metadata.crucible]`) is still
-read.
+ignores those files and Cargo metadata, leaving the built-in defaults. When no file exists,
+the Rust side still reads Cargo metadata (`[package.metadata.crucible]` /
+`[workspace.metadata.crucible]`) as a fallback.
 
-The file has the tables `checks`, `plugins`, `runners` and `laravel`, plus `cacheDirectory`:
+The file is one TOML table shared by PHP, JavaScript and Rust, checked against the shipped
+config schema (`crates/rules/schema/config.schema.json`). Shared keys live at the top level
+(`cacheDirectory`, `tests`, `[scan]`, `[checks]`, `[plugins]`); each side owns its table:
+`[php]`, `[js]`, `[rust]`. Each side reads its own table and ignores the other sides', so one
+file serves a project of any side or a mix. Every file is validated against the JSON Schema
+before the run starts; an unknown key or an old shape refuses the run and points at
+[BREAKING-CHANGES.md](https://github.com/cruciblerust/crucible/blob/main/BREAKING-CHANGES.md), which lists the mechanical replacements from the
+flat shape.
 
 ```toml
-cacheDirectory = ".temp/crucible"   # default: target/crucible
+#:schema https://cruciblerust.github.io/crucible/schema/config.schema.json
+cacheDirectory = ".temp/crucible"   # default: target/crucible on Rust, .crucible.cache on PHP/JS
+tests = ["tests"]
+
+[scan]
+php = ["app/**/*.php"]              # legacy inline PHP tests
+js = ["**/*.test.*", "**/*.spec.*"] # standalone JavaScript test files
+
+[php]
+bootstrap = "vendor/autoload.php"
+declare = ["phpunit"]
+source = ["app"]
+
+[php.ini]
+memory_limit = "1536M"
+
+[js]
+runner = "built-in"                 # or a name from [js.runners.<name>]
+
+[rust.runners.js]
+argv = ["node", "-"]
+format = "junit"
 
 [checks.cpd]
 argv = ["cargo", "cpd", "--format", "json"]
 format = "cpd-json"
 ```
 
-`cacheDirectory` is relative to the project root unless absolute and holds `history.json`,
-`last-failed.json`, `mutants-fingerprint`, `mutants-previous.json` and `changed.diff`.
+`cargo-crucible schema config` prints the config schema, `cargo-crucible schema frontmatter`
+the frontmatter schema, and the MCP tool `crucible_schema` (`{"kind":"config"}` or
+`"frontmatter"`) returns the same; both are also published under
+`https://cruciblerust.github.io/crucible/schema/`.
+
+`cacheDirectory` is relative to the project root unless absolute. On the Rust side it holds
+`history.json`, `last-failed.json`, `mutants-fingerprint`, `mutants-previous.json` and
+`changed.diff`; on the PHP side the run's cache and lock folders.
 
 ### Starting and reading
 
@@ -807,45 +848,53 @@ Each PATH is a test file or a folder under the root, `tests` by default. Each fi
 of its own, `--jobs` at once (the machine's cores by default), the largest files first. The run
 names each test that neither passed nor skipped, with its message, then the counts.
 `--events FILE` writes the whole run as one event stream. What the PHP side keeps between runs
-lives in `.crucible.cache` under the root by default (D-069); the `crucible.md` declarations may
-set `"cacheDirectory": ".temp/.crucible.cache"` and `"tests": ["tests"]` instead. `--config FILE`
-reads another declarations file and `--no-config` ignores declarations, leaving the defaults.
-Every option is in HELP.md, "PHP options".
+lives in `.crucible.cache` under the root by default (D-069); `crucible.toml` may set
+`cacheDirectory = ".temp/.crucible.cache"` and `tests = ["tests"]` instead. `--config FILE` reads
+another configuration file and `--no-config` ignores configuration, leaving the defaults. Every
+option is in HELP.md, "PHP options".
 
 ### What a run declares
 
-The project's root `crucible.md` holds the run's declarations: one ```` ```json ```` fence, the
-prose around it saying why (D-066). Nothing is inferred from what the project installs; without
-the document, or without the fence, a run declares nothing. The run's first line, and its
+Every side reads the project's configuration from `crucible.toml` at the project root, falling
+back to `tests/crucible.toml`; `--config FILE` names another TOML file. Nothing is inferred from
+what the project installs; without a file a run declares nothing. The run's first line, and its
 `run:start` event, say what it declared.
 
-```json
-{
-  "bootstrap": "vendor/autoload.php",
-  "declare": ["phpunit"],
-  "source": ["app"],
-  "ini": {"memory_limit": "1536M"}
-}
+```toml
+[php]
+bootstrap = "vendor/autoload.php"
+declare = ["phpunit"]
+source = ["app"]
+
+[php.ini]
+memory_limit = "1536M"
 ```
+
+Shared keys and the side tables:
 
 | Key | What |
 |---|---|
-| `bootstrap` | the PHP file loaded before each test file; one not there refuses the run |
-| `declare` | the foreign names the runner answers (`phpunit`, D-065) |
-| `source` | the folders of code the project owns, which arch rules, inline tests and `--observe-types` read |
-| `ini` | the PHP settings each test file's `php` starts with |
-| `environment` | files the application reads as its environment; a change to one runs everything |
-| `coverage` | the targets `--coverage` judges, by name: `{"Auth": {"path": "app/Auth", "min": 100}}` |
-| `checks` | what every run checks before its tests, by name (D-071) |
-| `impact` | a folder or file the class graph cannot see, and the test paths a change under it selects: `{"resources": ["tests/Browser"]}` |
-| `vitest` | run the project's Vitest too: `{}` or `{"binary": "scripts/vc-test"}` (D-070); not with `js` |
-| `js` | run the project's JavaScript test files (`*.test.*`, `*.spec.*`) on Crucible's own runner (`{}`) or a named worker (`{"runner": "scripts/vc-test/cli.mjs", "node": "node"}`) (D-081); not with `vitest` |
-| `browser` | drive Chromium through the project's Playwright; a page's requests are answered by this class in the test's process: `{"requestHandler": "Tests\\Browser\\Handler"}` (D-067) |
-| `plugins` | the report-format, subscriber and progress-view plugins, as section 6 describes them |
+| `cacheDirectory` | the cache folder, relative to the root unless absolute (shared) |
+| `tests` | the default test paths when the command line names none, e.g. `["tests"]` (shared) |
+| `scan` | explicit legacy discovery globs (shared): `php = ["app/**/*.php"]` scans matching `.php` files for `#[Check]`/`@crucible` inline tests; `js = ["**/*.test.*", "**/*.spec.*"]` discovers matching standalone JavaScript files. Absent means Markdown `*.crucible.md` documents only |
+| `checks` | what every run checks before its tests, by name (D-071) (shared); `[checks.name]` names one tool: `command` with an argv, `phpstan` with its configuration, or `phpcpd` with its paths, `clones` and optional settings. The Rust side's `[checks.name]` uses `argv` and `format` from the same table; each side reads its own entries |
+| `plugins` | the report-format, subscriber and progress-view plugins, as section 6 describes them: `[plugins.name]` with `kind` and `argv` (shared) |
+| `[php] bootstrap` | the PHP file loaded before each test file; one not there refuses the run |
+| `[php] declare` | the foreign names the runner answers (`phpunit`, D-065) |
+| `[php] source` | the folders of code the project owns, which arch rules and `--observe-types` read |
+| `[php] ini` | the PHP settings each test file's `php` starts with; a TOML table of name = value |
+| `[php] environment` | files the application reads as its environment; a change to one runs everything |
+| `[php] coverage` | the targets `--coverage` judges, by name: `[php.coverage.Auth]` with `path = "app/Auth"` and `min = 100` |
+| `[php] impact` | a folder or file the class graph cannot see, and the test paths a change under it selects: `[php.impact] resources = ["tests/Browser"]` |
+| `[php] browser` | drive Chromium through the project's Playwright; a page's requests are answered by this class in the test's process: `[php.browser] requestHandler = "Tests\\Browser\\Handler"` (D-067) |
+| `[js]` | run the `js`/`ts` fences in `*.crucible.md` on Crucible's own runner (`runner = "built-in"`, the default) or a named worker (`runner = "vc-test"` with `[js.runners.vc-test] script = "scripts/vc-test/cli.mjs"`, optional `node`) (D-081, D-101); its test options are in the table below |
+| `[rust]` | the Rust side's `[rust.laravel]` ignore list and `[rust.runners.<name>]` Markdown block runners |
 
-A key the PHP side does not know, or a second fence, refuses the run, so a misspelled declaration
-never passes as none. The document is also the root folder's scope; a `php` fence there is read
-as every scope's is.
+A key a side does not know refuses the run, so a misspelled declaration never passes as none.
+A `crucible.md` in any folder, the root included, is a scope, not the run's configuration; a
+`php` fence there is read as every scope's is. A root `crucible.md` that still carries old
+declaration keys (`bootstrap`, `source`, `js`, `checks`, `typeTests`, ...) is warned about on
+stderr, pointing to `crucible.toml`; the keys are no longer read as run configuration.
 
 ### Test files
 
@@ -870,30 +919,40 @@ document with a `Step` heading stays one cell, since its headings are steps, not
 
 A document may open with a YAML frontmatter block (`---` at line 1, closed by `---` or `...`),
 parsed by Crucible without a YAML dependency; its lines are blank in the compiled PHP, so line
-numbers stay the Markdown's. The runner reads `uses` (test case classes/traits), `datasets`,
-`group`, `skip` (true or a reason), `alone`, `vars`, `tags`, `refs`, and per-anchor overrides
-under `cells`; unknown keys stay available as context. Frontmatter merges root `crucible.md` →
-ancestor directory `crucible.md` scopes → document → `cells.<anchor>`; maps merge, lists and
-scalars replace. JavaScript tests read it through `meta()`/the test context object (D-091); Rust tests read the root
-`crucible.md` frontmatter as `CRUCIBLE_META_<UPPER_SNAKE>` environment variables and as JSON at
-`CRUCIBLE_META_FILE` under the cache directory.
+numbers stay the Markdown's. Frontmatter is namespaced (D-101): engine controls live under
+`crucible:` — `uses` (test case classes/traits), `datasets`, `group`, `skip` (true or a reason),
+`alone`, `tags`, `refs`, `vars`, `fixtures`, per-anchor overrides under `cells`, `cache` and
+`js_runner` — and arbitrary custom context lives under `meta:`. The frontmatter schema
+(`crates/rules/schema/frontmatter.schema.json`) binds both: an unknown control or a top-level key
+outside `crucible:`/`meta:` refuses the run. Frontmatter merges root `crucible.md` → ancestor
+directory `crucible.md` scopes → document → `crucible.cells.<anchor>`; maps merge, lists and
+scalars replace. JavaScript tests read it through `meta()`/the test context object (D-091); Rust
+tests read the root `crucible.md` frontmatter as `CRUCIBLE_META_<UPPER_SNAKE>` environment
+variables and as JSON at `CRUCIBLE_META_FILE` under the cache directory.
 
-Tests read the merged context with `meta('key', $default)` (dotted keys read
-nested maps), `$this->meta(...)`, or by naming a closure parameter after a `vars` key:
+Tests read the merged context with `meta('key', $default)` (dotted keys read nested maps),
+`$this->meta(...)`, or by naming a closure parameter after a `vars` key. `meta:` keys stay
+available at the top level of the context; `crucible.vars` entries are promoted to top-level
+names; `crucible.tags`/`crucible.refs` remain readable as `meta('tags')`/`meta('refs.ticket')`:
 
 ```yaml
 ---
-uses: [Tests\TestCase]
-group: [fast]
-vars:
-  source: src
-  threshold: 3
-tags: [auth, "ticket:PROJ-123"]
-refs:
-  ticket: PROJ-123
-cells:
-  totals:
-    skip: "work in progress"
+crucible:
+  uses: [Tests\TestCase]
+  group: [fast]
+  vars:
+    source: src
+    threshold: 3
+  tags: [auth, "ticket:PROJ-123"]
+  refs:
+    ticket: PROJ-123
+  cells:
+    totals:
+      skip: "work in progress"
+      vars:
+        source: totals
+meta:
+  owner: team
 ---
 ```
 
@@ -904,18 +963,19 @@ it('reads context', function (string $source, int $threshold): void {
 });
 ```
 
-The root `crucible.md` accepts the same frontmatter for its run declarations (`bootstrap`,
-`declare`, `source`, `imports`, `checks`, `js`, `coverage`, …) beside the original `json` fence.
+Run declarations live in `crucible.toml`, not in a `crucible.md`; a `crucible.md`'s frontmatter
+is scope and test context only.
 
 ### Result cache and file locks
 
 A full PHP run reuses a file's previous result when every input it depends on is byte-identical:
 the test document, its `crucible.md` scopes, the files its class graph reaches and the files coverage
-saw its tests run, the root/config/bootstrap/environment files, the runner version and PHP version.
+saw its tests run, the configuration (`crucible.toml`), bootstrap and environment files, the runner
+version and PHP version.
 Cached tests are reported as `cached`, not `pass`; only files whose tests all passed or skipped
 (and at least one passed) are stored, and runs with filters, selection criteria, `path:line`,
 coverage, observe-types, snapshots update, ordering or a browser are never cached. Frontmatter
-`cache: false` opts a document out; `--no-cache` reads and writes nothing. The cache lives under
+`crucible.cache: false` opts a document out; `--no-cache` reads and writes nothing. The cache lives under
 `.crucible.cache/file-results/`.
 
 Before a test file runs, its worker takes an advisory lock in `.crucible.cache/locks/`. A second
@@ -935,13 +995,14 @@ once per run and shared across parallel PHP workers:
 - Frontmatter `fixtures` declares named values computed the same way, read with `fixture('name')`:
 
 ```yaml
-fixtures:
-  admin-users:
-    call: [App\Tests\Fixtures, 'adminUsers']   # class/function callable
-  roles:
-    command: [php, scripts/seed-roles.php]    # exit 0; stdout is the value
-  config:
-    value: { ticket: PROJ-123 }               # a static value
+crucible:
+  fixtures:
+    admin-users:
+      call: [App\Tests\Fixtures, 'adminUsers']   # class/function callable
+    roles:
+      command: [php, scripts/seed-roles.php]    # exit 0; stdout is the value
+    config:
+      value: { ticket: PROJ-123 }               # a static value
 ```
 
 `command` fixtures may add `json: true` to decode stdout as JSON. A fixture is computed once per
@@ -961,8 +1022,10 @@ what it decodes to is expected next. `expect()->extend(name, fn)` adds a matcher
 `toOnlyBeUsedIn`, `toUseStrictTypes` and `toBeFinal` over the declared source; any other arch rule
 errors with its name.
 
-A `.php` file under a declared `source` folder that carries `#[Check` or a `@crucible` line is a
-test file too: each documented function or method is one test (D-073).
+A `.php` file that carries `#[Check` or a `@crucible` line is an inline test file too, but that
+legacy shape is **off by default**: add a matching `[scan] php` glob (for example
+`php = ["app/**/*.php"]`) in `crucible.toml` to discover it. Each documented function or method is
+one test (D-073).
 
 A test's id is `<file>::<describe > ... > name>`, where `it('x')` is named `it x`; a multi-file
 document adds `#<anchor>` after the file, and a dataset row adds `#<key>`, or `#<index>` when the
@@ -1006,15 +1069,15 @@ tests it leaves out are counted, not reported; a filter that matches nothing fai
 `--changed` (against `HEAD`, or `--changed=REF`) asks git what differs, untracked files with it;
 `--related FILE`, repeatable, names the changes itself. A test file runs when what it reaches holds
 a change: the files its class names lead to through Composer's loaders, and the files a coverage
-run saw its tests execute (D-069). A deleted file, `composer.json`, `composer.lock`, the root
-`crucible.md`, the bootstrap or a declared `environment` file runs everything, and the run says
+run saw its tests execute (D-069). A deleted file, `composer.json`, `composer.lock`, `crucible.toml`,
+a `crucible.md` scope, the bootstrap or a declared `environment` file runs everything, and the run says
 why. A change no graph reaches is named and selects nothing; a change that selects nothing is a run
 that exits 0.
 
-`--only php,js,vitest` (also `--only php` or `--only js`) filters sides before discovery.
-`--tag TAG` and `--exclude-tag TAG` match frontmatter `tags`; `--ref KEY=VALUE` and
-`--exclude-ref KEY=VALUE` match frontmatter `refs`; `--group NAME` and `--exclude-group NAME` match
-`->group()` or frontmatter `group`. Repeated values of one flag are OR, different kinds AND
+`--only php,js` (also `--only php` or `--only js`) filters sides before discovery.
+`--tag TAG` and `--exclude-tag TAG` match frontmatter `crucible.tags`; `--ref KEY=VALUE` and
+`--exclude-ref KEY=VALUE` match `crucible.refs`; `--group NAME` and `--exclude-group NAME` match
+`->group()` or `crucible.group`. Repeated values of one flag are OR, different kinds AND
 together, exclusions always win, and the selection applies per test inside the PHP runner.
 
 `--order-by` takes the rules' orders over the files (`default`, `defects`, `duration`, `random`,
@@ -1026,8 +1089,9 @@ outcomes and checks for agents and editors, and exits 0.
 2.0) for coding agents. It supports `initialize`, `ping`, `tools/list` and `tools/call` with the
 tools `crucible_capabilities`, `crucible_list_tests` (the same selection criteria, returning the
 JSON listing), `crucible_run_tests` (the same criteria plus jobs/cache/lock options, returning the
-JSON report), and `crucible_last_failed` (tests whose last recorded outcome was fail, error or
-risky). `--root DIR` selects the project.
+JSON report), `crucible_config` (the normalized configuration JSON), and
+`crucible_last_failed` (tests whose last recorded outcome was fail, error or risky). `--root DIR`
+selects the project.
 
 Listing options exit 0 and run no checks or tests: `--list-tests`/`--list-test-ids` print one id
 per line, `--list-test-files` the files, and `--list-tests-json` one document
@@ -1056,7 +1120,7 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
   `createConfiguredMock()`, `getMockBuilder()->onlyMethods(...)->getMock()`,
   `expects($this->once())->method(...)->with(...)->willReturn(...)`, argument matching and
   automatic verification after `tearDown()`. Final, readonly classes and enums are refused by name.
-  A run that declares `"declare": ["mockery"]` also aliases `Mockery` and `Mockery\MockInterface` to
+  A run that declares `declare = ["mockery"]` also aliases `Mockery` and `Mockery\MockInterface` to
   a small facade over the same doubles: `Mockery::mock(Foo::class)->shouldReceive('bar')->once()->
   with(1)->andReturn(2)`, verified at test end by `Mockery::close()`; `Mockery::spy()` and the
   common `zeroOrMoreTimes`/`andReturns` spellings are included.
@@ -1090,10 +1154,12 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
   `crucible.dataUnreadable`, `crucible.coverageStale`). Parameters `crucibleCoverage.path` and
   `crucibleObservedTypes.path` default to `auto` (`.crucible.cache` when present; `null` turns a
   source off).
-- **PHPStan type tests in Markdown**: declare `typeTests` in the root `crucible.md` as a path, a
-  list of paths, or `{"path": "tests/Types", "phpstan": "phpstan.neon"}`. A `*.crucible.md` under
-  those paths participates through its `types` fences (other fences, including `php`, are
-  untouched); its code compiles to line-preserving PHP in the cache and PHPStan analyses it.
+- **PHPStan type tests in Markdown**: a `*.crucible.md` under the run's test paths holding a
+  `types` fence is a type-test document, self-selected with no config key (D-099; the old
+  `typeTests` key is refused). Its PHPStan configuration is the configuration of a declared PHPStan
+  check (`[checks.<name>] phpstan = "phpstan.neon"`) when there is one, else `phpstan.neon`; other
+  fences, including `php`, are untouched. Its `types` fences compile to line-preserving PHP in the
+  cache and PHPStan analyses them.
   Every `assertType()`, `assertNativeType()`, `assertSuperType()` and
   `assertVariableCertainty()` call inside a `types` fence is one test, passing when PHPStan reports
   no error on that Markdown line; every line carrying `// crucible-type-error <identifier>` is one
@@ -1120,29 +1186,56 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
 
 The checks a run declares (`command`, `phpstan`, `phpcpd`) run at once before its tests, and one
 that does not pass fails the run (D-071). Browser tests drive Chromium through the project's own
-Playwright, the pages answered in the test's own process (D-067). A declared `vitest` folds the
-project's JavaScript tests into the same run, report and exit code (D-070).
+Playwright, the pages answered in the test's own process (D-067).
 
-A declared `js` runs them on Crucible's own JavaScript side (D-081). Every script named
-`*.test.*` or `*.spec.*` under the run's paths runs, and any `*.crucible.md` document holding a
-`js` or `ts` fence runs its fences as one module (line-preserving; `ts` types stripped), skipping
-hidden folders, `node_modules` and `vendor`. Its test files read the merged frontmatter context
-from the root, ancestor `crucible.md` scopes and the document: `import { meta } from 'vitest'`
-(or `'crucible'`) with `meta('vars.key')`/`meta()`, and every test and hook body receives the
-context object as its first argument (`it('reads', ({ source }) => ...)`). Files run on warm `node`
-workers (Node 22.15 or newer; older refuses by name), one module graph per file, up to `--jobs`
-adaptive workers with a V8 compile cache under the run's cache directory. The runner answers
-`import ... from 'vitest'` with its own API — `describe`, `it`/`test`, hooks, `it.each`, `expect`
-and its matchers — so no Vitest is installed; TypeScript runs through Node's type stripping and
-the project's Vite, when present, loads Vue single-file components, aliases and plugins. Outcomes
-are the rules' (`pass`, `fail` for `AssertionError`, `error` otherwise, `skip`, `incomplete` for
-a todo, `risky` when no expectation ran, and a file that does not load or whose `afterAll` throws
-is broken). `--filter` reaches the workers, `--changed`/`--related` select by the Vitest tier's
-decision and an Oxc import graph, and `--coverage` takes V8 precise coverage per test into the
-same lines/map artifacts PHP writes. `{"runner": "script"}` names a project runner that speaks
+A declared `js` runs the JavaScript side on Crucible's own runner (D-081; D-097 removed the old
+`vitest` tier). The JavaScript tests are the `js` and `ts` fences of `*.crucible.md` documents
+(line-preserving; `ts` types stripped), which run as one module per document, skipping hidden
+folders, `node_modules` and `vendor`. Standalone scripts are discovered only when a `[scan] js`
+glob matches them; `[js] include`/`exclude` then filter every JavaScript test file (including
+Markdown documents) and `exclude` wins, so custom standalone filenames need a matching
+`[scan] js` pattern. Its test files read the merged namespaced frontmatter context (`crucible:` +
+`meta:`) from the root, ancestor `crucible.md` scopes and the document: `import { meta } from
+'vitest'` (or `'crucible'`) with `meta('vars.key')`/`meta()`, and every test and hook body
+receives the context object as its first argument (`it('reads', ({ source }) => ...)`). Files run
+on warm `node` workers (Node 22.15 or newer; older refuses by name), one module graph per file, up
+to `--jobs` adaptive workers with a V8 compile cache under the run's cache directory. The runner
+answers `import ... from 'vitest'` with its own API — `describe`, `it`/`test`, hooks, `it.each`,
+`expect` and its matchers, plus module mocking (`vi.mock`, `vi.hoisted`, `vi.doMock`, `vi.unmock`,
+`vi.importActual`, `vi.importMock`) — so no Vitest is installed; TypeScript runs through Node's
+type stripping and the project's Vite, when present, loads Vue single-file components, aliases
+and plugins. The `[js]` table of `crucible.toml` supplies the runner and test options; the Rust
+CLI validates the whole file against the config schema and the JavaScript worker reads the same
+table directly (D-100):
+
+| `[js]` key | Default | What |
+|---|---|---|
+| `runner` | `"built-in"` | Crucible's own runner, or the name of an entry under `[js.runners.<name>]` |
+| `runners.<name>` | — | `script` (a worker speaking `crates/js/PROTOCOL.md`) and optional `node`; named workers are selected by `[js] runner` or per-document `crucible.js_runner` |
+| `node` | `"node"` | the node binary for the side and its workers |
+| `setupFiles` | `[]` | JS files loaded before each test file |
+| `globals` | `false` | expose `describe`, `it`/`test`, `expect`, `vi` and the hooks as globals |
+| `testTimeout` | `5000` | milliseconds before a test times out |
+| `hookTimeout` | `5000` | milliseconds before a hook times out |
+| `environment` | `"node"` | `"node"` or `"jsdom"` (the project's own `jsdom`) |
+| `include` / `exclude` | built-in discovery / `[]` | globs over all JavaScript test files, including `*.crucible.md`; `exclude` wins. Built-in discovery is Markdown cells plus files matching `[scan] js`; custom standalone names need a `[scan] js` pattern too |
+| `alias` / `define` | `{}` | string maps applied to the test modules (Vite-style replacement expressions for `define`) |
+| `clearMocks` / `resetMocks` / `restoreMocks` / `unstubGlobals` | `false` | run the corresponding `vi.*` reset before each test |
+
+`cargo-crucible config` prints this normalized document as JSON (schema 2, `scan`, `js` options
+with defaults, `js.runner`/`js.runners` and the fingerprint) without starting tests; `--root DIR`
+and `--config FILE` select the project config. `--update-snapshots` also rewrites existing
+JavaScript file snapshots. Outcomes are the rules' (`pass`, `fail` for `AssertionError`, `error`
+otherwise, `skip`, `incomplete` for a todo, `risky` when no expectation ran, and a file that does
+not load or whose `afterAll` throws is broken). `--filter` reaches the workers,
+`--changed`/`--related` select by the JavaScript side's decision and an Oxc import graph, and
+`--coverage` takes V8 precise coverage per test into the same lines/map artifacts PHP writes.
+`[js] runner = "vc-test"` selects `[js.runners.vc-test]`, whose `script` speaks
 `crates/js/PROTOCOL.md` (`--crucible-worker <rules.json> <root> <filter>`); vapor-chamber's
-vc-test is one, so its Vue and TypeScript suite runs under Crucible. `js` and `vitest` are
-mutually exclusive.
+vc-test is one, so its Vue and TypeScript suite runs under Crucible. A document or ancestor scope
+can override the project runner with frontmatter `crucible.js_runner` (`"built-in"` or a named
+runner); the choice applies to the whole document and standalone files use the project default.
+An unknown runner name refuses the run by file name.
 
 ## 10. Shared by every side
 
@@ -1168,10 +1261,10 @@ side:
 - **The readers.** `--teamcity`, `--testdox`, `--testdox-text`, `--testdox-html`,
   `--testdox-summary` and `--log-otr`, fed each test as it finishes.
 - **The plugins.** Report formats, subscribers (`--subscriber NAME`) and progress views
-  (`--view NAME`) are processes. The Rust side reads them from Cargo metadata, the PHP side from
-  the root `crucible.md`'s `plugins`. The built-in live views (`auto`, `map`, `map-fullscreen`,
+  (`--view NAME`) are processes. Every side reads them from `crucible.toml`'s `[plugins]` (the
+  Rust side falls back to Cargo metadata when no file exists). The built-in live views (`auto`, `map`, `map-fullscreen`,
   `plain`, `console`, `console-fullscreen`) are the shared terminal UI's, not plugins.
-- **Selection and coverage.** `--related` uses the same Vitest-tier decision and Oxc import
+- **Selection and coverage.** `--related` uses the JavaScript side's decision and Oxc import
   graph whether the JavaScript side runs on Crucible's runner or a named worker; `--coverage`
   turns both runners' V8 data into the same `coverage-lines.json`/`coverage-map.json` artifacts
   as PHP. vapor-chamber's vc-test conformance job exercises both with the real binary.
@@ -1248,11 +1341,11 @@ The decisions live in `DESIGN.md`:
 - **D-063** — one command, `cargo-crucible`; the project names the side.
 - **D-064** — the PHP side runs its own runner, and a test speaks Crucible.
 - **D-065** — the PHPUnit names exist only when the run declares them.
-- **D-066** — the root `crucible.md` declares the run.
+- **D-066** — the root `crucible.md` declares the run (superseded by D-095: `crucible.toml` is the one project configuration).
 - **D-067** — the browser tier drives the project's own Playwright.
 - **D-068** — a test states what it waits for.
 - **D-069** — selection, coverage and the cache are PHP's D-036 and D-041, in the published formats.
-- **D-070** — the JavaScript tier is the project's Vitest, folded into the run.
+- **D-070** — the JavaScript tier is the project's Vitest, folded into the run (superseded by D-097).
 - **D-071** — the checks a run declares run before its tests.
 - **D-072** — `--observe-types` holds the phpdocs to what the tests passed.
 - **D-073** — the inline dialect.
@@ -1265,6 +1358,13 @@ The decisions live in `DESIGN.md`:
 - **D-080** — project configuration in `crucible.toml`, configurable cache paths, `--config` and `--no-config`.
 - **D-081** — the JavaScript side is Crucible's runner, or one that speaks its protocol.
 - **D-082** — one terminal UI for every side.
+- **D-095** — one project configuration for every side: `crucible.toml`.
+- **D-096** — legacy inline PHP and standalone JS discovery opt in through `[scan]` (originally `[compat]`, replaced by D-101).
+- **D-097** — the built-in JavaScript runner replaces the Vitest tier, with module mocking and test configuration.
+- **D-098** — one shared `crucible.toml` parser serves a fingerprinted run configuration snapshot to the workers.
+- **D-099** — self-selected `types` fences, root `crucible.md` legacy-key warning, custom JS `include`, JS snapshot update.
+- **D-100** — JS workers read `[js]` directly from `crucible.toml`; include/exclude cover Markdown; JS snapshots use Vitest format.
+- **D-101** — namespaced side-owned TOML (`[php]`, `[js]`, `[rust]`), `[scan]` discovery, named JS runners and per-document `crucible.js_runner`, namespaced frontmatter (`crucible:`, `meta:`), JSON Schema validation served by CLI/MCP and published with the site; see BREAKING-CHANGES.md.
 
 ## 12. Current limits and next decisions
 
@@ -1278,12 +1378,15 @@ Not yet:
   ported yet, and `mutate` is a small comparison-operator mutation proof over covered lines.
 - the Rust side exposes root frontmatter as environment variables (`CRUCIBLE_META_<KEY>`) and `CRUCIBLE_META_FILE` (JSON under the cache directory), not per-Markdown-file context yet;
 - the built-in JavaScript runner's Vitest API is `describe`, `test`/`it`, hooks,
-  `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` and
+  `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn`,
   fake timers (`vi.useFakeTimers` with advance/run and `vi.setSystemTime`), `expect.extend`,
-  `expect.poll`, and file/inline snapshots (`toMatchSnapshot`, `toMatchInlineSnapshot`); it has
-  no module mocking (`vi.mock`/`vi.hoisted`), snapshot update mode or full Vitest snapshot
-  formatting yet. A project needing them declares `vitest` (D-070) or names a worker such as
-  vc-test (D-081);
+  `expect.poll`, module mocking (`vi.mock`, `vi.hoisted`, `vi.doMock`, `vi.unmock`,
+  `vi.importActual`, `vi.importMock`), and file/inline snapshots (`toMatchSnapshot`,
+  `toMatchInlineSnapshot`); JavaScript snapshots use Vitest's `.snap` format (old Crucible snapshots
+  remain readable; unknown formats are refused until `--update-snapshots`), and
+  `--update-snapshots` rewrites both file and inline snapshots. Exotic values outside the common
+  Vitest serializer subset may format differently. A project needing
+  another runner may name a worker such as vc-test (D-081);
 - a custom harness or a `#[crucible::test]` dialect.
 
 Those are decisions, not accidental omissions. The package-level selection is honest until a
@@ -1325,9 +1428,9 @@ golden/rust/run.sh "$PWD/target/debug/cargo-crucible" crucible "$GOLDEN/out" "$G
 diff -r golden/rust/expected "$GOLDEN/out"
 ```
 
-The tests that need a real oracle (the browser through Playwright, Vitest through a project that
-has it, the PHPUnit names under the real Laravel) are ignored by name unless `CRUCIBLE_ORACLE`
-names a project that has them; `cargo test -- --include-ignored` runs them.
+The tests that need a real oracle (the browser through Playwright, the PHPUnit names under the
+real Laravel) are ignored by name unless `CRUCIBLE_ORACLE` names a project that has them;
+`cargo test -- --include-ignored` runs them.
 
 ## 14. License
 

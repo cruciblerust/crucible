@@ -33,7 +33,7 @@ pub struct Asked {
 }
 
 /// What writes a report file: one of the lib's formats, or a report-format
-/// plugin the root `crucible.md` declares (`plugins`).
+/// plugin the root `crucible.toml` declares (`plugins`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Format(Format),
@@ -131,7 +131,7 @@ pub fn refuse_unknown(asked: &Asked, plugins: &BTreeMap<String, Plugin>) -> Resu
         {
             let names: Vec<&str> = Format::ALL.iter().map(|format| format.name()).collect();
             return Err(format!(
-                "no format or report-format plugin {name:?}: the formats are {}, and the plugins the root crucible.md declares",
+                "no format or report-format plugin {name:?}: the formats are {}, and the plugins the root crucible.toml declares",
                 names.join(", ")
             ));
         }

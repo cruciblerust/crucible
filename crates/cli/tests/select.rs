@@ -10,7 +10,8 @@ use std::process::{Command, Output};
 mod common;
 use common::crucible;
 
-const DECLARED: &str = "# The run\n\n```json\n{\"bootstrap\": \"vendor/autoload.php\", \"source\": [\"app\"], \"environment\": [\".env\"]}\n```\n";
+const DECLARED: &str =
+    r#"{"php": {"bootstrap": "vendor/autoload.php", "source": ["app"], "environment": [".env"]}}"#;
 
 /// A project with `App\Thing`, `App\Wrapper` (which uses it) and `App\Other`,
 /// Composer's autoloader for them, and the test files given.
@@ -41,7 +42,8 @@ fn project(test: &str, declared: &str, tests: &[(&str, &str)]) -> PathBuf {
         r#"{"autoload": {"psr-4": {"App\\": "app/"}}}"#,
     )
     .unwrap();
-    std::fs::write(root.join("crucible.md"), declared).unwrap();
+    let value: serde_json::Value = serde_json::from_str(declared).unwrap();
+    common::write_config(&root, &value);
     for (name, body) in tests {
         std::fs::write(
             root.join("tests").join(name),
@@ -259,14 +261,15 @@ fn a_filter_that_matches_nothing_fails_the_run() {
 fn coverage_judges_the_targets_and_its_map_selects_what_no_class_graph_sees() {
     let targets = |min: u32| {
         format!(
-            "# The run\n\n```json\n{{\"bootstrap\": \"vendor/autoload.php\", \"source\": [\"app\"], \"coverage\": {{\"App\": {{\"path\": \"app\", \"min\": {min}}}}}}}\n```\n"
+            r#"{{"php": {{"bootstrap": "vendor/autoload.php", "source": ["app"], "coverage": {{"App": {{"path": "app", "min": {min}}}}}}}}}"#
         )
     };
     let root = project("coverage", &targets(100), &[BY_STRING, OTHER]);
     let strict = crucible(&root, &["--coverage"]);
     let static_only = stdout(&crucible(&root, &["--related", "app/Wrapper.php"]));
     let observed = stdout(&crucible(&root, &["--related", "app/Thing.php"]));
-    std::fs::write(root.join("crucible.md"), targets(50)).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&targets(50)).unwrap();
+    common::write_config(&root, &value);
     let lenient = crucible(&root, &["--coverage"]);
     let map = std::fs::read_to_string(root.join(".crucible.cache/coverage-map.json")).unwrap();
     let lines: serde_json::Value = serde_json::from_str(

@@ -108,8 +108,8 @@ fn project(test: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(
-        root.join("crucible.md"),
-        "# The run\n\n```json\n{\"bootstrap\": \"vendor/autoload.php\", \"source\": [\"app\"]}\n```\n",
+        root.join("crucible.toml"),
+        "[php]\nbootstrap = \"vendor/autoload.php\"\nsource = [\"app\"]\n",
     )
     .unwrap();
     let dumped = common::composer()

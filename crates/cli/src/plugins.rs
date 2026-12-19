@@ -1,5 +1,5 @@
 //! The lib's process plugins on the PHP side (`crucible_report::plugins`),
-//! declared in the root `crucible.md` under `plugins`: `--subscriber NAME`
+//! declared in the root `crucible.toml` under `plugins`: `--subscriber NAME`
 //! feeds a subscriber the run's event stream, `--view NAME` a progress view,
 //! whose standard output is the run's while it runs, and `--report NAME=PATH`
 //! hands a report-format plugin the run report's JSON (`run_report`).
@@ -64,7 +64,7 @@ pub fn find<'a>(
             format!("{} are", of_kind.join(", "))
         };
         format!(
-            "no {} `{name}`: crucible.md declares plugins under `plugins`, and {known}",
+            "no {} `{name}`: crucible.toml declares plugins under `plugins`, and {known}",
             kind.word()
         )
     })
@@ -148,11 +148,11 @@ mod tests {
         ]);
         assert_eq!("tap", find(&plugins, Kind::Subscriber, "tap").unwrap().name);
         assert_eq!(
-            "no subscriber `html`: crucible.md declares plugins under `plugins`, and tap are",
+            "no subscriber `html`: crucible.toml declares plugins under `plugins`, and tap are",
             find(&plugins, Kind::Subscriber, "html").unwrap_err()
         );
         assert_eq!(
-            "no progress-view `dots`: crucible.md declares plugins under `plugins`, and none is",
+            "no progress-view `dots`: crucible.toml declares plugins under `plugins`, and none is",
             find(&plugins, Kind::ProgressView, "dots").unwrap_err()
         );
     }

@@ -1,4 +1,4 @@
-//! The JavaScript side in the run: `js` in `crucible.md` runs the project's
+//! The JavaScript side in the run: `js` in `crucible.toml` runs the project's
 //! JavaScript test files on warm workers, crucible's own runner or the one
 //! named, and folds them into the run: one stream, one report, one exit code
 //! with the PHP files. Needs `node` (22.15 or newer) on the PATH.
@@ -15,11 +15,10 @@ const FAILING: &str =
 
 fn project(test: &str, declaration: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = common::root("js", test, &["tests"]);
-    std::fs::write(
-        root.join("crucible.md"),
-        format!("```json\n{{\"js\": {declaration}}}\n```\n"),
-    )
-    .unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&format!("{{\"js\": {declaration}}}")).unwrap();
+    value["scan"] = serde_json::json!({"js": ["**/*.test.*", "**/*.spec.*"]});
+    common::write_config(&root, &value);
     std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
     for (path, text) in files {
         let path = root.join(path);
@@ -133,13 +132,14 @@ fn php_and_vue_sfc_tests_run_together_with_coverage() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../js/tests/fixture-vue");
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
-    let config_path = dir.path().join("crucible.md");
+    let config_path = dir.path().join("crucible.toml");
     let config = serde_json::json!({
         "js": {},
-        "source": ["src"],
+        "php": {"source": ["src"]},
         "cacheDirectory": cache.to_string_lossy(),
+        "scan": {"js": ["**/*.test.*", "**/*.spec.*"]},
     });
-    std::fs::write(&config_path, format!("```json\n{config}\n```\n")).unwrap();
+    std::fs::write(&config_path, toml::to_string(&config).expect("TOML config")).unwrap();
     let output = crucible(
         &root,
         &[
@@ -275,7 +275,7 @@ for await (const file of createInterface({ input: process.stdin })) {
 fn a_named_runner_that_speaks_the_protocol_runs_in_crucibles_place() {
     let root = project(
         "external",
-        "{\"runner\": \"tools/runner.mjs\"}",
+        "{\"runner\": \"tools\", \"runners\": {\"tools\": {\"script\": \"tools/runner.mjs\"}}}",
         &[
             ("tools/runner.mjs", EXTERNAL),
             ("tests/a.test.mjs", FAILING),
@@ -288,7 +288,7 @@ fn a_named_runner_that_speaks_the_protocol_runs_in_crucibles_place() {
     says(
         &said,
         &[
-            "js tools/runner.mjs",
+            "js tools",
             "2 tests in 2 files",
             "2 pass",
             "node said, running tests/a.test.mjs:",
@@ -299,16 +299,15 @@ fn a_named_runner_that_speaks_the_protocol_runs_in_crucibles_place() {
 }
 
 #[test]
-fn js_and_vitest_together_are_refused() {
+fn a_vitest_declaration_is_no_longer_configuration() {
     let root = common::root("js", "both", &["tests"]);
-    std::fs::write(
-        root.join("crucible.md"),
-        "```json\n{\"js\": {}, \"vitest\": {}}\n```\n",
-    )
-    .unwrap();
+    common::write_config(&root, &serde_json::json!({"js": {}, "vitest": {}}));
     let output = crucible(&root, &[]);
     std::fs::remove_dir_all(&root).unwrap();
-    says(&said(&output), &["declares both `js` and `vitest`"]);
+    says(
+        &said(&output),
+        &["crucible.toml declares `vitest`, which crucible does not know"],
+    );
     assert_eq!(Some(2), output.status.code());
 }
 
@@ -321,7 +320,10 @@ fn a_js_declaration_it_cannot_read_is_refused() {
     );
     let output = crucible(&root, &[]);
     std::fs::remove_dir_all(&root).unwrap();
-    says(&said(&output), &["crucible.md declares `js` as {}"]);
+    says(
+        &said(&output),
+        &["crucible.toml declares `js.binary`, which crucible does not know"],
+    );
     assert_eq!(Some(2), output.status.code());
 }
 
@@ -366,7 +368,7 @@ fn related_runs_the_test_files_whose_imports_reach_the_change() {
 fn related_selection_is_the_same_with_a_named_runner() {
     let root = project(
         "related-external",
-        "{\"runner\": \"tools/runner.mjs\"}",
+        "{\"runner\": \"tools\", \"runners\": {\"tools\": {\"script\": \"tools/runner.mjs\"}}}",
         &[
             ("tools/runner.mjs", EXTERNAL),
             (
@@ -393,6 +395,86 @@ fn related_selection_is_the_same_with_a_named_runner() {
 }
 
 #[test]
+fn frontmatter_js_runner_picks_a_named_runner_for_its_document() {
+    let root = project(
+        "js-runner-frontmatter",
+        "{\"runners\": {\"alt\": {\"script\": \"tools/runner.mjs\"}}}",
+        &[
+            ("tools/runner.mjs", EXTERNAL),
+            (
+                "tests/M.crucible.md",
+                "---\ncrucible:\n  js_runner: alt\n---\n\n# M\n\n```js\nimport { expect, it } from 'vitest';\nit('never runs in builtin', () => { expect(1).toBe(2); });\n```\n",
+            ),
+        ],
+    );
+    let events = root.join("events.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "js", "--events", events.to_str().unwrap()],
+    );
+    let said = said(&output);
+    let stream = std::fs::read_to_string(&events).unwrap_or_default();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{said}");
+    says(
+        &said,
+        &[
+            "1 tests in 1 files",
+            "1 pass",
+            "said, running tests/M.crucible.md:",
+        ],
+    );
+    assert!(stream.contains("tests/M.crucible.md::external"), "{stream}");
+}
+
+#[test]
+fn frontmatter_js_runner_can_override_the_project_default_with_builtin() {
+    let root = project(
+        "js-runner-builtin",
+        "{\"runner\": \"alt\", \"runners\": {\"alt\": {\"script\": \"tools/runner.mjs\"}}}",
+        &[
+            ("tools/runner.mjs", EXTERNAL),
+            (
+                "tests/M.crucible.md",
+                "---\ncrucible:\n  js_runner: built-in\n---\n\n# M\n\n```js\nimport { expect, it } from 'vitest';\nit('built in', () => { expect(1).toBe(1); });\n```\n",
+            ),
+        ],
+    );
+    let events = root.join("events.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "js", "--events", events.to_str().unwrap()],
+    );
+    let said = said(&output);
+    let stream = std::fs::read_to_string(&events).unwrap_or_default();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{said}");
+    says(&said, &["js alt", "1 tests in 1 files", "1 pass"]);
+    assert!(stream.contains("tests/M.crucible.md::built in"), "{stream}");
+    assert!(!stream.contains("::external"), "{stream}");
+}
+
+#[test]
+fn an_unknown_frontmatter_js_runner_refuses_the_run_by_name() {
+    let root = project(
+        "js-runner-unknown",
+        "{}",
+        &[(
+            "tests/M.crucible.md",
+            "---\ncrucible:\n  js_runner: missing\n---\n\n# M\n\n```js\nimport { expect, it } from 'vitest';\nit('x', () => { expect(1).toBe(1); });\n```\n",
+        )],
+    );
+    let output = crucible(&root, &["--only", "js"]);
+    let said = said(&output);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(2), output.status.code(), "{said}");
+    assert!(
+        said.contains("tests/M.crucible.md: js_runner `missing` names no [js.runners.missing] (known: built-in)"),
+        "{said}"
+    );
+}
+
+#[test]
 fn coverage_counts_the_lines_each_test_ran_through_v8_with_no_php_driver() {
     let root = project(
         "coverage",
@@ -408,11 +490,10 @@ fn coverage_counts_the_lines_each_test_ran_through_v8_with_no_php_driver() {
             ),
         ],
     );
-    std::fs::write(
-        root.join("crucible.md"),
-        "```json\n{\"js\": {}, \"source\": [\"src\"]}\n```\n",
-    )
-    .unwrap();
+    common::write_config(
+        &root,
+        &serde_json::json!({"js": {}, "php": {"source": ["src"]}, "scan": {"js": ["**/*.test.*", "**/*.spec.*"]}}),
+    );
     let output = crucible(&root, &["--coverage"]);
     let lines = std::fs::read_to_string(root.join(".crucible.cache/coverage-lines.json"));
     std::fs::remove_dir_all(&root).unwrap();
@@ -509,7 +590,7 @@ fn js_tests_read_frontmatter_context() {
         &[
             (
                 "tests/crucible.md",
-                "---\nvars:\n  source: src\n  threshold: 3\nrefs:\n  ticket: PROJ-7\ntags: [js, meta]\n---\n\n# Scope\n",
+                "---\ncrucible:\n  vars:\n    source: src\n    threshold: 3\n  refs:\n    ticket: PROJ-7\n  tags: [js, meta]\n---\n\n# Scope\n",
             ),
             (
                 "tests/meta.test.mjs",
@@ -541,8 +622,9 @@ fn a_markdown_document_runs_js_and_ts_fences_beside_php() {
         &[(
             "tests/Mixed.crucible.md",
             r#"---
-vars:
-  factor: 3
+crucible:
+  vars:
+    factor: 3
 ---
 # Mixed
 
@@ -588,4 +670,305 @@ it('ts side', () => {
         stream.contains("tests/Mixed.crucible.md::ts side"),
         "{stream}"
     );
+}
+
+#[test]
+fn standalone_js_files_are_opt_in_and_markdown_cells_are_the_default() {
+    let root = common::root("js", "default-shape", &["tests"]);
+    std::fs::write(root.join("crucible.toml"), "js = {}\n").unwrap();
+    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    std::fs::write(root.join("tests/a.test.mjs"), PASSING).unwrap();
+    std::fs::write(
+        root.join("tests/M.crucible.md"),
+        "# M\n\n```js\nimport { expect, it } from 'vitest';\nit('md side', () => { expect(2 + 2).toBe(4); });\n```\n",
+    )
+    .unwrap();
+
+    let events = root.join("events.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "js", "--events", events.to_str().unwrap()],
+    );
+    let default_said = said(&output);
+    let default_stream = std::fs::read_to_string(&events).unwrap_or_default();
+    assert_eq!(Some(0), output.status.code(), "{default_said}");
+    says(&default_said, &["1 tests in 1 files", "1 pass"]);
+    assert!(
+        default_stream.contains("tests/M.crucible.md::md side"),
+        "{default_stream}"
+    );
+    assert!(!default_said.contains("a.test.mjs"), "{default_said}");
+    assert!(!default_stream.contains("a.test.mjs"), "{default_stream}");
+
+    std::fs::write(
+        root.join("crucible.toml"),
+        "js = {}\n\n[scan]\njs = [\"**/*.test.*\", \"**/*.spec.*\"]\n",
+    )
+    .unwrap();
+    let opted_events = root.join("opted.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "js", "--events", opted_events.to_str().unwrap()],
+    );
+    let opted_said = said(&output);
+    let opted_stream = std::fs::read_to_string(&opted_events).unwrap_or_default();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{opted_said}");
+    says(&opted_said, &["2 tests in 2 files", "2 pass"]);
+    assert!(
+        opted_stream.contains("tests/a.test.mjs::adds"),
+        "{opted_stream}"
+    );
+    assert!(
+        opted_stream.contains("tests/M.crucible.md::md side"),
+        "{opted_stream}"
+    );
+}
+
+#[test]
+fn config_include_and_exclude_filter_standalone_files_but_not_markdown() {
+    let root = common::root("js", "config-filter", &["tests", "src"]);
+    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    common::write_config(
+        &root,
+        &serde_json::json!({
+            "js": {
+                "include": [
+                    "tests/keep.test.mjs",
+                    "tests/extra.check.mjs",
+                    "tests/**/*.crucible.md"
+                ],
+                "exclude": ["tests/skip.test.mjs"]
+            },
+            "scan": {"js": ["tests/**/*.mjs"]}
+        }),
+    );
+    std::fs::write(root.join("tests/keep.test.mjs"), PASSING).unwrap();
+    std::fs::write(root.join("tests/extra.check.mjs"), PASSING).unwrap();
+    std::fs::write(root.join("tests/skip.test.mjs"), PASSING).unwrap();
+    std::fs::write(
+        root.join("tests/M.crucible.md"),
+        "# M\n\n```js\nimport { expect, it } from 'vitest';\nit('md side', () => { expect(1).toBe(1); });\n```\n",
+    )
+    .unwrap();
+    let events = root.join("events.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "js", "--events", events.to_str().unwrap()],
+    );
+    let said = said(&output);
+    let stream = std::fs::read_to_string(&events).unwrap_or_default();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{said}");
+    says(&said, &["3 tests in 3 files", "3 pass"]);
+    assert!(stream.contains("tests/keep.test.mjs::adds"), "{stream}");
+    assert!(stream.contains("tests/extra.check.mjs::adds"), "{stream}");
+    assert!(stream.contains("tests/M.crucible.md::md side"), "{stream}");
+    assert!(!stream.contains("skip.test.mjs"), "{stream}");
+}
+
+#[test]
+fn markdown_js_cells_mock_modules_with_vi_mock() {
+    let root = project(
+        "markdown-mock",
+        "{}",
+        &[
+            (
+                "src/math.mjs",
+                "export function add(a, b) { return a + b; }\n",
+            ),
+            (
+                "tests/M.crucible.md",
+                "# M\n\n```js\nimport { expect, it, vi } from 'vitest';\nimport { add } from '../src/math.mjs';\nvi.mock('../src/math.mjs', () => ({ add: () => 42 }));\nit('mocks in a markdown cell', () => { expect(add(1, 2)).toBe(42); });\n```\n",
+            ),
+        ],
+    );
+    let events = root.join("events.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "js", "--events", events.to_str().unwrap()],
+    );
+    let said = said(&output);
+    let stream = std::fs::read_to_string(&events).unwrap_or_default();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{said}");
+    says(&said, &["1 tests in 1 files", "1 pass"]);
+    assert!(
+        stream.contains("tests/M.crucible.md::mocks in a markdown cell"),
+        "{stream}"
+    );
+}
+
+#[test]
+fn toml_js_options_are_served_to_the_runner() {
+    let root = common::root(
+        "js",
+        "toml-options",
+        &["tests", "src", "node_modules/jsdom"],
+    );
+    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    std::fs::write(
+        root.join("node_modules/jsdom/package.json"),
+        "{\"name\":\"jsdom\",\"version\":\"0.0.0\",\"main\":\"index.cjs\"}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("node_modules/jsdom/index.cjs"),
+        "class JSDOM { constructor() { const window = { document: { body: { textContent: 'stub' } } }; window.window = window; this.window = window; } }\nmodule.exports = { JSDOM };\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("setup.mjs"), "globalThis.__setup = 'yes';\n").unwrap();
+    std::fs::write(
+        root.join("src/math.mjs"),
+        "export function add(a, b) { return a + b; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/uses-pkg.mjs"),
+        "import { value } from 'fake-pkg';\nexport function pkg() { return value; }\n",
+    )
+    .unwrap();
+    common::write_config(
+        &root,
+        &serde_json::json!({
+            "js": {
+                "setupFiles": ["setup.mjs"],
+                "globals": true,
+                "testTimeout": 5000,
+                "environment": "jsdom",
+                "alias": {"@src": "./src"},
+                "define": {"__PROBE__": "\"defined\""},
+                "clearMocks": true,
+                "include": ["tests/**/*.test.mjs"],
+                "exclude": ["tests/skip.test.mjs"]
+            },
+            "scan": {"js": ["tests/**/*.test.mjs"]}
+        }),
+    );
+    std::fs::create_dir_all(root.join("node_modules/fake-pkg")).unwrap();
+    std::fs::write(
+        root.join("node_modules/fake-pkg/package.json"),
+        "{\"name\":\"fake-pkg\",\"version\":\"0.0.0\",\"type\":\"module\",\"main\":\"index.mjs\"}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("node_modules/fake-pkg/index.mjs"),
+        "export const value = 'real';\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/ok.test.mjs"),
+        "import { add } from '@src/math.mjs';\nimport { pkg } from '@src/uses-pkg.mjs';\nimport { value } from 'fake-pkg';\nvi.mock('fake-pkg', () => ({ value: 'mocked' }));\nconst f = vi.fn(() => 1);\nit('first', () => { expect(__setup).toBe('yes'); expect(__PROBE__).toBe('defined'); expect(add(2, 3)).toBe(5); expect(document.body.textContent).toBe('stub'); expect(value).toBe('mocked'); expect(pkg()).toBe('mocked'); expect(\"import('../src/math.mjs')\").toBe(\"import('../src/math.mjs')\"); expect({ __PROBE__: 'key' }.__PROBE__).toBe('key'); expect(f()).toBe(1); });\nit('second', () => { expect(f).not.toHaveBeenCalled(); f(); });\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/skip.test.mjs"),
+        "it('must not run', () => { expect(1).toBe(2); });\n",
+    )
+    .unwrap();
+    let events = root.join("events.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "js", "--events", events.to_str().unwrap()],
+    );
+    let said = said(&output);
+    let stream = std::fs::read_to_string(&events).unwrap_or_default();
+    let leftovers: Vec<String> = std::fs::read_dir(root.join(".crucible.cache/run-config"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{said}");
+    says(&said, &["2 tests in 1 files", "2 pass"]);
+    assert!(stream.contains("tests/ok.test.mjs::first"), "{stream}");
+    assert!(stream.contains("tests/ok.test.mjs::second"), "{stream}");
+    assert!(!stream.contains("skip.test.mjs"), "{stream}");
+    assert!(
+        leftovers.is_empty(),
+        "run config snapshot left behind: {leftovers:?}"
+    );
+}
+
+#[test]
+fn config_prints_the_normalized_toml_once() {
+    let root = common::root("js", "print-config", &["tests"]);
+    std::fs::write(
+        root.join("crucible.toml"),
+        "[js]\nsetupFiles = [\"setup.mjs\"]\nglobals = true\n\ndefine = { __V = \"\\\"1\\\"\" }\n",
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-crucible"))
+        .args(["config", "--root"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{}", said(&output));
+    let document: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).unwrap();
+    assert_eq!(document["schema"], 2);
+    assert_eq!(document["js"]["runner"], "built-in");
+    assert_eq!(document["js"]["setupFiles"][0], "setup.mjs");
+    assert_eq!(document["js"]["globals"], true);
+    assert_eq!(document["js"]["testTimeout"], 5000);
+    assert_eq!(document["js"]["environment"], "node");
+    assert_eq!(document["js"]["define"]["__V"], "\"1\"");
+    assert_eq!(
+        document["fingerprint"].as_str().unwrap().len(),
+        64,
+        "{document}"
+    );
+}
+
+#[test]
+fn update_snapshots_rewrites_js_file_snapshots() {
+    let root = common::root("js", "snap-update", &["tests/__snapshots__"]);
+    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    common::write_config(&root, &serde_json::json!({"js": {}}));
+    std::fs::write(
+        root.join("tests/M.crucible.md"),
+        "# M\n\n```js\nimport { expect, it } from 'vitest';\nit('uses snapshot', () => { expect({ a: 1 }).toMatchSnapshot(); });\n```\n",
+    )
+    .unwrap();
+    let snapshot = root.join("tests/__snapshots__/M.crucible.md.snap");
+    std::fs::write(
+        &snapshot,
+        "// Crucible Snapshot v1\n\nexports[\"uses snapshot 1\"] = \"{ a: 2 }\";\n",
+    )
+    .unwrap();
+    let failed = crucible(&root, &["--only", "js"]);
+    let updated = crucible(&root, &["--only", "js", "--update-snapshots"]);
+    let text = std::fs::read_to_string(&snapshot).unwrap_or_default();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(1), failed.status.code(), "{}", said(&failed));
+    assert_eq!(Some(0), updated.status.code(), "{}", said(&updated));
+    assert!(text.starts_with("// Vitest Snapshot v1"), "{text}");
+    assert!(text.contains("\"a\": 1"), "{text}");
+}
+
+#[test]
+fn update_snapshots_rewrites_inline_js_snapshots() {
+    let root = common::root("js", "inline-snap-update", &["tests"]);
+    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    common::write_config(&root, &serde_json::json!({"js": {}}));
+    let document = root.join("tests/M.crucible.md");
+    std::fs::write(
+        &document,
+        "# M\n\n```js\nimport { expect, it } from 'vitest';\nit('inline', () => { expect({ a: 1 }).toMatchInlineSnapshot('{ a: 2 }'); });\n```\n",
+    )
+    .unwrap();
+    let failed = crucible(&root, &["--only", "js"]);
+    let updated = crucible(&root, &["--only", "js", "--update-snapshots"]);
+    let text = std::fs::read_to_string(&document).unwrap_or_default();
+    let again = crucible(&root, &["--only", "js"]);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(1), failed.status.code(), "{}", said(&failed));
+    assert_eq!(Some(0), updated.status.code(), "{}", said(&updated));
+    assert_eq!(Some(0), again.status.code(), "{}", said(&again));
+    assert!(!text.contains("{ a: 2 }"), "{text}");
+    assert!(text.contains("toMatchInlineSnapshot(\"{\\n"), "{text}");
 }

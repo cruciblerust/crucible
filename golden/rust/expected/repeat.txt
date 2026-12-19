@@ -29,7 +29,7 @@ PASS doctests (passed, <t>, exit 0)
 result: status=failed steps=2 failed=1 errored=0 missing=0
 ## stderr
 ## file ./e.ndjson
-{"ver":1,"event":"run:start","ts":"<ts>","seq":1,"crucible":"1.2.1"}
+{"ver":1,"event":"run:start","ts":"<ts>","seq":1,"crucible":"1.3.0"}
 {"ver":1,"event":"test:finish","ts":"<ts>","seq":2,"id":"tests::adds","outcome":"pass"}
 {"ver":1,"event":"test:finish","ts":"<ts>","seq":3,"id":"tests::adds","outcome":"pass"}
 {"ver":1,"event":"test:finish","ts":"<ts>","seq":4,"id":"tests::fails","outcome":"fail"}

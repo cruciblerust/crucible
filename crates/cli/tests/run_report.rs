@@ -13,8 +13,8 @@ fn project(test: &str) -> std::path::PathBuf {
     let root = common::root("run_report", test, &["tests"]);
     std::fs::write(root.join("tests/A.crucible.md"), TESTS).unwrap();
     std::fs::write(
-        root.join("crucible.md"),
-        "# The run\n\n```json\n{\"checks\": {\"quiet\": {\"command\": [\"true\"]}}}\n```\n",
+        root.join("crucible.toml"),
+        "[checks.quiet]\ncommand = [\"true\"]\n",
     )
     .unwrap();
     root

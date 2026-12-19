@@ -6,7 +6,8 @@
 // this file through Node, and a test file loaded through Vite gets a module
 // instance of its own; both reach the one tree.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import { equals } from './equals.mjs';
 import { realNow, sleepReal, vi } from './vi.mjs';
@@ -27,21 +28,46 @@ const state = (globalThis[KEY] ??= (() => {
     meta: {},
     snapshotCounters: new Map(),
     snapshots: null,
+    defaultTimeout: 5000,
   };
 })());
 
+const SNAPSHOT_HEADER = '// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html';
 const snapshotPath = (file) => join(dirname(file), '__snapshots__', `${basename(file)}.snap`);
+
+function decodeBacktick(raw) {
+  return raw.slice(1, -1).replace(/\\(`|\\|\$\{)|\\r/g, (match, escaped) => (escaped === undefined ? '\r' : escaped));
+}
+
+function printBacktick(text) {
+  return `\`${text.replace(/`|\\|\$\{/g, '\\$&').replace(/\r/g, '\\r')}\``;
+}
+
+function normalizeNewlines(text) {
+  return text.replace(/\r\n|\r/g, '\n');
+}
 
 function loadSnapshots(file) {
   const path = snapshotPath(file);
   const entries = new Map();
+  let foreign = false;
   if (existsSync(path)) {
-    for (const line of readFileSync(path, 'utf8').split('\n')) {
-      const match = /^exports\[("(?:\\.|[^"\\])*")\] = ("(?:\\.|[^"\\])*");$/.exec(line);
-      if (match) entries.set(JSON.parse(match[1]), JSON.parse(match[2]));
+    const text = readFileSync(path, 'utf8');
+    const known = text.startsWith('// Vitest Snapshot v1') || text.startsWith('// Crucible Snapshot v1');
+    if (!known) {
+      foreign = true;
+    } else {
+      const pattern = /^exports\[(`(?:\\[\s\S]|[^`])*`|"(?:\\.|[^"\\])*")\] = (`(?:\\[\s\S]|[^`])*`|"(?:\\.|[^"\\])*");/gm;
+      for (const match of text.matchAll(pattern)) {
+        const key = match[1].startsWith('`') ? decodeBacktick(match[1]) : JSON.parse(match[1]);
+        let value = match[2].startsWith('`') ? decodeBacktick(match[2]) : JSON.parse(match[2]);
+        value = normalizeNewlines(value);
+        if (value.length > 2 && value.startsWith('\n') && value.endsWith('\n')) value = value.slice(1, -1);
+        entries.set(key, value);
+      }
     }
   }
-  return { path, entries, dirty: false };
+  return { path, entries, dirty: false, foreign };
 }
 
 /** Starts a test file's snapshot store (`tests/__snapshots__/<file>.snap`). */
@@ -49,6 +75,9 @@ export function _beginFile(file) {
   state.currentTest = '';
   state.snapshotCounters = new Map();
   state.snapshots = loadSnapshots(file);
+  state.updateSnapshots = process.env.CRUCIBLE_JS_UPDATE_SNAPSHOTS === '1';
+  state.file = file;
+  state.filePath = resolve(file);
 }
 
 /** Writes the file's snapshot store when a new snapshot was recorded. */
@@ -56,9 +85,15 @@ export function _endFile() {
   const snap = state.snapshots;
   if (!snap?.dirty || snap.path === null) return;
   mkdirSync(dirname(snap.path), { recursive: true });
-  const lines = ['// Crucible Snapshot v1', ''];
-  for (const [key, value] of snap.entries) lines.push(`exports[${JSON.stringify(key)}] = ${JSON.stringify(value)};`);
-  writeFileSync(snap.path, `${lines.join('\n')}\n`);
+  const keys = [...snap.entries.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const body = keys
+    .map((key) => {
+      const value = normalizeNewlines(snap.entries.get(key));
+      const stored = value.includes('\n') ? `\n${value}\n` : value;
+      return `exports[${printBacktick(key)}] = ${printBacktick(stored)};`;
+    })
+    .join('\n\n');
+  writeFileSync(snap.path, `${SNAPSHOT_HEADER}\n\n${body}\n`);
   snap.dirty = false;
 }
 
@@ -69,12 +104,151 @@ function snapshotKey() {
   return `${name} ${n}`;
 }
 
+function formatValue(value, depth = 0, seen = new Set()) {
+  if (value === undefined) return 'undefined';
+  if (value === null) return 'null';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number') {
+    if (Object.is(value, -0)) return '-0';
+    return String(value);
+  }
+  if (typeof value === 'bigint') return `${value}n`;
+  if (typeof value === 'boolean') return String(value);
+  if (typeof value === 'symbol') return value.toString();
+  if (typeof value === 'function') return '[Function]';
+  if (seen.has(value)) return '[Circular]';
+  seen.add(value);
+  try {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
+    if (value instanceof RegExp) return String(value);
+    if (value instanceof Error) return value.stack ?? `${value.name}: ${value.message}`;
+    const indent = '  '.repeat(depth);
+    const inner = '  '.repeat(depth + 1);
+    const block = (open, close, lines) => {
+      if (lines.length === 0) return `${open}${close}`;
+      return `${open}\n${lines.map((line) => `${inner}${line},`).join('\n')}\n${indent}${close}`;
+    };
+    if (value instanceof Map) {
+      return block('Map {', '}', [...value.entries()].map(([k, v]) => `${formatValue(k, depth + 1, seen)} => ${formatValue(v, depth + 1, seen)}`));
+    }
+    if (value instanceof Set) {
+      return block('Set {', '}', [...value].map((item) => formatValue(item, depth + 1, seen)));
+    }
+    if (Array.isArray(value)) {
+      if (value.length === 0) return '[]';
+      const items = Array.from({ length: value.length }, (_, index) =>
+        index in value ? formatValue(value[index], depth + 1, seen) : 'undefined',
+      );
+      return block('[', ']', items);
+    }
+    const keys = Object.keys(value).sort();
+    if (keys.length === 0) return '{}';
+    return block(
+      '{',
+      '}',
+      keys.map((key) => `${JSON.stringify(key)}: ${formatValue(value[key], depth + 1, seen)}`),
+    );
+  } finally {
+    seen.delete(value);
+  }
+}
+
 function snapshotValue(value) {
-  return inspect(value, { depth: null, breakLength: Infinity, sorted: true, compact: true });
+  return formatValue(value);
+}
+
+function normalizeInlineSnapshot(text) {
+  const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+  while (lines.length > 0 && lines[0].trim() === '') lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+  if (lines.length === 0) return '';
+  const indent = Math.min(
+    ...lines.filter((line) => line.trim() !== '').map((line) => line.match(/^[ \t]*/)[0].length),
+  );
+  return lines.map((line) => line.slice(indent)).join('\n');
+}
+
+function rewriteInlineSnapshot(serialized) {
+  if (!state.filePath) return false;
+  const stack = new Error().stack ?? '';
+  let lineNumber = null;
+  for (const frame of stack.split('\n')) {
+    const match = /(?:\(|at\s+)(.*?):(\d+):(\d+)\)?\s*$/.exec(frame.trim());
+    if (!match) continue;
+    let path = match[1];
+    if (path.startsWith('file://')) {
+      try {
+        path = fileURLToPath(path);
+      } catch {}
+    }
+    path = path.replace(/[?#].*$/, '');
+    if (path === state.filePath || path.endsWith(state.file) || basename(path) === basename(state.filePath)) {
+      lineNumber = Number(match[2]);
+      break;
+    }
+  }
+  if (lineNumber === null) return false;
+  const text = readFileSync(state.filePath, 'utf8');
+  const lines = text.split('\n');
+  let at = null;
+  for (let offset = 0; offset < lines.length; offset++) {
+    const candidates = offset === 0 ? [lineNumber - 1, lineNumber - 2, lineNumber] : [];
+    for (const candidate of candidates) {
+      if (candidate >= 0 && candidate < lines.length && lines[candidate].includes('toMatchInlineSnapshot')) {
+        at = candidate;
+        break;
+      }
+    }
+    if (at !== null) break;
+  }
+  if (at === null) {
+    at = lines.findIndex((line) => line.includes('toMatchInlineSnapshot'));
+    if (at === -1) return false;
+  }
+  const line = lines[at];
+  const call = line.indexOf('toMatchInlineSnapshot');
+  const open = line.indexOf('(', call + 'toMatchInlineSnapshot'.length);
+  if (open === -1) return false;
+  let depth = 0;
+  let quote = null;
+  let argStart = open + 1;
+  let argEnd = -1;
+  let close = -1;
+  for (let i = open; i < line.length; i++) {
+    const ch = line[i];
+    if (quote !== null) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        close = i;
+        if (argEnd === -1) argEnd = i;
+        break;
+      }
+    } else if (ch === ',' && depth === 1 && argEnd === -1) {
+      argEnd = i;
+    }
+  }
+  if (close === -1) return false;
+  while (argStart < argEnd && /\s/.test(line[argStart])) argStart++;
+  while (argEnd > argStart && /\s/.test(line[argEnd - 1])) argEnd--;
+  const replacement = JSON.stringify(serialized);
+  const next = `${line.slice(0, argStart)}${replacement}${line.slice(argEnd)}`;
+  lines[at] = next;
+  writeFileSync(state.filePath, lines.join('\n'));
+  return true;
 }
 
 function snapshotStore() {
-  state.snapshots ??= { path: null, entries: new Map(), dirty: false };
+  state.snapshots ??= { path: null, entries: new Map(), dirty: false, foreign: false };
   return state.snapshots;
 }
 
@@ -91,6 +265,29 @@ function newSuite(name, parent, mode) {
 }
 
 export const DEFAULT_TIMEOUT = 5000;
+
+/** Set the default timeout of tests declared from now on (`testTimeout`). */
+export function _setTimeout(ms) {
+  state.defaultTimeout = typeof ms === 'number' && ms > 0 ? ms : DEFAULT_TIMEOUT;
+}
+
+/** Expose Vitest's globals (`globals: true`). */
+export function _installGlobals() {
+  for (const [name, value] of Object.entries({
+    describe,
+    suite,
+    it,
+    test,
+    expect,
+    vi,
+    beforeAll,
+    afterAll,
+    beforeEach,
+    afterEach,
+  })) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+}
 
 /** The tree the file declared, for the runner. */
 export function _state() {
@@ -153,7 +350,7 @@ function declareSuite(mode) {
 function declareTest(mode) {
   return (name, fn, timeout) => {
     if (mode === 'only') state.only = true;
-    const t = typeof timeout === 'number' ? timeout : typeof timeout === 'object' && timeout?.timeout ? timeout.timeout : DEFAULT_TIMEOUT;
+    const t = typeof timeout === 'number' ? timeout : typeof timeout === 'object' && timeout?.timeout ? timeout.timeout : state.defaultTimeout;
     state.current.items.push({ kind: 'test', name: String(name), parent: state.current, mode: typeof fn === 'function' ? mode : mode === 'run' ? 'todo' : mode, fn, timeout: t });
   };
 }
@@ -278,7 +475,11 @@ function matchers(actual, negated) {
       const store = snapshotStore();
       const serialized = snapshotValue(actual);
       const existing = store.entries.get(key);
-      if (existing === undefined) {
+      if (existing === undefined && store.foreign && !state.updateSnapshots) {
+        claim(false, `snapshot file ${store.path} is not a snapshot format Crucible reads; pass --update-snapshots to replace it`);
+        return;
+      }
+      if (existing === undefined || state.updateSnapshots) {
         store.entries.set(key, serialized);
         store.dirty = true;
         claim(propertyMatchers === undefined || matchesObject(actual, propertyMatchers), `${show(actual)} to match snapshot properties ${show(propertyMatchers)}`);
@@ -289,11 +490,19 @@ function matchers(actual, negated) {
     },
     toMatchInlineSnapshot: (expected) => {
       const serialized = snapshotValue(actual);
+      if (state.updateSnapshots) {
+        if (rewriteInlineSnapshot(serialized)) {
+          claim(true, 'inline snapshot updated');
+          return;
+        }
+        claim(false, `could not update the inline snapshot in ${state.filePath ?? state.file}`);
+        return;
+      }
       if (expected === undefined) {
         claim(false, `inline snapshot needs an expected value; received ${serialized}`);
         return;
       }
-      claim(String(expected).trim() === serialized.trim(), `${serialized} to match inline snapshot ${show(expected)}`);
+      claim(normalizeInlineSnapshot(expected) === serialized.trim(), `${serialized} to match inline snapshot ${show(expected)}`);
     },
     toThrowErrorMatchingSnapshot: () => {
       let thrown;
@@ -313,7 +522,11 @@ function matchers(actual, negated) {
         claim(false, 'a throw, nothing was thrown');
         return;
       }
-      if (existing === undefined) {
+      if (existing === undefined && store.foreign && !state.updateSnapshots) {
+        claim(false, `snapshot file ${store.path} is not a snapshot format Crucible reads; pass --update-snapshots to replace it`);
+        return;
+      }
+      if (existing === undefined || state.updateSnapshots) {
         store.entries.set(key, text);
         store.dirty = true;
         claim(true, `a throw matching snapshot ${JSON.stringify(key)}`);

@@ -52,3 +52,10 @@ pub fn composer() -> std::process::Command {
         "composer"
     })
 }
+
+/// Write `crucible.toml` at the project root from a JSON value, for tests that
+/// build their declarations as JSON.
+pub fn write_config(root: &Path, value: &serde_json::Value) {
+    let text = toml::to_string(value).expect("config serializes to TOML");
+    std::fs::write(root.join("crucible.toml"), text).expect("write crucible.toml");
+}

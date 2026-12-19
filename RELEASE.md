@@ -1,5 +1,51 @@
 # Crucible — Released
 
+## v1.3.0 — 2026-12-19
+
+`cargo-crucible` 1.3.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-ui`, `crucible-php`, `crucible-js` and `crucible-rust`, all 1.3.0.
+
+Added:
+
+- **Namespaced configuration and frontmatter, bound by JSON Schema** (D-101): `crucible.toml` is
+  now shared top-level keys (`cacheDirectory`, `tests`, `[scan]`, `[checks]`, `[plugins]`) plus
+  side tables `[php]`, `[js]` and `[rust]`; Markdown frontmatter is `crucible:` controls plus
+  `meta:` custom context. Both are validated at run time against the shipped
+  `crates/rules/schema/config.schema.json` and `frontmatter.schema.json` (also published under
+  `site/schema/`). `cargo-crucible schema config|frontmatter` and MCP `crucible_schema` serve the
+  schemas, and `cargo-crucible config`/MCP `crucible_config` now emit normalized schema 2
+  (`scan`, `js.runner`, `js.runners`). `BREAKING-CHANGES.md` gives the mechanical replacements.
+- **Explicit `[scan]` discovery**: `[compat] inline`/`jsFiles` are replaced by root-relative glob
+  patterns `[scan] php` and `[scan] js`; scanning is still opt-in, now expresses which files, and
+  skips hidden folders, `node_modules`, `vendor` and `target`.
+- **Named JavaScript runners and per-document selection**: `[js] runner` is `"built-in"` or a
+  name under `[js.runners.<name>]` (`script`, optional `node`); frontmatter
+  `crucible.js_runner` picks a runner for one document or scope, with worker pools grouped by
+  runner and the `--jobs` budget split across them.
+- **Built-in JavaScript runner parity**: module mocking (`vi.mock`, `vi.hoisted`, `vi.doMock`,
+  `vi.unmock`, `vi.importActual`, `vi.importMock`, auto-mocks, dynamic imports), setup/globals/
+  timeouts/`jsdom`/alias/define/mock-reset test options, custom include/exclude discovery,
+  Vitest-format snapshots with inline snapshot updates, and direct `[js]` reading from
+  `crucible.toml` in the worker.
+- **Self-selected type tests**: `types` fences under the PHP test paths are type-test documents;
+  the old `typeTests` key is refused, and root `crucible.md` legacy declaration keys still warn.
+- **Performance**: `[scan]` walks start at each pattern's literal directory prefix instead of the
+  project root, and JavaScript frontmatter contexts are parsed once per file and reused by runner
+  grouping and `meta()`.
+
+Changed:
+
+- `migrate-config` writes the namespaced shape (`[php]`, named `vc-test` runner, `[scan] js`).
+- README, MANUAL.md, HELP.md, DESIGN.md and the site document the namespaced shape, schema,
+  named runners and `BREAKING-CHANGES.md`.
+- Vapor-chamber's `docs/vc-test.md` and `crucible-conformance.mjs` pin the namespaced vc-test
+  worker configuration, Markdown cells and `crucible.js_runner`.
+
+Breaking:
+
+- The flat `crucible.toml` and flat frontmatter shapes are refused; see `BREAKING-CHANGES.md`
+  for the replacement tables and agent checklist.
+
 ## v1.2.1 — 2026-12-19
 
 Fixed:

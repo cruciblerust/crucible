@@ -18,14 +18,17 @@
 // `{"worker":"done","file":...,"code":...,"stderr":...}`, the code the file
 // would have exited with; it exits 0 when stdin ends.
 import { readFileSync, writeSync } from 'node:fs';
-import { dirname, sep } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { format } from 'node:util';
-import { _beginFile, _endFile, _metaObject, _reset, _setMeta, _state, DEFAULT_TIMEOUT } from './api.mjs';
+import { _beginFile, _endFile, _installGlobals, _metaObject, _reset, _setMeta, _setTimeout, _state, DEFAULT_TIMEOUT, vi } from './api.mjs';
 import { Events } from './events.mjs';
 import { coverage } from './coverage.mjs';
 import { loader } from './load.mjs';
+import { readConfig } from './config.mjs';
+import { setAliasConfig, setImporter } from './mocks.mjs';
 
 const WORKER = '--crucible-worker';
 const args = process.argv.slice(2);
@@ -194,6 +197,10 @@ class FileRun {
     state.assertions = 0;
     captured = [];
     stray = [];
+    if (config.clearMocks) vi.clearAllMocks();
+    if (config.resetMocks) vi.resetAllMocks();
+    if (config.restoreMocks) vi.restoreAllMocks();
+    if (config.unstubGlobals) vi.unstubAllGlobals();
     const started = process.hrtime.bigint();
     let outcome = null;
     let message = null;
@@ -204,11 +211,11 @@ class FileRun {
     else if (suiteError !== null) [outcome, message] = ['error', `a beforeAll failed: ${describeError(suiteError)}`];
     else {
       try {
-        for (const h of eachHooks(t.parent, 'beforeEach')) await run(() => h(_metaObject()), DEFAULT_TIMEOUT);
+        for (const h of eachHooks(t.parent, 'beforeEach')) await run(() => h(_metaObject()), config.hookTimeout);
         try {
           await run(() => t.fn(_metaObject()), t.timeout);
         } finally {
-          for (const h of eachHooks(t.parent, 'afterEach')) await run(() => h(_metaObject()), DEFAULT_TIMEOUT);
+          for (const h of eachHooks(t.parent, 'afterEach')) await run(() => h(_metaObject()), config.hookTimeout);
         }
         // A rejection left behind settles on a later turn: give it one.
         await new Promise((r) => setImmediate(r));
@@ -238,7 +245,7 @@ class FileRun {
     let suiteError = null;
     if (live) {
       try {
-        for (const h of s.hooks.beforeAll) await run(() => h(_metaObject()), DEFAULT_TIMEOUT);
+        for (const h of s.hooks.beforeAll) await run(() => h(_metaObject()), config.hookTimeout);
       } catch (e) {
         suiteError = e;
       }
@@ -251,7 +258,7 @@ class FileRun {
     if (live) {
       for (const h of s.hooks.afterAll) {
         try {
-          await run(() => h(_metaObject()), DEFAULT_TIMEOUT);
+          await run(() => h(_metaObject()), config.hookTimeout);
         } catch (e) {
           this.afterAllFailed = e;
         }
@@ -260,11 +267,96 @@ class FileRun {
   }
 }
 
+let config;
+try {
+  config = readConfig(root);
+} catch (e) {
+  realStderr(`crucible runner: ${e.message}\n`);
+  realExit(2);
+}
+setAliasConfig(root, config.alias);
+
+async function loadJsdom() {
+  try {
+    const require = createRequire(resolve(root, 'package.json'));
+    const path = require.resolve('jsdom');
+    return await import(pathToFileURL(path).href);
+  } catch {
+    throw new Error('environment jsdom: jsdom is not installed in the project');
+  }
+}
+
+const DOM_GLOBALS = [
+  'window',
+  'document',
+  'navigator',
+  'location',
+  'history',
+  'HTMLElement',
+  'Element',
+  'Node',
+  'Text',
+  'Event',
+  'CustomEvent',
+  'MouseEvent',
+  'KeyboardEvent',
+  'MutationObserver',
+  'getComputedStyle',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'localStorage',
+  'sessionStorage',
+  'DOMParser',
+  'XMLSerializer',
+  'FormData',
+  'Blob',
+  'File',
+  'URL',
+];
+
+async function setupEnvironment() {
+  if (config.environment !== 'jsdom') return;
+  const { JSDOM } = await loadJsdom();
+  const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+    url: 'http://localhost:3000/',
+    pretendToBeVisual: true,
+  });
+  for (const name of DOM_GLOBALS) {
+    if (name in dom.window) {
+      try {
+        Object.defineProperty(globalThis, name, {
+          configurable: true,
+          writable: true,
+          value: dom.window[name],
+        });
+      } catch {}
+    }
+  }
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+}
+
 /** Runs one file through `load`, writes its events; returns the code it comes to. */
 async function runFile(load, file) {
   _reset();
+  _setTimeout(config.testTimeout);
+  if (config.globals) _installGlobals();
+  setImporter(pathToFileURL(resolve(root, file)).href);
   _setMeta(metaByFile[file] ?? {});
   _beginFile(file);
+  try {
+    await setupEnvironment();
+    for (const setup of config.setupFiles) {
+      const setupPath = resolve(root, setup);
+      setImporter(pathToFileURL(setupPath).href);
+      await load.load(setupPath);
+    }
+    setImporter(pathToFileURL(resolve(root, file)).href);
+  } catch (e) {
+    _endFile();
+    toStderr(`crucible runner: ${file} did not load: ${describeError(e)}\n`);
+    return 2;
+  }
   await cov?.take();
   try {
     await load.load(file);
@@ -291,7 +383,7 @@ async function runFile(load, file) {
 const cov = await coverage(root);
 let load;
 try {
-  load = await loader(root);
+  load = await loader(root, config);
 } catch (e) {
   realStderr(`crucible runner: the loader did not start: ${describeError(e)}\n`);
   realExit(2);

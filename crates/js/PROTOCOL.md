@@ -3,10 +3,12 @@
 How crucible runs a project's JavaScript test files: on warm workers, each a
 `node` process that runs one file after another and writes Crucible's event
 stream. crucible's own runner (`runner/runner.mjs`) speaks it, and so can any
-other runner a project names in its root `crucible.md`:
+other runner a project names in its `crucible.toml`:
 
-```json
-{"js": {"runner": "scripts/vc-test/cli.mjs", "node": "node"}}
+```toml
+[js]
+runner = "scripts/vc-test/cli.mjs"
+node = "node"
 ```
 
 Both fields are optional: without `runner`, crucible's own; without `node`,
@@ -27,8 +29,11 @@ node <runner> --crucible-worker <rules.json> <root> <filter>
   `#x#`) is a regular expression; anything else is a case-insensitive part
   of a test's id, `*` any run of characters.
 
-The environment carries `NODE_COMPILE_CACHE`, a folder under the run's cache,
-so V8 does not compile a module again in the next run.
+The environment carries `CRUCIBLE_CONFIG_FILE`, the project's `crucible.toml`
+path (or empty for `--no-config`); the worker reads `[js]` from that TOML
+directly, with defaults for absent keys. It also carries `NODE_COMPILE_CACHE`, a
+folder under the run's cache, so V8 does not compile a module again in the next
+run.
 
 Under `--coverage` it also carries `CRUCIBLE_JS_COVERAGE`, a folder. The
 worker takes V8's precise coverage (call counts, block ranges) through its

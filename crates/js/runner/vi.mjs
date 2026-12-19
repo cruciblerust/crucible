@@ -1,8 +1,8 @@
 // The `vi` helpers the built-in Vitest-style API exposes: mocks and spies
-// (`vi.fn`, `vi.spyOn`, clear/reset/restore) and fake timers
-// (`vi.useFakeTimers`, advance/run, `vi.setSystemTime`). Module mocking
-// (`vi.mock`) is not part of this runner: a project that needs it declares
-// `vitest` or names a worker such as vapor-chamber's vc-test.
+// (`vi.fn`, `vi.spyOn`, clear/reset/restore), fake timers (`vi.useFakeTimers`,
+// advance/run, `vi.setSystemTime`) and module mocking (`vi.mock`, `vi.hoisted`,
+// `vi.doMock`, `vi.unmock`, `vi.importActual`, `vi.importMock`).
+import { importActual, importMock, registerMock, resetMocks, resetModules, unmock } from './mocks.mjs';
 
 const RUNTIME = Symbol.for('crucible.js.vi');
 const runtime = (globalThis[RUNTIME] ??= {
@@ -415,12 +415,35 @@ export const vi = {
     return vi;
   },
 
+  mock(specifier, factory) {
+    registerMock(specifier, factory);
+  },
+  hoisted(factory) {
+    return factory();
+  },
+  doMock(specifier, factory) {
+    registerMock(specifier, factory);
+  },
+  unmock(specifier) {
+    unmock(specifier);
+  },
+  resetModules() {
+    resetModules();
+  },
+  importActual(specifier) {
+    return importActual(specifier);
+  },
+  importMock(specifier) {
+    return importMock(specifier);
+  },
+
   /** Internal: a fresh file starts with real timers and no mocks or stubs. */
   _reset() {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     runtime.mocks.clear();
+    resetMocks();
   },
 };
 

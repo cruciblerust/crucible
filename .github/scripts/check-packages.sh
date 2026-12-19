@@ -21,7 +21,7 @@ needs() {
     echo "$crate: $(printf '%s\n' "$list" | wc -l | tr -d ' ') files"
 }
 
-needs crucible-rules rules.json src/lib.rs src/embed.rs
+needs crucible-rules rules.json src/lib.rs src/embed.rs schema/config.schema.json schema/frontmatter.schema.json
 needs crucible-events src/lib.rs
 needs crucible-report src/lib.rs
 needs crucible-php runner/runner.php runner/impact.php runner/functions.php runner/duplication.php src/lib.rs runner/src/Gen.php runner/src/Snapshot.php runner/src/MoreMatchers.php runner/src/PhpUnit/MoreAssertions.php runner/src/Double/Factory.php runner/src/Double/Mockery.php runner/src/Double/MockInterface.php runner/phpstan/extension.neon runner/phpstan/autoload.php runner/phpstan/bootstrap.php

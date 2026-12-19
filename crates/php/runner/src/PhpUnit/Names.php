@@ -89,7 +89,7 @@ final class Names
             }
         }
         if (isset(\Crucible2\Runner\Browser\Names::NAMES[$match[1]]) && \Crucible2\Runner\Browser\Browsing::$handler === null) {
-            return '; crucible answers it when the root crucible.md declares a browser, {"browser": {"requestHandler": ...}}';
+            return '; crucible answers it when the root crucible.toml declares a browser, [php.browser] requestHandler = ...';
         }
 
         return '';

@@ -22,8 +22,8 @@ fn project(test: &str) -> PathBuf {
     .unwrap();
     std::fs::write(root.join("tests/Size.crucible.md"), "# Size\n\n```php\nit('counts', function (): void { expect(App\\Size::of('abc'))->toBe(3); });\n```\n").unwrap();
     std::fs::write(
-        root.join("crucible.md"),
-        "```json\n{\"bootstrap\": \"boot.php\", \"source\": [\"app\"]}\n```\n",
+        root.join("crucible.toml"),
+        "[php]\nbootstrap = \"boot.php\"\nsource = [\"app\"]\n",
     )
     .unwrap();
     root

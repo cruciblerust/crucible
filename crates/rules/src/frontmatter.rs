@@ -4,6 +4,7 @@
 //! declarations and JS context; the Rust side for `CRUCIBLE_META_*` env.
 
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The YAML frontmatter block at the top of a Markdown file, if there is one.
@@ -262,14 +263,78 @@ pub fn parse_yaml(text: &str) -> Result<Value, String> {
     Ok(value)
 }
 
-/// The YAML frontmatter of `markdown` as an object, or None when there is none.
+/// The engine keys that live under `crucible:` in the namespaced shape.
+const CRUCIBLE_KEYS: &[&str] = &[
+    "uses",
+    "datasets",
+    "group",
+    "skip",
+    "alone",
+    "tags",
+    "refs",
+    "vars",
+    "fixtures",
+    "cells",
+    "cache",
+    "js_runner",
+];
+
+/// Turn the namespaced frontmatter (`crucible:` + `meta:`) into the flat map
+/// the runners read (`vars` promotion still happens in `context_for` and the
+/// PHP runner's `Context::values`). Old flat frontmatter is refused by name.
+pub fn normalize_frontmatter(raw: Map<String, Value>) -> Result<Map<String, Value>, String> {
+    if raw.is_empty() {
+        return Ok(raw);
+    }
+    // Old run-declaration keys in a root scope are ignored (the CLI warns and
+    // points at crucible.toml); they are not frontmatter context.
+    let mut raw = raw;
+    raw.retain(|key, _| !LEGACY_DECLARATION_KEYS.contains(&key.as_str()));
+    if raw.is_empty() {
+        return Ok(raw);
+    }
+    for key in raw.keys() {
+        if key == "crucible" || key == "meta" {
+            continue;
+        }
+        if CRUCIBLE_KEYS.contains(&key.as_str()) {
+            return Err(format!(
+                "frontmatter uses the old flat shape (found `{key}`): put engine keys under `crucible:` and custom context under `meta:` — see BREAKING-CHANGES.md"
+            ));
+        }
+        return Err(format!(
+            "frontmatter key `{key}` is not allowed at the top level: custom context belongs under `meta:` — see BREAKING-CHANGES.md"
+        ));
+    }
+    crate::schema::validate_frontmatter(&Value::Object(raw.clone())).map_err(|why| {
+        format!(
+            "frontmatter does not match the Crucible frontmatter schema: {why} — see BREAKING-CHANGES.md"
+        )
+    })?;
+    let mut flat = Map::new();
+    if let Some(Value::Object(meta)) = raw.get("meta") {
+        for (key, value) in meta {
+            flat.insert(key.clone(), value.clone());
+        }
+    }
+    if let Some(Value::Object(crucible)) = raw.get("crucible") {
+        for (key, value) in crucible {
+            flat.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(flat)
+}
+
+/// The normalized flat frontmatter of `markdown` as an object, or None when
+/// there is none. The raw YAML must use the namespaced `crucible:`/`meta:`
+/// shape; see `normalize_frontmatter`.
 pub fn frontmatter_values(markdown: &str) -> Result<Option<Map<String, Value>>, String> {
     let Some(yaml) = frontmatter_block(markdown)? else {
         return Ok(None);
     };
     let value = parse_yaml(&yaml)?;
     match value {
-        Value::Object(map) => Ok(Some(map)),
+        Value::Object(map) => normalize_frontmatter(map).map(Some),
         _ => Err("Markdown frontmatter is no mapping of keys to values".to_owned()),
     }
 }
@@ -286,6 +351,64 @@ pub fn merge_context(base: &mut Map<String, Value>, over: &Map<String, Value>) {
         };
         base.insert(key.clone(), merged);
     }
+}
+
+/// The run-declaration keys that used to live in root `crucible.md` before
+/// `crucible.toml` became the one project configuration. A root scope that
+/// still carries them is warned about, not failed: arbitrary context keys are
+/// still allowed in frontmatter.
+const LEGACY_DECLARATION_KEYS: &[&str] = &[
+    "bootstrap",
+    "declare",
+    "source",
+    "ini",
+    "environment",
+    "coverage",
+    "checks",
+    "impact",
+    "js",
+    "browser",
+    "plugins",
+    "cacheDirectory",
+    "tests",
+    "typeTests",
+    "compat",
+];
+
+/// Declaration-looking keys left in root `crucible.md` (frontmatter or a
+/// JSON fence), for a loud pointer to `crucible.toml`.
+pub fn legacy_declaration_keys(root: &Path) -> Vec<String> {
+    let path = root.join("crucible.md");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let mut keys = BTreeSet::new();
+    if let Ok(Some(yaml)) = frontmatter_block(&text)
+        && let Ok(Value::Object(map)) = parse_yaml(&yaml)
+    {
+        for key in map.keys() {
+            if LEGACY_DECLARATION_KEYS.contains(&key.as_str()) {
+                keys.insert(key.clone());
+            }
+        }
+    }
+    let normalized = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.lines().collect();
+    for fence in fences(&text) {
+        if fence.language != "json" || fence.start > lines.len() {
+            continue;
+        }
+        let end = fence.end.min(lines.len());
+        let body = lines[fence.start..end].join("\n");
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&body) {
+            for key in map.keys() {
+                if LEGACY_DECLARATION_KEYS.contains(&key.as_str()) {
+                    keys.insert(key.clone());
+                }
+            }
+        }
+    }
+    keys.into_iter().collect()
 }
 
 /// The context a file reads: ancestor scope frontmatter root first, `vars`
@@ -452,7 +575,7 @@ mod tests {
     #[test]
     fn frontmatter_parses_maps_lists_flow_and_scalars() {
         let values = frontmatter_values(
-            "---\nuses: [Tests\\TestCase]\nvars:\n  source: src\n  threshold: 3\n  debug: true\nrefs: { ticket: PROJ-1 }\n---\n# Title\n",
+            "---\ncrucible:\n  uses: [Tests\\TestCase]\n  vars:\n    source: src\n    threshold: 3\n    debug: true\n  refs: { ticket: PROJ-1 }\nmeta:\n  owner: team\n---\n# Title\n",
         )
         .unwrap()
         .unwrap();
@@ -461,6 +584,14 @@ mod tests {
         assert_eq!(values["vars"]["threshold"], 3);
         assert_eq!(values["vars"]["debug"], true);
         assert_eq!(values["refs"]["ticket"], "PROJ-1");
+        assert_eq!(values["owner"], "team");
+
+        let old = frontmatter_values("---\nuses: [Tests\\TestCase]\n---\n").unwrap_err();
+        assert!(old.contains("old flat shape"), "{old}");
+        assert!(old.contains("BREAKING-CHANGES.md"), "{old}");
+        let bad = frontmatter_values("---\nrelaxed: true\n---\n").unwrap_err();
+        assert!(bad.contains("under `meta:`"), "{bad}");
+        assert!(frontmatter_values("---\nmeta:\n  refs: {}\n---\n").is_err());
     }
 
     #[test]
@@ -470,15 +601,16 @@ mod tests {
         std::fs::create_dir_all(root.join("tests")).unwrap();
         std::fs::write(
             root.join("crucible.md"),
-            "---\nvars:\n  source: root\nrefs:\n  a: one\n---\n",
+            "---\ncrucible:\n  vars:\n    source: root\n  refs:\n    a: one\nmeta:\n  owner: root\n---\n",
         )
         .unwrap();
         std::fs::write(
             root.join("tests/crucible.md"),
-            "---\nvars:\n  source: tests\n  threshold: 2\nrefs:\n  ticket: PROJ-1\n---\n",
+            "---\ncrucible:\n  vars:\n    source: tests\n    threshold: 2\n  refs:\n    ticket: PROJ-1\n---\n",
         )
         .unwrap();
         let context = context_for(&root, "tests/A.test.mjs").unwrap();
+        assert_eq!(context["owner"], "root");
         assert_eq!(context["source"], "tests");
         assert_eq!(context["threshold"], 2);
         assert_eq!(context["refs"]["a"], "one");
@@ -490,6 +622,31 @@ mod tests {
             env.iter()
                 .any(|(key, value)| key == "CRUCIBLE_META_REFS" && value.contains("PROJ-1"))
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_declaration_keys_are_found_in_frontmatter_and_json_fences() {
+        let root = std::env::temp_dir().join(format!("crucible-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("crucible.md"),
+            "---\nbootstrap: vendor/autoload.php\nsource: [app]\njs: {}\nvars:\n  mode: test\n---\n\n```json\n{\"declare\": [\"phpunit\"], \"checks\": {}}\n```\n",
+        )
+        .unwrap();
+        assert_eq!(
+            vec![
+                "bootstrap".to_owned(),
+                "checks".to_owned(),
+                "declare".to_owned(),
+                "js".to_owned(),
+                "source".to_owned(),
+            ],
+            legacy_declaration_keys(&root)
+        );
+        std::fs::write(root.join("crucible.md"), "---\nvars:\n  source: app\n---\n").unwrap();
+        assert!(legacy_declaration_keys(&root).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

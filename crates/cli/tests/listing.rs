@@ -7,14 +7,15 @@ fn project(test: &str) -> std::path::PathBuf {
     std::fs::write(
         root.join("tests/Cart.crucible.md"),
         r#"---
-tags: [shop]
-refs:
-  ticket: PROJ-1
-cells:
-  discounts:
-    tags: [billing]
-    refs:
-      ticket: PROJ-2
+crucible:
+  tags: [shop]
+  refs:
+    ticket: PROJ-1
+  cells:
+    discounts:
+      tags: [billing]
+      refs:
+        ticket: PROJ-2
 ---
 # Cart
 
@@ -53,7 +54,7 @@ fn list_tests_json_and_plain_listings_describe_selected_tests() {
     assert_eq!("tests/Cart.crucible.md", applies["file"]);
     assert_eq!("discounts", applies["anchor"]);
     assert_eq!("it applies", applies["name"]);
-    assert_eq!(22, applies["line"]);
+    assert_eq!(23, applies["line"]);
     assert_eq!(serde_json::json!(["billing"]), applies["tags"]);
     assert_eq!("PROJ-2", applies["refs"]["ticket"]);
 
@@ -80,7 +81,7 @@ fn path_with_line_runs_only_the_test_at_or_above_it() {
     let output = crucible(
         &root,
         &[
-            "tests/Cart.crucible.md:22",
+            "tests/Cart.crucible.md:23",
             "--events",
             events.to_str().unwrap(),
         ],

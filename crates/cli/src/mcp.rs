@@ -1,6 +1,7 @@
 //! `cargo-crucible mcp`: a Model Context Protocol server over stdio
 //! (newline-delimited JSON-RPC 2.0) exposing Crucible to coding agents:
-//! capabilities, test listing, a test run, and the last failed tests.
+//! capabilities, the normalized config, test listing, a test run, and the last
+//! failed tests.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -89,7 +90,7 @@ fn tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "only": {"type": "array", "items": {"type": "string"}, "description": "Sides: php, js, vitest"},
+                    "only": {"type": "array", "items": {"type": "string"}, "description": "Sides: php, js"},
                     "tag": {"type": "array", "items": {"type": "string"}},
                     "exclude_tag": {"type": "array", "items": {"type": "string"}},
                     "ref": {"type": "array", "items": {"type": "string"}, "description": "KEY=VALUE pairs"},
@@ -126,6 +127,21 @@ fn tools() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "crucible_config",
+            "description": "Return the normalized project configuration JSON (schema, defaults, fingerprint).",
+            "inputSchema": {"type": "object", "properties": {}}
+        }),
+        json!({
+            "name": "crucible_schema",
+            "description": "Return the JSON Schema that binds crucible.toml or Markdown frontmatter.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["config", "frontmatter"], "description": "Which schema; default config."}
+                }
+            }
+        }),
+        json!({
             "name": "crucible_last_failed",
             "description": "List the tests whose most recent recorded outcome was fail or error.",
             "inputSchema": {"type": "object", "properties": {}}
@@ -152,6 +168,24 @@ fn call(params: &Value, root: &Path) -> Result<Value, (i64, String)> {
             args.push("json".to_owned());
             run_self(root, &args)
         }
+        "crucible_config" => run_config(root),
+        "crucible_schema" => match arguments
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("config")
+        {
+            "config" => (
+                0,
+                crucible_rules::schema::CONFIG_SCHEMA.to_owned(),
+                String::new(),
+            ),
+            "frontmatter" => (
+                0,
+                crucible_rules::schema::FRONTMATTER_SCHEMA.to_owned(),
+                String::new(),
+            ),
+            other => return Err((-32602, format!("unknown schema kind: {other}"))),
+        },
         "crucible_last_failed" => last_failed(root),
         other => return Err((-32602, format!("unknown tool: {other}"))),
     };
@@ -222,6 +256,23 @@ fn selection_args(arguments: &Value, allow_excludes: bool) -> Vec<String> {
     }
     args.extend(list("paths"));
     args
+}
+
+fn run_config(root: &Path) -> (i32, String, String) {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cargo-crucible"));
+    match Command::new(exe)
+        .arg("config")
+        .arg("--root")
+        .arg(root)
+        .output()
+    {
+        Ok(output) => (
+            output.status.code().unwrap_or(2),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ),
+        Err(error) => (2, String::new(), format!("could not start: {error}")),
+    }
 }
 
 fn run_self(root: &Path, args: &[String]) -> (i32, String, String) {

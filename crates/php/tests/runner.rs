@@ -1502,10 +1502,11 @@ fn frontmatter_declares_uses_datasets_context_and_cell_overrides() {
     std::fs::write(
         root.join("tests/crucible.md"),
         r#"---
-vars:
-  scope_var: from-scope
-refs:
-  ticket: PROJ-9
+crucible:
+  vars:
+    scope_var: from-scope
+  refs:
+    ticket: PROJ-9
 ---
 
 # Scope
@@ -1515,24 +1516,25 @@ refs:
     std::fs::write(
         root.join("tests/Front.crucible.md"),
         r#"---
-uses: [FrontTrait]
-vars:
-  source: src
-  threshold: 3
-refs:
-  ticket: PROJ-1
-tags: [auth, "ticket:PROJ-1"]
-group: [fast]
-datasets:
-  rows:
-    - { n: 2 }
-    - { n: 3 }
-cells:
-  second:
-    skip: "cell skipped"
-  third:
-    vars:
-      source: third-src
+crucible:
+  uses: [FrontTrait]
+  vars:
+    source: src
+    threshold: 3
+  refs:
+    ticket: PROJ-1
+  tags: [auth, "ticket:PROJ-1"]
+  group: [fast]
+  datasets:
+    rows:
+      - { n: 2 }
+      - { n: 3 }
+  cells:
+    second:
+      skip: "cell skipped"
+    third:
+      vars:
+        source: third-src
 ---
 # Front
 
@@ -1628,20 +1630,21 @@ fn selection_criteria_match_tags_refs_and_groups() {
         "selection-criteria",
         "tests/Criteria.crucible.md",
         r#"---
-tags: [auth, slow]
-refs:
-  ticket: PROJ-1
-group: [fast]
-cells:
-  billing:
-    tags: [billing]
-    refs:
-      ticket: PROJ-2
-    group: [slow]
-  excluded:
-    tags: [legacy]
-    refs:
-      owner: old
+crucible:
+  tags: [auth, slow]
+  refs:
+    ticket: PROJ-1
+  group: [fast]
+  cells:
+    billing:
+      tags: [billing]
+      refs:
+        ticket: PROJ-2
+      group: [slow]
+    excluded:
+      tags: [legacy]
+      refs:
+        owner: old
 ---
 # Auth
 

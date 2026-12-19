@@ -14,7 +14,7 @@
 //! `--coverage` records the lines each test runs and judges the declared
 //! targets (`coverage`); `--observe-types` records the types each source
 //! function is called with and returns, and holds them to its phpdocs
-//! (`observe`). The checks the root `crucible.md` declares run before the
+//! (`observe`). The checks the root `crucible.toml` declares run before the
 //! tests, in every run (`checks`). A run that declares a browser drives
 //! Chromium for the tests that visit a page, each page served from its
 //! test's own process (`browser`). What crucible keeps between runs lives
@@ -24,10 +24,11 @@
 //! (the machine's cores by default), the largest files first. A file that
 //! calls `alone()` runs while no other file does (`Gate`). The root is
 //! the project folder (the working folder by default); PATH is a test file
-//! or a folder under it (`tests` by default). A folder inside the declared
-//! `source` also gives its `.php` files that carry tests inside them, in
-//! Crucible's inline dialect (`runner/src/Inline.php`). A project with
-//! `vendor/autoload.php` has it loaded before each file.
+//! or a folder under it (`tests` by default). Tests are `*.crucible.md`
+//! documents; the legacy inline `.php` dialect (`runner/src/Inline.php`) is
+//! only discovered when `crucible.toml` names matching files under
+//! `[scan] php`. A project with `vendor/autoload.php` has it loaded before
+//! each file when `[php] bootstrap` declares it.
 //!
 //! The report says each check first, then names every test that did not
 //! pass or skip, with its message, then the counts. `--events FILE` writes the whole run as one event
@@ -59,16 +60,16 @@ mod paths;
 mod plugins;
 mod readers;
 mod result_cache;
+mod run_config;
 mod run_report;
 mod select;
 mod types;
-mod vitest;
 mod watch;
 use declared::Declared;
 use watch::Watch;
 
 use crucible_events::{Frame, Writer};
-use crucible_php::{Asked, Declarations, Runner, discover};
+use crucible_php::{Asked, Declarations, Runner, discover_with};
 use crucible_rules::rules;
 use serde_json::{Map, Value};
 
@@ -82,7 +83,7 @@ const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [
                      [--testdox-text FILE] [--testdox-html FILE] [--testdox-summary FILE] \
                      [--log-otr FILE] [--format FORMAT] [--report FORMAT=PATH]... [--order-by ORDER] \
                      [--random-order-seed N] [--subscriber NAME]... [--view NAME] [--config FILE] \
-                     [--no-config] [--only php,js,vitest] [--no-gate] \
+                     [--no-config] [--only php,js] [--no-gate] \
                      [--tag TAG]... [--exclude-tag TAG]... [--ref KEY=VALUE]... \
                      [--exclude-ref KEY=VALUE]... [--group G]... [--exclude-group G]... \
                      [--list-tests | --list-test-ids | --list-test-files | --list-tests-json] \
@@ -191,9 +192,11 @@ pub fn main() -> ExitCode {
                 println!(
                     "progress views: auto, map, map-fullscreen, plain, console, console-fullscreen"
                 );
-                println!("plugins: declared in crucible.md under `plugins`");
+                println!("plugins: declared in crucible.toml under `plugins`");
                 return ExitCode::SUCCESS;
             }
+            "config" => return print_config(&args),
+            "schema" => return print_schema(&args),
             "migrate-config" => return migrate_config(&args),
             "mutation-index" => return mutation_index(&args),
             "mutate" => return mutate(&args),
@@ -201,17 +204,6 @@ pub fn main() -> ExitCode {
                 println!(
                     "flakes: use --order-by random with --random-order-seed, or run the suite repeatedly"
                 );
-                return ExitCode::SUCCESS;
-            }
-            "compat-check" => {
-                let root = root_from_args(&args);
-                if root.join("vendor/bin/pest").is_file() {
-                    println!("compat-check: vendor/bin/pest is installed");
-                } else if root.join("vendor/bin/phpunit").is_file() {
-                    println!("compat-check: vendor/bin/phpunit is installed");
-                } else {
-                    println!("compat-check: no incumbent runner installed under vendor/bin");
-                }
                 return ExitCode::SUCCESS;
             }
             _ => {}
@@ -341,6 +333,67 @@ fn has_js_tests(root: &Path) -> bool {
     walk(root)
 }
 
+fn print_config(args: &[String]) -> ExitCode {
+    let root = root_from_args(args);
+    let explicit = args
+        .windows(2)
+        .find(|pair| pair[0] == "--config")
+        .and_then(|pair| pair.get(1))
+        .map(PathBuf::from);
+    let declared = if args.iter().any(|arg| arg == "--no-config") {
+        Ok(Declared::default())
+    } else {
+        Declared::read_config(&root, explicit.as_deref())
+    };
+    match declared {
+        Ok(declared) => {
+            let document = run_config::document(&declared);
+            match serde_json::to_string_pretty(&document) {
+                Ok(text) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    eprintln!("crucible: config: {why}");
+                    ExitCode::from(2)
+                }
+            }
+        }
+        Err(why) => {
+            eprintln!("crucible: config: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn print_schema(args: &[String]) -> ExitCode {
+    let mut kind = "config";
+    let mut at = 2;
+    while at < args.len() {
+        match args[at].as_str() {
+            "--root" | "--config" => at += 2,
+            arg if arg.starts_with('-') => at += 1,
+            arg => {
+                kind = arg;
+                at += 1;
+            }
+        }
+    }
+    let text = match kind {
+        "config" => crucible_rules::schema::CONFIG_SCHEMA,
+        "frontmatter" => crucible_rules::schema::FRONTMATTER_SCHEMA,
+        other => {
+            eprintln!("crucible: schema: unknown schema `{other}`; known: config, frontmatter");
+            return ExitCode::from(2);
+        }
+    };
+    print!("{text}");
+    if !text.ends_with('\n') {
+        println!();
+    }
+    ExitCode::SUCCESS
+}
+
 fn migrate_config(args: &[String]) -> ExitCode {
     let root = root_from_args(args);
     let source = ["phpunit.xml", "phpunit.xml.dist"]
@@ -358,10 +411,11 @@ fn migrate_config(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let mut fields = serde_json::Map::new();
+    let mut php = serde_json::Map::new();
     if let Some(at) = xml.find("bootstrap=\"") {
         let rest = &xml[at + "bootstrap=\"".len()..];
         if let Some(end) = rest.find('"') {
-            fields.insert("bootstrap".to_owned(), Value::from(&rest[..end]));
+            php.insert("bootstrap".to_owned(), Value::from(&rest[..end]));
         }
     }
     let mut directories = Vec::new();
@@ -382,7 +436,7 @@ fn migrate_config(args: &[String]) -> ExitCode {
         fields.insert("tests".to_owned(), Value::from(directories));
     }
     if root.join("composer.json").is_file() {
-        fields.insert("declare".to_owned(), serde_json::json!(["phpunit"]));
+        php.insert("declare".to_owned(), serde_json::json!(["phpunit"]));
     }
     let mut source_dirs = Vec::new();
     for folder in ["app", "src"] {
@@ -391,14 +445,24 @@ fn migrate_config(args: &[String]) -> ExitCode {
         }
     }
     if !source_dirs.is_empty() {
-        fields.insert("source".to_owned(), serde_json::json!(source_dirs));
+        php.insert("source".to_owned(), serde_json::json!(source_dirs));
+    }
+    if !php.is_empty() {
+        fields.insert("php".to_owned(), Value::Object(php));
     }
     let vc_test = root.join("scripts/vc-test/cli.mjs");
-    if vc_test.is_file() {
+    let has_js_tests = has_js_tests(&root);
+    let js_declared = if vc_test.is_file() {
         fields.insert(
             "js".to_owned(),
-            serde_json::json!({"runner": "scripts/vc-test/cli.mjs"}),
+            serde_json::json!({
+                "runner": "vc-test",
+                "runners": {
+                    "vc-test": {"script": "scripts/vc-test/cli.mjs"}
+                }
+            }),
         );
+        true
     } else if [
         "vite.config.ts",
         "vite.config.js",
@@ -408,23 +472,32 @@ fn migrate_config(args: &[String]) -> ExitCode {
     ]
     .iter()
     .any(|name| root.join(name).is_file())
-        || has_js_tests(&root)
+        || has_js_tests
     {
         fields.insert("js".to_owned(), serde_json::json!({}));
+        true
+    } else {
+        false
+    };
+    if has_js_tests && js_declared {
+        fields.insert(
+            "scan".to_owned(),
+            serde_json::json!({"js": ["**/*.test.*", "**/*.spec.*"]}),
+        );
     }
-    let path = root.join("crucible.md");
+    let path = root.join("crucible.toml");
     if path.exists() {
         eprintln!("migrate-config: {} already exists", path.display());
         return ExitCode::from(2);
     }
-    let body = format!("```json\n{}\n```\n", Value::Object(fields));
-    match fs::write(
-        &path,
-        format!(
-            "# Crucible\n\nMigrated from {}.\n\n{body}",
-            source.file_name().unwrap_or_default().to_string_lossy()
-        ),
-    ) {
+    let body = match toml::to_string(&Value::Object(fields)) {
+        Ok(body) => body,
+        Err(why) => {
+            eprintln!("migrate-config: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    match fs::write(&path, body) {
         Ok(()) => {
             println!("migrate-config: wrote {}", path.display());
             ExitCode::SUCCESS
@@ -682,9 +755,9 @@ fn run() -> Result<u8, String> {
         let capabilities = serde_json::json!({
             "name": "cargo-crucible",
             "version": env!("CARGO_PKG_VERSION"),
-            "sides": ["php", "js", "vitest"],
+            "sides": ["php", "js"],
             "selection": {
-                "sides": ["php", "js", "vitest"],
+                "sides": ["php", "js"],
                 "tags": true,
                 "refs": true,
                 "groups": true,
@@ -697,6 +770,8 @@ fn run() -> Result<u8, String> {
             "outcomes": ["pass", "fail", "error", "skip", "risky", "cached"],
             "checks": {"tools": ["command", "phpstan", "phpcpd"], "gate": true},
             "frontmatter": true,
+            "schema": {"config": true, "frontmatter": true},
+            "jsRunners": {"builtIn": true, "named": true, "perFile": true},
             "memo": true,
             "fixtures": true,
             "cache": true,
@@ -716,11 +791,24 @@ fn run() -> Result<u8, String> {
     } else {
         Declared::read_config(&options.root, options.config.as_deref())?
     });
+    let config_file = if options.no_config {
+        None
+    } else {
+        crucible_rules::config::find(&options.root, options.config.as_deref())
+            .map_err(|e| format!("the configuration: {e}"))?
+    };
+    let legacy = crucible_rules::frontmatter::legacy_declaration_keys(&options.root);
+    if !legacy.is_empty() {
+        let _ = writeln!(
+            io::stderr(),
+            "crucible: warning: root crucible.md still has run declaration keys ({}) — move them to crucible.toml; crucible.md is scope/context only",
+            legacy.join(", ")
+        );
+    }
     run_report::refuse_unknown(&options.report, &declared.plugins)?;
     let wants = |side: &str| options.only.is_empty() || options.only.iter().any(|s| s == side);
     let php_side = wants("php");
     let js_side = wants("js");
-    let vitest_side = wants("vitest");
     let source: Vec<&str> = declared.source.iter().map(String::as_str).collect();
     let configured_paths = if options.paths.is_empty() {
         declared
@@ -731,28 +819,19 @@ fn run() -> Result<u8, String> {
     } else {
         options.paths.clone()
     };
-    // The paths that reach Vitest's tests are Vitest's too; a Vitest test file is its alone.
     let mut paths = configured_paths.clone();
-    let mut vitest_paths = Vec::new();
-    if vitest_side && declared.vitest.is_some() {
-        for path in &configured_paths {
-            if vitest::holds_tests(&options.root, path) {
-                vitest_paths.push(path.to_string_lossy().into_owned());
-            }
-        }
-        paths.retain(|path| {
-            !(options.root.join(path).is_file() && vitest::is_test_file(&path.to_string_lossy()))
-        });
-    }
-    let mut vitest_scope = (!vitest_paths.is_empty()).then_some(vitest::Scope::Run(vitest_paths));
     // The JavaScript side's files, under the same paths; a JavaScript test file is its alone.
     let mut js_files = Vec::new();
     if js_side && declared.js.is_some() {
         for path in &configured_paths {
-            js::collect(&options.root, path, &mut js_files);
+            js::collect(&options.root, path, &mut js_files, &declared.scan.js);
         }
+        js::scan(&options.root, &declared.scan.js, &mut js_files);
         js_files.sort();
         js_files.dedup();
+        if let Some(js) = &declared.js {
+            js::filter(&mut js_files, &js.test);
+        }
         // A script named as a path is the JavaScript side's, test file or not
         // (a helper, a setup file): never a PHP test file.
         paths.retain(|path| {
@@ -762,7 +841,8 @@ fn run() -> Result<u8, String> {
     let mut files = if !php_side || paths.is_empty() {
         Vec::new()
     } else {
-        discover(&options.root, &paths, &source).map_err(|e| e.to_string())?
+        discover_with(&options.root, &paths, &source, &declared.scan.php)
+            .map_err(|e| e.to_string())?
     };
     if let Some(list) = &options.test_files_file {
         let text = fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
@@ -775,14 +855,10 @@ fn run() -> Result<u8, String> {
         files.retain(|file| wanted.contains(file));
         js_files.retain(|file| wanted.contains(file));
     }
-    if files.is_empty()
-        && vitest_scope.is_none()
-        && js_files.is_empty()
-        && declared.type_tests.is_none()
-    {
+    if files.is_empty() && js_files.is_empty() {
         if options.only.is_empty() {
             return Err(format!(
-                "no test file under the paths given: no *{}, and no source file with tests inside it",
+                "no test file under the paths given: no *{}",
                 crucible_php::SUFFIX
             ));
         }
@@ -791,21 +867,23 @@ fn run() -> Result<u8, String> {
             options.only.join(", ")
         ));
     }
-    let php_version = if !files.is_empty()
-        || (declared.type_tests.is_some()
-            && (options.only.is_empty() || options.only.iter().any(|s| s == "php")))
-    {
+    let php_version = if !files.is_empty() {
         crucible_php::php_version(&options.php)?
     } else {
         String::new()
     };
+    let mut js_groups = Vec::new();
+    let mut js_contexts = BTreeMap::new();
     if !js_files.is_empty() {
-        let node = declared
-            .js
-            .as_ref()
-            .and_then(|js| js.node.as_deref())
-            .unwrap_or("node");
-        crucible_js::node_version(node)?;
+        let declared_js = declared.js.as_ref().expect("JavaScript files imply [js]");
+        js_contexts = js::contexts(&options.root, &js_files)?;
+        js_groups = js::groups_with(declared_js, &js_files, &js_contexts)?;
+        let mut checked = BTreeSet::new();
+        for group in &js_groups {
+            if checked.insert(group.node.clone()) {
+                crucible_js::node_version(&group.node)?;
+            }
+        }
     }
     // The run's own text: stdout, or stderr when stdout is a report's.
     let mut human: Box<dyn Write> = if options.report.machine() {
@@ -935,15 +1013,6 @@ fn run() -> Result<u8, String> {
                 say(&mut human, &format!("crucible: {note}"))?;
             }
         }
-        if vitest_scope.is_some() {
-            let (scope, note) = vitest::impact(
-                &options.root,
-                &change,
-                select::widens(&declared, &change).is_some(),
-            );
-            say(&mut human, &format!("crucible: {note}"))?;
-            vitest_scope = scope;
-        }
         if !js_files.is_empty() {
             let (scope, note) = js::impact(
                 &options.root,
@@ -953,8 +1022,17 @@ fn run() -> Result<u8, String> {
             );
             say(&mut human, &format!("crucible: {note}"))?;
             js_files = scope;
+            if !js_files.is_empty() {
+                let declared_js = declared.js.as_ref().expect("JavaScript files imply [js]");
+                let selected: BTreeSet<&str> = js_files.iter().map(String::as_str).collect();
+                js_contexts.retain(|file, _| selected.contains(file.as_str()));
+                js_groups = js::groups_with(declared_js, &js_files, &js_contexts)?;
+            } else {
+                js_contexts.clear();
+                js_groups.clear();
+            }
         }
-        if selection.files.is_empty() && vitest_scope.is_none() && js_files.is_empty() {
+        if selection.files.is_empty() && js_files.is_empty() {
             let none = "No tests are affected by the given changes.";
             say(&mut human, none)?;
             if options.report.any() {
@@ -1176,22 +1254,35 @@ fn run() -> Result<u8, String> {
             Arc::clone(&result_cache),
         )
     });
-    let js_rx = js_runner.as_ref().and_then(|js_runner| {
-        let declared_js = declared.js.as_ref()?;
-        let meta_file = js::write_meta(&options.root, &cache, &js_files)
-            .ok()
-            .flatten();
-        let start = js::Start {
-            runner: js_runner,
-            declared: declared_js,
-            root: &options.root,
-            filter: options.filter.as_deref(),
-            compile_cache: cache.join("node-compile"),
-            coverage: asks.coverage.clone(),
-            meta_file,
-        };
-        Some(js::start(&start, js_files.clone(), js_jobs))
-    });
+    let js_rx: Vec<_> = match js_runner.as_ref() {
+        Some(js_runner) if !js_groups.is_empty() => {
+            let meta_file = js::write_meta(&cache, &js_contexts)?;
+            let count = js_groups.len();
+            let base = js_jobs / count;
+            let extra = js_jobs % count;
+            js_groups
+                .iter()
+                .enumerate()
+                .map(|(index, group)| {
+                    let jobs = (base + usize::from(index < extra)).max(1);
+                    let start = js::Start {
+                        runner: js_runner,
+                        root: &options.root,
+                        filter: options.filter.as_deref(),
+                        script: group.script.as_deref(),
+                        node: &group.node,
+                        compile_cache: cache.join("node-compile"),
+                        coverage: asks.coverage.clone(),
+                        meta_file: meta_file.clone(),
+                        config_file: config_file.clone(),
+                        update_snapshots: options.update_snapshots,
+                    };
+                    js::start(&start, group.files.clone(), jobs)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
     // PHP and JavaScript workers run together; one channel carries both streams
     // to the single consumer, which owns the tally, history, stream and map.
     let (tx, rx) = mpsc::channel();
@@ -1269,87 +1360,56 @@ fn run() -> Result<u8, String> {
     // The map comes down before anything else is written.
     let map_shown = live.take().map(crucible_ui::live::Live::close).is_some();
 
-    // The JavaScript tier, after the PHP files, folded into the same tally and stream.
-    let mut vitest_files = 0;
-    if let Some(scope) = &vitest_scope {
-        let binary = declared.vitest.as_ref().and_then(Option::as_deref);
-        let ran = vitest::run(&options.root, binary, scope, options.filter.as_deref());
-        vitest_files = ran.files;
-        tally.left_out += ran.left_out;
-        emit(
-            &mut stream,
-            "suite:start",
-            [("file", Value::from("vitest"))],
-        )?;
-        let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
-        for test in ran.tests {
-            emit(
-                &mut stream,
-                "test:start",
-                [("id", Value::from(test.id.clone()))],
-            )?;
-            let mut payload = vec![
-                ("id", Value::from(test.id.clone())),
-                ("outcome", Value::from(test.outcome)),
-                ("duration", Value::from(test.duration)),
-            ];
-            if !test.message.is_empty() {
-                payload.push(("message", Value::from(test.message.clone())));
-            }
-            emit(&mut stream, "test:finish", payload)?;
-            readers.test(&test.id, test.outcome);
-            history.record(&test.id, test.outcome, Some(test.duration), false);
-            *counts.entry(test.outcome).or_default() += 1;
-            tally.finished(test.id, test.outcome.to_owned(), test.message);
-        }
-        let counts: Map<String, Value> = counts
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), Value::from(v)))
-            .collect();
-        emit_suite_finish(&mut stream, "vitest", counts, ran.left_out)?;
-    }
-
     let mut type_files = 0usize;
-    if let Some(config) = &declared.type_tests
-        && (options.only.is_empty() || options.only.iter().any(|s| s == "php"))
-    {
-        let (results, counted) = types::run(&runner, &options.php, &options.root, config);
-        type_files = counted;
-        let mut type_counts: BTreeMap<&str, u64> = BTreeMap::new();
-        emit(&mut stream, "suite:start", [("file", Value::from("types"))])?;
-        for result in results {
-            emit(
-                &mut stream,
-                "test:start",
-                [("id", Value::from(result.id.clone()))],
-            )?;
-            emit(
-                &mut stream,
-                "test:finish",
-                [
-                    ("id", Value::from(result.id.clone())),
-                    ("outcome", Value::from(result.outcome)),
-                    ("duration", Value::from(0.0)),
-                    (
-                        "message",
-                        Value::from(if result.message.is_empty() {
-                            String::new()
-                        } else {
-                            result.message.clone()
-                        }),
-                    ),
-                ],
-            )?;
-            readers.test(&result.id, result.outcome);
-            history.record(&result.id, result.outcome, Some(0.0), false);
-            *type_counts.entry(result.outcome).or_default() += 1;
-            tally.finished(result.id, result.outcome.to_owned(), result.message);
-        }
-        let counts: Map<String, Value> = type_counts
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), Value::from(v)))
+    if options.only.is_empty() || options.only.iter().any(|s| s == "php") {
+        let type_paths: Vec<String> = paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
             .collect();
-        emit_suite_finish(&mut stream, "types", counts, 0)?;
+        let phpstan = declared.checks.values().find_map(|check| match check {
+            crate::declared::Check::Phpstan { configuration, .. } => Some(configuration.as_str()),
+            _ => None,
+        });
+        let (results, counted) =
+            types::run(&runner, &options.php, &options.root, &type_paths, phpstan);
+        if counted > 0 || !results.is_empty() {
+            type_files = counted;
+            let mut type_counts: BTreeMap<&str, u64> = BTreeMap::new();
+            emit(&mut stream, "suite:start", [("file", Value::from("types"))])?;
+            for result in results {
+                emit(
+                    &mut stream,
+                    "test:start",
+                    [("id", Value::from(result.id.clone()))],
+                )?;
+                emit(
+                    &mut stream,
+                    "test:finish",
+                    [
+                        ("id", Value::from(result.id.clone())),
+                        ("outcome", Value::from(result.outcome)),
+                        ("duration", Value::from(0.0)),
+                        (
+                            "message",
+                            Value::from(if result.message.is_empty() {
+                                String::new()
+                            } else {
+                                result.message.clone()
+                            }),
+                        ),
+                    ],
+                )?;
+                readers.test(&result.id, result.outcome);
+                history.record(&result.id, result.outcome, Some(0.0), false);
+                *type_counts.entry(result.outcome).or_default() += 1;
+                tally.finished(result.id, result.outcome.to_owned(), result.message);
+            }
+            let counts: Map<String, Value> = type_counts
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), Value::from(v)))
+                .collect();
+            emit_suite_finish(&mut stream, "types", counts, 0)?;
+        }
     }
     let duration = started.elapsed().as_secs_f64();
     let counts: Map<String, Value> = tally
@@ -1376,7 +1436,7 @@ fn run() -> Result<u8, String> {
     tally
         .report(
             &mut said,
-            files.len() + vitest_files + js_files.len() + type_files,
+            files.len() + js_files.len() + type_files,
             duration,
         )
         .map_err(|e| e.to_string())?;
@@ -2519,10 +2579,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     if side.is_empty() {
                         continue;
                     }
-                    if !matches!(side.as_str(), "php" | "js" | "vitest") {
-                        return Err(format!(
-                            "--only takes php, js or vitest, got `{side}`\n{USAGE}"
-                        ));
+                    if !matches!(side.as_str(), "php" | "js") {
+                        return Err(format!("--only takes php or js, got `{side}`\n{USAGE}"));
                     }
                     if !options.only.contains(&side) {
                         options.only.push(side);

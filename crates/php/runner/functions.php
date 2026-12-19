@@ -103,7 +103,7 @@ function memo(string $key, Closure $compute): mixed
 }
 
 /**
- * A fixture declared in frontmatter `fixtures` (a callable `call`, a
+ * A fixture declared in frontmatter `crucible.fixtures` (a callable `call`, a
  * `command`, or a static `value`), computed once per run across workers.
  */
 function fixture(string $name): mixed

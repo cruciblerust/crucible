@@ -127,7 +127,7 @@ setTimeout(function () { document.body && document.body.classList.add('loaded');
           Laravel for Rust and Vitest-style JavaScript alike.
         </p>
         <div class="badges notranslate">
-          <a class="badge" href="https://crates.io/crates/cargo-crucible">crates.io 1.2.1</a>
+          <a class="badge" href="https://crates.io/crates/cargo-crucible">crates.io 1.3.0</a>
           <span class="badge">Laravel · Laravel for Rust · JS</span>
           <span class="badge">Rust 1.99+</span>
           <span class="badge">PHP 8.4 – 8.6</span>
@@ -343,19 +343,23 @@ it('creates a user', function () {
 
     <div class="variant reveal">
       <div class="head">
-        <span class="name notranslate">crucible.md</span>
-        <span class="desc">The root document declares the run in one <code class="inline">json</code> fence. Nothing is inferred from what the project installs; an unknown key refuses the run.</span>
+        <span class="name notranslate">crucible.toml</span>
+        <span class="desc">The root project configuration declares the run for every side. Nothing is inferred from what the project installs; an unknown key refuses the run.</span>
       </div>
       <div class="body">
-<pre class="notranslate">```json
-{
-  "bootstrap": "vendor/autoload.php",
-  "declare": ["phpunit"],
-  "source": ["app"],
-  "coverage": {"Auth": {"path": "app/Auth", "min": 100}},
-  "checks": {"types": {"phpstan": "phpstan.neon"}}
-}
-```</pre>
+<pre class="notranslate">#:schema https://cruciblerust.github.io/crucible/schema/config.schema.json
+
+[php]
+bootstrap = "vendor/autoload.php"
+declare = ["phpunit"]
+source = ["app"]
+
+[php.coverage.Auth]
+path = "app/Auth"
+min = 100
+
+[checks.types]
+phpstan = "phpstan.neon"</pre>
       </div>
     </div>
 
@@ -400,9 +404,10 @@ $mock-&gt;expects($this-&gt;once())-&gt;method('charge')-&gt;with(50)-&gt;willRe
     <div class="eyebrow reveal">The JavaScript side</div>
     <h2 class="reveal">Warm workers, Vue included</h2>
     <p class="section-lead reveal">
-      Declare <code class="inline">"js": {}</code> in <code class="inline">crucible.md</code> and Crucible runs
-      <code class="inline">*.test.*</code> / <code class="inline">*.spec.*</code> files on warm Node workers,
-      with its own Vitest-style API built into the binary. When the project has Vite, files load through it:
+      Declare <code class="inline">[js]</code> in <code class="inline">crucible.toml</code> and Crucible runs
+      the <code class="inline">js</code>/<code class="inline">ts</code> fences in <code class="inline">.crucible.md</code>
+      documents on warm Node workers, with its own Vitest-style API built into the binary, module mocking
+      and the project's test configuration included. When the project has Vite, files load through it:
       Vue single-file components, aliases and plugins work as in the project's build. PHP and JavaScript
       workers run together, sharing <code class="inline">--jobs</code>, one stream, report and live map.
     </p>
@@ -424,13 +429,21 @@ it('renders', async () =&gt; {
     <div class="variant reveal">
       <div class="head">
         <span class="name notranslate">named worker</span>
-        <span class="desc"><code class="inline">{"runner": "scripts/vc-test/cli.mjs"}</code> starts a project worker that speaks <code class="inline">crates/js/PROTOCOL.md</code>. vapor-chamber's vc-test speaks it, and a cross-repo CI job runs the real protocol with <code class="inline">--coverage</code> and <code class="inline">--related</code>.</span>
+        <span class="desc"><code class="inline">[js] runner = "vc-test"</code> with <code class="inline">[js.runners.vc-test] script = "scripts/vc-test/cli.mjs"</code> starts a project worker that speaks <code class="inline">crates/js/PROTOCOL.md</code>; a document can override it with <code class="inline">crucible.js_runner</code>. vapor-chamber's vc-test speaks it, and a cross-repo CI job runs the real protocol with <code class="inline">--coverage</code> and <code class="inline">--related</code>.</span>
       </div>
       <div class="body">
-<pre class="notranslate">{
-  "js": {"runner": "scripts/vc-test/cli.mjs", "node": "node"},
-  "source": ["src"]
-}</pre>
+<pre class="notranslate">[php]
+source = ["src"]
+
+[js]
+runner = "vc-test"
+node = "node"
+
+[js.runners.vc-test]
+script = "scripts/vc-test/cli.mjs"
+
+[scan]
+js = ["**/*.test.*", "**/*.spec.*"]</pre>
       </div>
     </div>
   </div>
@@ -722,19 +735,24 @@ changed = true
 timeout = 300</pre>
     <p class="section-lead reveal"><code class="inline">cpd</code> is not a dependency. Install it where you want the check:
     <code class="inline">cargo install cargo-cpd</code>.</p>
-    <p class="section-lead reveal">On the PHP side the root <code class="inline">crucible.md</code> declares the checks, each naming its tool:
+    <p class="section-lead reveal">On the PHP side <code class="inline">crucible.toml</code> declares the checks, each naming its tool:
     a <code class="inline">command</code> whose exit code is the verdict, the project's <code class="inline">phpstan</code>, which must find
     nothing, or <code class="inline">phpcpd</code>, which must find exactly the clones declared. They run before the tests.</p>
-<pre class="notranslate">"checks": {
-  "lint": {"command": ["npm", "run", "lint"], "timeout": 60},
-  "types": {"phpstan": "phpstan.neon"},
-  "clones": {"phpcpd": ["app"], "clones": 9}
-}</pre>
+<pre class="notranslate">[checks.lint]
+command = ["npm", "run", "lint"]
+timeout = 60
+
+[checks.types]
+phpstan = "phpstan.neon"
+
+[checks.clones]
+phpcpd = ["app"]
+clones = 9</pre>
     <p class="section-lead reveal">The other three kinds are processes too, on every side: a <strong>report format</strong>
     (<code class="inline">--report NAME=PATH</code>), a <strong>subscriber</strong> fed the event stream
     (<code class="inline">--subscriber NAME</code>) and a <strong>progress view</strong>
-    (<code class="inline">--view NAME</code>). The Rust side reads them from Cargo metadata, the PHP side from the root
-    <code class="inline">crucible.md</code>'s <code class="inline">plugins</code>.</p>
+    (<code class="inline">--view NAME</code>). Every side reads them from <code class="inline">crucible.toml</code>'s
+    <code class="inline">[plugins]</code> (the Rust side falls back to Cargo metadata when no file exists).</p>
     <div class="two-col">
       <div>
         <h3>The tool reports facts</h3>
@@ -808,14 +826,14 @@ timeout = 300</pre>
         <tbody>
           <tr><td>Rust side</td><td>cargo-crucible 0.1.8's commands and output, unchanged; 42 golden runs hold them</td></tr>
           <tr><td>PHP side</td><td>Its own runner: <code class="inline">.crucible.md</code> files, Pest-style API, PHPUnit names, test doubles and <code class="inline">Mockery</code> facade, broad assertions, shared-format snapshots, <code class="inline">Gen</code>/<code class="inline">property</code>, Pest arch rules, PHPStan narrowing extension, coverage outputs, browser Inertia/Livewire helpers, impact selection</td></tr>
-          <tr><td>JavaScript side</td><td>Its own Vitest-style runner on Node 22.15+ (<code class="inline">vi</code> mocks/spies, fake timers, <code class="inline">expect.extend</code>/<code class="inline">poll</code>, snapshots), or a worker speaking Crucible's protocol (vapor-chamber's vc-test); Vue SFCs through the project's Vite, V8 coverage, concurrent with PHP workers</td></tr>
+          <tr><td>JavaScript side</td><td>Its own Vitest-style runner on Node 22.15+ (<code class="inline">vi.mock</code>/<code class="inline">vi.hoisted</code>, mocks/spies, fake timers, <code class="inline">expect.extend</code>/<code class="inline">poll</code>, snapshots, setup/globals/jsdom config), or a worker speaking Crucible's protocol (vapor-chamber's vc-test); Vue SFCs through the project's Vite, V8 coverage, concurrent with PHP workers</td></tr>
           <tr><td>Terminal UI</td><td>One shared live map and report for every side in <code class="inline">crucible-ui</code>: <code class="inline">auto</code>, <code class="inline">map</code>, <code class="inline">map-fullscreen</code></td></tr>
           <tr><td>Conformance</td><td>Cross-repo CI job runs vapor-chamber's vc-test as Crucible's JavaScript worker over events, <code class="inline">--related</code> and V8 coverage</td></tr>
           <tr><td>PHP</td><td>8.4, 8.5, 8.6, with Xdebug or pcov; older refuses by name</td></tr>
           <tr><td>Rust</td><td>1.99 or newer</td></tr>
           <tr><td>JavaScript</td><td>Node 22.15 or newer; Vite when the project has it</td></tr>
           <tr><td>Systems</td><td>Linux, macOS, Windows</td></tr>
-          <tr><td>Stable in 1.x</td><td>Command lines, exit codes 0/1/2, event stream v1, 8 report formats, cache, <code class="inline">crucible.md</code></td></tr>
+          <tr><td>Stable in 1.x</td><td>Command lines, exit codes 0/1/2, event stream v1, 8 report formats, cache, <code class="inline">crucible.toml</code></td></tr>
           <tr><td>Next</td><td>More Laravel rules; test-level impact selection on Rust; PHPStan dataset/closure typing and type tests</td></tr>
         </tbody>
       </table>
@@ -885,7 +903,7 @@ timeout = 300</pre>
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-6">
           <span>Is it on crates.io?</span><span class="accordion-icon" aria-hidden="true">+</span>
         </button>
-        <div class="accordion-panel-wrap" id="faq-6"><div class="accordion-panel-inner"><p class="accordion-panel">Yes, <code class="inline">1.2.1</code>, with its seven libs. Install with <code class="inline">cargo install cargo-crucible</code>, or from the Git repository.</p></div></div>
+        <div class="accordion-panel-wrap" id="faq-6"><div class="accordion-panel-inner"><p class="accordion-panel">Yes, <code class="inline">1.3.0</code>, with its seven libs. Install with <code class="inline">cargo install cargo-crucible</code>, or from the Git repository.</p></div></div>
       </div>
       <div class="accordion-item">
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-7">
@@ -897,7 +915,7 @@ timeout = 300</pre>
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-10">
           <span>Does it run JavaScript and Vue tests?</span><span class="accordion-icon" aria-hidden="true">+</span>
         </button>
-        <div class="accordion-panel-wrap" id="faq-10"><div class="accordion-panel-inner"><p class="accordion-panel">Yes. Declare <code class="inline">"js"</code> in <code class="inline">crucible.md</code> and Crucible runs <code class="inline">*.test.*</code>/<code class="inline">*.spec.*</code> files on warm Node workers with its own Vitest-style API, through the project's Vite for Vue SFCs and aliases, or a named worker such as vapor-chamber's vc-test. PHP and JavaScript workers run together and share the live map, report and coverage.</p></div></div>
+        <div class="accordion-panel-wrap" id="faq-10"><div class="accordion-panel-inner"><p class="accordion-panel">Yes. Declare <code class="inline">[js]</code> in <code class="inline">crucible.toml</code> and Crucible runs the <code class="inline">js</code>/<code class="inline">ts</code> fences of <code class="inline">.crucible.md</code> documents on warm Node workers with its own Vitest-style API, through the project's Vite for Vue SFCs and aliases, or a named worker such as vapor-chamber's vc-test. Legacy standalone <code class="inline">*.test.*</code>/<code class="inline">*.spec.*</code> files opt in with <code class="inline">[scan] js = ["**/*.test.*", "**/*.spec.*"]</code>. PHP and JavaScript workers run together and share the live map, report and coverage.</p></div></div>
       </div>
       <div class="accordion-item">
         <button type="button" class="accordion-trigger" aria-expanded="false" aria-controls="faq-11">

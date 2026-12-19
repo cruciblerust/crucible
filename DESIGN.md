@@ -1548,7 +1548,7 @@ and no more.
 They are no way to write a test; they shrink as a project stops calling them. `crates/php/tests/
 oracle.rs` holds them to the real Laravel and its packages, ignored by name without the oracle.
 
-### D-066: the root `crucible.md` declares the run
+### D-066: the root `crucible.md` declares the run (superseded by D-095)
 
 The project's root `crucible.md` holds the run's declarations: one `json` fence, the prose around
 it saying why. Nothing is inferred from what the project installs: without the document, or
@@ -1612,7 +1612,7 @@ lists before the run reads any of it, and the run says so, so the two tools can 
 project without either trusting the other's artifacts. `results.json`, the result cache, is kept
 in the rules' words, outside the manifest.
 
-### D-070: the JavaScript tier is the project's Vitest, folded into the run
+### D-070: the JavaScript tier is the project's Vitest, folded into the run (superseded by D-097)
 
 PHP's D-079, D-080 and D-125. A root `crucible.md` that declares `vitest` runs the project's
 `node_modules/.bin/vitest`, or the `binary` named, a runner that speaks its command line, with
@@ -1744,7 +1744,7 @@ The PHP side's `crucible.md` declarations gain `cacheDirectory` (default `.cruci
 root instead of appending a metadata table to `Cargo.toml`; an existing file exits 1. This
 supersedes D-018's "no separate config file" and D-053's append behavior.
 
-### D-081: the JavaScript side is Crucible's runner, or one that speaks its protocol
+### D-081: the JavaScript side is Crucible's runner, or one that speaks its protocol (amended by D-095, D-096 and D-097)
 
 The workspace gains an eighth crate, `crucible-js`, and the PHP side's root `crucible.md` gains a
 `js` declaration: `{}` runs Crucible's own runner, `{"runner": "script", "node": "node"}` starts a
@@ -1992,7 +1992,7 @@ files holding a `js`/`ts` fence (`crucible_js::markdown_has_script`), leaving PH
 out; PHP and JS workers run the same document's respective fences, snapshots share the
 `__snapshots__/<doc>.snap` store, and the file's own frontmatter joins the JS context merge.
 
-### D-094: PHPStan type tests in Markdown documents
+### D-094: PHPStan type tests in Markdown documents (config key superseded by D-099)
 
 Root `crucible.md` declares `typeTests` (a path, list, or object with `path`/`paths` and optional
 `phpstan` configuration) pointing at `.crucible.md` documents. A document participates when it
@@ -2004,3 +2004,137 @@ back to the Markdown document. Assertions pass with no message on their line; ex
 pass only when that identifier is reported there; unexpected errors and a document with no
 assertions are errored; missing PHPStan is an error result. Results fold into the shared `types`
 suite after the PHP/JS workers.
+
+### D-095: one project configuration, `crucible.toml`, for every side (shape superseded by D-101)
+
+The project configuration introduced in D-080 is the only run configuration for PHP,
+JavaScript and Rust: `<root>/crucible.toml`, else `<root>/tests/crucible.toml`, with
+`--config FILE` naming another TOML file and `--no-config` ignoring it. Cargo metadata remains
+only the Rust fallback when no file exists. D-066's root `crucible.md` JSON fence and frontmatter
+declarations are removed; a `crucible.md` (root included) is a directory scope and frontmatter
+context, never the run's declarations.
+
+The general TOML table is read by every side. PHP and JavaScript read `bootstrap`, `declare`,
+`source`, `ini`, `environment`, `coverage`, `checks` (`command`, `phpstan`, `phpcpd`), `impact`,
+`vitest`, `js`, `browser`, `plugins`, `cacheDirectory`, `tests` and `typeTests`; the PHP loader
+ignores Rust-shaped `checks` entries (`argv`) and the `laravel`/`runners` tables, while the Rust
+loader ignores PHP-shaped `checks` entries. The PHP result-cache fingerprint and change selection
+include `crucible.toml`, and `migrate-config` writes `crucible.toml` rather than root
+`crucible.md` (adding `[compat] jsFiles = true` when standalone `*.test.*`/`*.spec.*` files are
+present). This fixes the porting oversight where D-080 added the general TOML file but left the
+PHP/JS side reading root `crucible.md`, and supersedes D-066.
+
+### D-096: legacy inline PHP and standalone JavaScript discovery are opt-in (renamed `[scan]` by D-101)
+
+The legacy shapes stay available for porting, but neither is discovered by default. `crucible.toml`
+takes one `[compat]` table of booleans, both false when absent: `inline = true` lets the PHP
+discovery scan declared `source` folders for `.php` files carrying `#[Check]`/`@crucible`; `jsFiles
+= true` lets the JavaScript discovery include standalone `*.test.*`/`*.spec.*` files beside
+`*.crucible.md` documents. The default `js = {}` runs Markdown `js`/`ts` cells only, and default PHP
+discovery runs `*.crucible.md` only, so the encouraged shape is also the path an agent takes.
+`vitest` remains the explicit legacy runner declaration, and the runner's inline support stays
+behind the PHP opt-in. Unknown `[compat]` keys and non-boolean values refuse the run. The declared
+opt-ins are named in the run header (`compat inline`, `compat jsFiles`).
+
+### D-097: the built-in JavaScript runner replaces the Vitest tier
+
+The new JavaScript runner now covers the gaps that kept D-070's external Vitest tier: module
+mocking (`vi.mock`, `vi.hoisted`, `vi.doMock`, `vi.unmock`, `vi.importActual`, `vi.importMock`)
+through a source transform that hoists top-level calls into a per-file setup module and routes
+static and dynamic imports through a per-file mock registry; and the project's test
+configuration served from `crucible.toml`'s `[js]` table: `setupFiles`, `globals`, `testTimeout`,
+`hookTimeout`, `environment: 'jsdom'` using the project's `jsdom`, `alias`, `define`,
+`include`/`exclude` (filtering standalone files; Crucible Markdown documents are always held to
+their own shape), and the mock reset flags. (D-098 later moves the parse/serve mechanism to one
+shared parser.) The transform works in both the Node
+loader and the Vite loader, preserving module isolation per file and in workers.
+
+D-070's `vitest` declaration, `crates/cli/src/vitest.rs`, `--only vitest` and its tests are
+removed; the JavaScript side is only `js`, built in or a named worker (`js.runner`, e.g.
+vc-test). `migrate-config` points projects at `js` (and `[compat] jsFiles = true` when standalone
+files are present). This supersedes D-070 and amends D-081's mutual-exclusion note.
+
+### D-098: one TOML parser and a served run-configuration snapshot (worker transport superseded by D-100)
+
+`crucible.toml` is parsed by one shared module, `crucible_rules::config`, with one search order
+(`--config FILE`, then `<root>/crucible.toml`, then `<root>/tests/crucible.toml`) used by both
+`crates/cli` and `crates/rust`. The CLI validates the PHP/JS keys once, applies their defaults
+once (JS `testTimeout`/`hookTimeout` 5000, `environment = "node"`, `globals = false`, empty lists,
+false mock-reset flags), and writes a run-scoped, fingerprinted JSON snapshot under
+`<cache>/run-config/<pid>-<nonce>/config.json` (private permissions, removed when the run ends).
+JavaScript workers receive its path as `CRUCIBLE_RUN_CONFIG` and its fingerprint as
+`CRUCIBLE_RUN_CONFIG_FINGERPRINT`; they validate schema 1 and never parse TOML or project test
+config files themselves. `vitest.config.*`/`vite.config.*` test options are no longer read at
+runtime; Vite config remains Vite's for plugins and transforms. `include`/`exclude` glob matching
+for standalone files lives in Rust beside the parser, so discovery needs no extra Node process.
+The JSON is derived runtime state, not a second user-edited configuration.
+
+### D-099: self-selected type tests, legacy root warnings and remaining JS edges (amended by D-101)
+
+The `typeTests` config key is removed. Any `*.crucible.md` under the run's PHP test paths holding a
+`types` fence is a type-test document, selected by the fence itself (the same self-describing
+shape as JS/TS cells); PHPStan uses the configuration of a declared PHPStan check when present,
+else `phpstan.neon`. With no types fences the types suite does not run at all.
+
+Root `crucible.md` remains scope/context, but `crucible_rules::frontmatter::legacy_declaration_keys`
+finds old declaration keys in its frontmatter or JSON fences and both the PHP/JS CLI and the Rust
+side print a stderr warning pointing to `crucible.toml`; they are never read as configuration.
+
+On the JavaScript side, when `[compat] jsFiles = true`, TOML `include` patterns may name custom
+script filenames (any script under the run's paths is collected as a candidate and then filtered);
+`--update-snapshots` rewrites existing JavaScript file snapshots through
+`CRUCIBLE_JS_UPDATE_SNAPSHOTS`. The same normalized configuration is served read-only by
+`cargo-crucible config` and the MCP `crucible_config` tool. Inline snapshot update and exact Vitest
+`.snap` formatting remain explicit non-goals for now.
+
+### D-100: JavaScript reads `[js]` directly from `crucible.toml` (amended by D-101)
+
+The JavaScript worker no longer receives a JSON snapshot. `crates/js/runner/config.mjs` reads the
+project's `crucible.toml` (or the path in `CRUCIBLE_CONFIG_FILE`, empty for `--no-config`) and
+extracts `[js]` with a small dependency-free TOML reader in `toml.mjs`; the Rust CLI still parses
+and validates the whole file before starting any worker, so PHP/Rust keep one parser while JS reads
+the same TOML data directly. The run-scoped snapshot folder and `CRUCIBLE_RUN_CONFIG*` variables are
+removed; `cargo-crucible config` and MCP `crucible_config` still print the normalized JSON document.
+
+`[js] include`/`exclude` now apply uniformly to every JavaScript test file, including
+`*.crucible.md` (no Markdown exemption; unset include keeps built-in discovery, exclude wins; custom
+standalone names still need `[compat] jsFiles = true`). JavaScript snapshots use Vitest's `.snap`
+format; old Crucible and Vitest files are readable, unknown formats are refused until
+`--update-snapshots`, and `--update-snapshots` rewrites both file and inline snapshot values.
+
+### D-101: namespaced configuration and frontmatter, bound by JSON Schema
+
+The shape is made explicit and breaking, with `BREAKING-CHANGES.md` carrying the mechanical
+replacements for agents:
+
+- **TOML.** Shared keys stay at the top level (`cacheDirectory`, `tests`, `[checks.*]`,
+  `[plugins.*]`, `[scan]`). Each side owns its table: `[php]` holds `bootstrap`, `declare`,
+  `source`, `ini`, `environment`, `coverage`, `impact`, `browser`; `[js]` holds `runner`, `runners`,
+  `node` and the test options; `[rust]` holds `laravel` and `runners`. `[compat]`'s two booleans
+  are replaced by explicit `[scan] php` and `[scan] js` glob patterns, so discovery is still
+  opt-in but expresses which files. `js.runner` is `"built-in"` or a name declared under
+  `[js.runners.<name>]` (`script`, optional `node`); a raw script path is refused. The Rust
+  loader flattens `[rust]` into the `crucible` metadata table it already reads, while the Cargo
+  metadata fallback keeps its old shape.
+- **Frontmatter.** Only `crucible:` (recognized controls: `uses`, `datasets`, `group`, `skip`,
+  `alone`, `tags`, `refs`, `vars`, `fixtures`, `cells`, `cache`, `js_runner`) and `meta:`
+  (arbitrary custom context, reserved names refused) are allowed at the top level. The runners
+  still fold the normalized map into the same flat context (`vars` promotion and `meta()` keys
+  keep working), and old flat frontmatter is refused with a pointer to the migration document.
+  Legacy run-declaration keys in root scope frontmatter are still warned about and ignored.
+- **Per-document runner.** `crucible.js_runner` in a document or ancestor scope selects
+  `"built-in"` or a `[js.runners.<name>]` worker for that document; `[js] runner` is the project
+  default. Files are grouped by effective runner, one worker pool per runner, with the `--jobs`
+  budget split across groups; one document stays one module/worker, and standalone files use the
+  default. An unknown name refuses the run naming the file.
+- **Schema as a gate.** `crates/rules/schema/config.schema.json` and
+  `frontmatter.schema.json` are shipped with `crucible-rules` and published under `site/schema/`.
+  A dependency-free validator in `crucible_rules::schema` checks every parsed `crucible.toml`
+  (the PHP/JS loader parses its shape first for specific errors, then validates the whole
+  document so `[rust]` and unknown keys cannot slip through; the Rust loader validates before
+  reading) and every frontmatter block (with the PHP runner mirroring the same checks). The CLI
+  serves them with `cargo-crucible schema [config|frontmatter]`, MCP exposes `crucible_schema`,
+  and `cargo-crucible config`/MCP `crucible_config` print normalized schema 2 including `scan`,
+  `js.runner` and `js.runners`. `migrate-config` writes the new shape (`[php]`, a named `vc-test`
+  runner, `[scan] js`). Old keys fail with errors pointing at `BREAKING-CHANGES.md`.
+

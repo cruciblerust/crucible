@@ -11,11 +11,13 @@
 // generation, so they are evaluated fresh too. Either way a package under
 // node_modules is evaluated once per process, and the `vitest` import is
 // answered by the runner's own API (./api.mjs).
+import * as nodeModule from 'node:module';
 import { createRequire, registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compileMarkdown } from './markdown.mjs';
+import { actualSpecifier, aliasEntries, applyAliases, decodeVirtual, transformModule, wrapperSource } from './mocks.mjs';
 
 const API = fileURLToPath(new URL('./api.mjs', import.meta.url));
 const API_URL = pathToFileURL(API).href;
@@ -35,9 +37,9 @@ async function projectVite(root) {
  * root) in a module graph of its own; `close()` ends the loader.
  * @returns {Promise<{ via: string, load: (file: string) => Promise<void>, close: () => Promise<void> }>}
  */
-export async function loader(root) {
+export async function loader(root, config = {}) {
   const vite = await projectVite(root);
-  return vite === null ? nodeLoader(root) : viteLoader(root, vite);
+  return vite === null ? nodeLoader(root, config) : viteLoader(root, vite, config);
 }
 
 /** TypeScript's rule: `./x.js` names `./x.ts` when only that is there (`.mjs` `.mts`, `.cjs` `.cts`). */
@@ -58,25 +60,97 @@ function resolveTs(specifier, context, next) {
   }
 }
 
-function nodeLoader(root) {
+function stripTypes(code) {
+  if (typeof nodeModule.stripTypeScriptTypes !== 'function') return code;
+  const original = process.emitWarning;
+  process.emitWarning = (warning, ...rest) => {
+    if (String(warning).includes('stripTypeScriptTypes')) return;
+    return original.call(process, warning, ...rest);
+  };
+  try {
+    return nodeModule.stripTypeScriptTypes(code, { mode: 'strip' });
+  } finally {
+    process.emitWarning = original;
+  }
+}
+
+function nodeLoader(root, config = {}) {
   const project = pathToFileURL(root.endsWith(sep) ? root : root + sep).href;
+  const aliases = aliasEntries(config.alias, root);
+  const defines = config.define ?? {};
+  const virtual = new Map();
   let generation = 0;
+  let mockedBare = new Set();
+  const generated = (resolved) => {
+    const url = resolved.url;
+    if (url.startsWith(project) && !url.includes('/node_modules/') && !url.includes('?')) {
+      return { ...resolved, url: `${url}?crucible=${generation}` };
+    }
+    return resolved;
+  };
+  globalThis.__crucibleImportActual = async (specifier, importerUrl) => await import(actualSpecifier(specifier, importerUrl));
   registerHooks({
     resolve(specifier, context, next) {
       if (specifier === 'vitest' || specifier === 'crucible') return { url: API_URL, shortCircuit: true };
-      const resolved = resolveTs(specifier, context, next);
-      const url = resolved.url;
-      if (url.startsWith(project) && !url.includes('/node_modules/') && !url.includes('?')) {
-        return { ...resolved, url: `${url}?crucible=${generation}` };
+      for (const entry of aliases) {
+        if (typeof entry.find === 'string' && (specifier === entry.find || specifier.startsWith(`${entry.find}/`))) {
+          specifier = specifier.replace(entry.find, entry.replacement);
+          break;
+        }
+        if (entry.find instanceof RegExp && entry.find.test(specifier)) {
+          specifier = specifier.replace(entry.find, entry.replacement);
+          break;
+        }
       }
-      return resolved;
+      if (specifier.startsWith('crucible-setup:') || specifier.startsWith('crucible-vmock:')) {
+        return { url: specifier, shortCircuit: true };
+      }
+      if (specifier.startsWith('crucible-actual:')) {
+        const { payload } = decodeVirtual(specifier);
+        const target = applyAliases(payload.specifier, aliases);
+        const resolved = resolveTs(target, { ...context, parentURL: payload.importer }, next);
+        return generated(resolved);
+      }
+      return generated(resolveTs(specifier, context, next));
     },
     load(url, context, nextLoad) {
+      if (url.startsWith('crucible-setup:')) {
+        const source = virtual.get(url);
+        if (source !== undefined) return { format: 'module', source, shortCircuit: true };
+      }
+      if (url.startsWith('crucible-vmock:')) {
+        return { format: 'module', source: wrapperSource(decodeVirtual(url).payload), shortCircuit: true };
+      }
       if (url.startsWith(project)) {
         const clean = url.split('?')[0];
-        if (clean.endsWith('.crucible.md')) {
-          const path = fileURLToPath(clean);
-          return { format: 'module', source: compileMarkdown(readFileSync(path, 'utf8')), shortCircuit: true };
+        if (!clean.includes('/node_modules/')) {
+          const path = clean.endsWith('.crucible.md')
+            ? null
+            : /\.(?:js|mjs|cjs|jsx|ts|mts|cts)$/.test(clean)
+              ? fileURLToPath(clean)
+              : undefined;
+          if (path !== undefined) {
+            let source;
+            if (path === null) {
+              const markdownPath = fileURLToPath(clean);
+              source = compileMarkdown(readFileSync(markdownPath, 'utf8'));
+            } else {
+              source = readFileSync(path, 'utf8');
+              if (/\.(?:ts|mts|cts)$/.test(clean)) source = stripTypes(source);
+            }
+            const fileUrl = pathToFileURL(clean.endsWith('.crucible.md') ? fileURLToPath(clean) : path).href;
+            const result = transformModule(
+              source,
+              fileUrl,
+              `n${generation}`,
+              aliases,
+              defines,
+              mockedBare,
+            );
+            for (const specifier of result.mockedBare ?? []) mockedBare.add(specifier);
+            if (result.setupId && result.setupSource) virtual.set(result.setupId, result.setupSource);
+            return { format: 'module', source: result.code, shortCircuit: true };
+          }
         }
       }
       return nextLoad(url, context);
@@ -86,13 +160,61 @@ function nodeLoader(root) {
     via: 'node',
     load: async (file) => {
       generation++;
+      virtual.clear();
+      mockedBare = new Set();
       await import(`${pathToFileURL(resolve(root, file)).href}?crucible=${generation}`);
     },
     close: async () => {},
   };
 }
 
-async function viteLoader(root, vite) {
+async function viteLoader(root, vite, config = {}) {
+  const aliases = aliasEntries(config.alias, root);
+  const defines = config.define ?? {};
+  const virtual = new Map();
+  let generation = 0;
+  let mockedBare = new Set();
+  const rootPrefix = root.endsWith(sep) ? root : root + sep;
+  const mocks = {
+    name: 'crucible-mocks',
+    enforce: 'pre',
+    async resolveId(id) {
+      if (id.startsWith('crucible-setup:') || id.startsWith('crucible-vmock:')) return id;
+      if (id.startsWith('crucible-actual:')) {
+        const { payload } = decodeVirtual(id);
+        const importer = payload.importer.startsWith('file:') ? fileURLToPath(payload.importer) : payload.importer;
+        return await this.resolve(payload.specifier, importer, { skipSelf: true });
+      }
+      return null;
+    },
+    load(id) {
+      if (id.startsWith('crucible-setup:')) return virtual.get(id);
+      if (id.startsWith('crucible-vmock:')) return wrapperSource(decodeVirtual(id).payload);
+      return null;
+    },
+    transform(code, id) {
+      if (id.startsWith('crucible-')) return null;
+      const clean = id.split('?')[0];
+      if (!clean.startsWith(rootPrefix) || clean.includes('/node_modules/')) return null;
+      if (!clean.endsWith('.crucible.md') && !/\.(?:js|mjs|cjs|jsx|ts|mts|cts)$/.test(clean)) return null;
+      const result = transformModule(
+        code,
+        pathToFileURL(clean).href,
+        `v${generation}`,
+        aliases,
+        defines,
+        mockedBare,
+      );
+      for (const specifier of result.mockedBare ?? []) mockedBare.add(specifier);
+      if (result.setupId && result.setupSource) {
+        virtual.set(
+          result.setupId,
+          /\.(?:ts|mts|cts|tsx)$/.test(clean) ? stripTypes(result.setupSource) : result.setupSource,
+        );
+      }
+      return result.code === code ? null : { code: result.code, map: null };
+    },
+  };
   const server = await vite.createServer({
     root,
     appType: 'custom',
@@ -100,8 +222,15 @@ async function viteLoader(root, vite) {
     clearScreen: false,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
-    resolve: { alias: [{ find: /^(?:vitest|crucible)$/, replacement: API }] },
+    define: config.define ?? undefined,
+    resolve: {
+      alias: [
+        { find: /^(?:vitest|crucible)$/, replacement: API },
+        ...aliases,
+      ],
+    },
     plugins: [
+      mocks,
       {
         name: 'crucible-markdown',
         enforce: 'pre',
@@ -112,6 +241,16 @@ async function viteLoader(root, vite) {
       },
     ],
   });
+  let activeRunner = null;
+  globalThis.__crucibleImportActual = async (specifier, importerUrl) => {
+    const importer = importerUrl && importerUrl.startsWith('file:') ? fileURLToPath(importerUrl) : importerUrl ?? root;
+    const resolved = await server.pluginContainer.resolveId(specifier, importer);
+    let id = resolved?.id ?? specifier;
+    if (id.startsWith('/@fs/')) id = id.slice(4);
+    if (activeRunner) return await activeRunner.import(id);
+    if (server.ssrLoadModule) return await server.ssrLoadModule(id);
+    throw new Error(`cannot import actual module ${specifier}`);
+  };
   const via = `vite ${vite.version}`;
   if (typeof vite.createServerModuleRunner !== 'function') {
     // Before Vite 6: the server's own SSR loader, its module graph cleared per file.
@@ -129,7 +268,11 @@ async function viteLoader(root, vite) {
     via,
     load: async (file) => {
       if (runner !== null) await runner.close();
+      generation++;
+      virtual.clear();
+      mockedBare = new Set();
       runner = vite.createServerModuleRunner(server.environments.ssr, { hmr: false });
+      activeRunner = runner;
       await runner.import(resolve(root, file));
     },
     close: async () => {

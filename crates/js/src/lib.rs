@@ -89,8 +89,11 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "equals.mjs",
     "events.mjs",
     "coverage.mjs",
+    "config.mjs",
     "load.mjs",
     "markdown.mjs",
+    "mocks.mjs",
+    "toml.mjs",
     "vi.mjs",
     ;
     ("rules.json", RULES_JSON),

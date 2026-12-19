@@ -421,7 +421,8 @@ final class Markdown
 
     /**
      * Parse a YAML frontmatter block at the top of a Markdown document into
-     * an associative array. No frontmatter returns an empty array; a block
+     * the flat engine map (`crucible:` controls plus `meta:` context). Old
+     * flat frontmatter is refused with a pointer to BREAKING-CHANGES.md. A block
      * that opens and never closes, or a malformed line, throws.
      *
      * @return array<string, mixed>
@@ -464,7 +465,152 @@ final class Markdown
             throw new \LogicException('frontmatter is no mapping of keys to values');
         }
 
-        return $value;
+        return self::normalizeFrontmatter($value);
+    }
+
+    /** Engine keys allowed under `crucible:` in frontmatter (and under a cell's override). */
+    private const TOP_KEYS = ['uses', 'datasets', 'group', 'skip', 'alone', 'tags', 'refs', 'vars', 'fixtures', 'cells', 'cache', 'js_runner'];
+    private const CELL_KEYS = ['uses', 'datasets', 'group', 'skip', 'alone', 'tags', 'refs', 'vars', 'fixtures'];
+    private const OLD_CONTROL_KEYS = ['uses', 'datasets', 'group', 'skip', 'alone', 'tags', 'refs', 'vars', 'fixtures', 'cells', 'cache', 'js_runner'];
+    private const LEGACY_DECLARATION_KEYS = ['bootstrap', 'declare', 'source', 'ini', 'environment', 'coverage', 'checks', 'impact', 'js', 'browser', 'plugins', 'cacheDirectory', 'tests', 'typeTests', 'compat'];
+    private const RESERVED_META_KEYS = ['uses', 'datasets', 'group', 'skip', 'alone', 'tags', 'refs', 'vars', 'fixtures', 'cells', 'cache', 'js_runner', 'crucible', 'meta'];
+
+    /**
+     * Turn the namespaced frontmatter (`crucible:` controls, `meta:` custom
+     * context) into the flat map the runner reads. Old flat frontmatter is
+     * refused by name.
+     *
+     * @param array<string, mixed> $raw
+     *
+     * @return array<string, mixed>
+     */
+    private static function normalizeFrontmatter(array $raw): array
+    {
+        if ($raw === []) {
+            return [];
+        }
+        foreach (array_keys($raw) as $key) {
+            if (is_string($key) && in_array($key, self::LEGACY_DECLARATION_KEYS, true)) {
+                unset($raw[$key]);
+            }
+        }
+        if ($raw === []) {
+            return [];
+        }
+        foreach ($raw as $key => $_) {
+            if (!is_string($key)) {
+                throw new \LogicException('frontmatter is no mapping of keys to values');
+            }
+            if ($key === 'crucible' || $key === 'meta') {
+                continue;
+            }
+            if (in_array($key, self::OLD_CONTROL_KEYS, true)) {
+                throw new \LogicException("frontmatter uses the old flat shape (found `{$key}`): put engine keys under `crucible:` and custom context under `meta:` — see BREAKING-CHANGES.md");
+            }
+            throw new \LogicException("frontmatter key `{$key}` is not allowed at the top level: custom context belongs under `meta:` — see BREAKING-CHANGES.md");
+        }
+        if (array_key_exists('meta', $raw) && $raw['meta'] === null) {
+            throw new \LogicException('frontmatter `meta` is no mapping of context keys');
+        }
+        $meta = $raw['meta'] ?? [];
+        if (!is_array($meta) || ($meta !== [] && array_is_list($meta))) {
+            throw new \LogicException('frontmatter `meta` is no mapping of context keys');
+        }
+        foreach (array_keys($meta) as $key) {
+            if (!is_string($key)) {
+                throw new \LogicException('frontmatter `meta` keys are strings');
+            }
+            if (in_array($key, self::RESERVED_META_KEYS, true)) {
+                throw new \LogicException("frontmatter meta key `{$key}` is reserved; put it under `crucible:` instead");
+            }
+        }
+        if (array_key_exists('crucible', $raw) && $raw['crucible'] === null) {
+            throw new \LogicException('frontmatter `crucible` is no mapping of controls');
+        }
+        $controls = $raw['crucible'] ?? [];
+        if (!is_array($controls) || ($controls !== [] && array_is_list($controls))) {
+            throw new \LogicException('frontmatter `crucible` is no mapping of controls');
+        }
+        self::validateControls($controls, true);
+        $flat = $meta;
+        foreach ($controls as $key => $value) {
+            $flat[$key] = $value;
+        }
+
+        return $flat;
+    }
+
+    /**
+     * @param array<string, mixed> $controls
+     */
+    private static function validateControls(array $controls, bool $top): void
+    {
+        $allowed = $top ? self::TOP_KEYS : self::CELL_KEYS;
+        foreach ($controls as $key => $value) {
+            if (!is_string($key) || !in_array($key, $allowed, true)) {
+                throw new \LogicException("frontmatter `crucible.{$key}` is not a known control");
+            }
+            switch ($key) {
+                case 'uses':
+                case 'group':
+                    $list = is_string($value) && $key === 'group' ? [$value] : $value;
+                    if (!is_array($list) || !array_is_list($list)) {
+                        throw new \LogicException("frontmatter `crucible.{$key}` is no list of names");
+                    }
+                    foreach ($list as $item) {
+                        if (!is_string($item) || $item === '') {
+                            throw new \LogicException("frontmatter `crucible.{$key}` names an empty or non-string value");
+                        }
+                    }
+                    break;
+                case 'datasets':
+                case 'refs':
+                case 'vars':
+                case 'fixtures':
+                    if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+                        throw new \LogicException("frontmatter `crucible.{$key}` is no mapping");
+                    }
+                    break;
+                case 'tags':
+                    $list = is_string($value) ? [$value] : $value;
+                    if (!is_array($list) || !array_is_list($list)) {
+                        throw new \LogicException('frontmatter `crucible.tags` is no string or list of strings');
+                    }
+                    foreach ($list as $item) {
+                        if (!is_string($item)) {
+                            throw new \LogicException('frontmatter `crucible.tags` is no string or list of strings');
+                        }
+                    }
+                    break;
+                case 'skip':
+                    if (!is_bool($value) && !is_string($value)) {
+                        throw new \LogicException('frontmatter `crucible.skip` is neither true/false nor a reason');
+                    }
+                    break;
+                case 'alone':
+                case 'cache':
+                    if (!is_bool($value)) {
+                        throw new \LogicException("frontmatter `crucible.{$key}` is neither true nor false");
+                    }
+                    break;
+                case 'js_runner':
+                    if (!is_string($value) || $value === '') {
+                        throw new \LogicException('frontmatter `crucible.js_runner` is no runner name');
+                    }
+                    break;
+                case 'cells':
+                    if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+                        throw new \LogicException('frontmatter `crucible.cells` is no mapping');
+                    }
+                    foreach ($value as $anchor => $override) {
+                        if (!is_array($override) || ($override !== [] && array_is_list($override))) {
+                            throw new \LogicException("frontmatter `crucible.cells.{$anchor}` is no mapping");
+                        }
+                        self::validateControls($override, false);
+                    }
+                    break;
+            }
+        }
     }
 
     /**

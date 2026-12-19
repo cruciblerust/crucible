@@ -293,11 +293,23 @@ pub struct Declarations<'a> {
 
 /// The test files under `paths`, relative to `root`, with `/` between parts,
 /// sorted. A path that is a file is taken as it is; a folder is searched
-/// whole, for `*.crucible.md` files and, inside the declared `source`
-/// folders, for `.php` files with tests written inside them ([`inline`]).
+/// whole for `*.crucible.md` files. Inline `.php` tests inside the declared
+/// `source` folders ([`inline`]) are a legacy shape and are only discovered
+/// when `[scan] php` matches ([`discover_with`]); the default is Markdown only.
 /// A path outside `root` is refused: ids are relative to the root.
 pub fn discover(root: &Path, paths: &[PathBuf], source: &[&str]) -> io::Result<Vec<String>> {
-    let source: Vec<PathBuf> = source.iter().map(|folder| root.join(folder)).collect();
+    discover_with(root, paths, source, &[])
+}
+
+/// [`discover`], optionally also finding inline `.php` tests matching the
+/// explicit `[scan] php` glob patterns (relative to the root). A matching
+/// `.php` file is an inline test only when it holds `#[Check]` or `@crucible`.
+pub fn discover_with(
+    root: &Path,
+    paths: &[PathBuf],
+    _source: &[&str],
+    scan: &[String],
+) -> io::Result<Vec<String>> {
     let mut found = Vec::new();
     for path in paths {
         let path = if path.is_absolute() {
@@ -306,9 +318,16 @@ pub fn discover(root: &Path, paths: &[PathBuf], source: &[&str]) -> io::Result<V
             root.join(path)
         };
         if path.is_dir() {
-            walk(&path, &source, &mut found)?;
+            walk(root, &path, scan, &mut found)?;
         } else if path.is_file() {
-            found.push(path);
+            let relative = relative_to(root, &path)?;
+            if !path.extension().is_some_and(|extension| extension == "php")
+                || scan
+                    .iter()
+                    .any(|pattern| crucible_rules::glob::matches(pattern, &relative))
+            {
+                found.push(path);
+            }
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -316,32 +335,86 @@ pub fn discover(root: &Path, paths: &[PathBuf], source: &[&str]) -> io::Result<V
             ));
         }
     }
+    if !scan.is_empty() {
+        let mut by_prefix: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for pattern in scan {
+            by_prefix
+                .entry(crucible_rules::glob::root_prefix(pattern))
+                .or_default()
+                .push(pattern.clone());
+        }
+        for (prefix, patterns) in by_prefix {
+            let start = if prefix.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(prefix.trim_end_matches('/'))
+            };
+            if start.is_dir() {
+                scan_root(root, &start, &patterns, &mut found)?;
+            }
+        }
+    }
 
     let mut relative = found
         .iter()
-        .map(|path| {
-            path.strip_prefix(root)
-                .map(|inside| {
-                    inside
-                        .components()
-                        .map(|part| part.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/")
-                })
-                .map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("{} is outside {}", path.display(), root.display()),
-                    )
-                })
-        })
+        .map(|path| relative_to(root, path))
         .collect::<io::Result<Vec<_>>>()?;
     relative.sort();
     relative.dedup();
     Ok(relative)
 }
 
-fn walk(dir: &Path, source: &[PathBuf], found: &mut Vec<PathBuf>) -> io::Result<()> {
+fn relative_to(root: &Path, path: &Path) -> io::Result<String> {
+    path.strip_prefix(root)
+        .map(|inside| {
+            inside
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is outside {}", path.display(), root.display()),
+            )
+        })
+}
+
+fn scan_root(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if kind.is_dir() {
+            if name.starts_with('.')
+                || matches!(name.as_ref(), "node_modules" | "vendor" | "target")
+            {
+                continue;
+            }
+            scan_root(root, &path, scan, found)?;
+        } else if kind.is_file()
+            && name.ends_with(".php")
+            && scan.iter().any(|pattern| {
+                relative_to(root, &path)
+                    .is_ok_and(|relative| crucible_rules::glob::matches(pattern, &relative))
+            })
+            && inline(&fs::read_to_string(&path).unwrap_or_default())
+        {
+            found.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -349,12 +422,15 @@ fn walk(dir: &Path, source: &[PathBuf], found: &mut Vec<PathBuf>) -> io::Result<
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if kind.is_dir() {
-            walk(&path, source, found)?;
+            walk(root, &path, scan, found)?;
         } else if !kind.is_file() {
             continue;
         } else if name.ends_with(SUFFIX)
             || (name.ends_with(".php")
-                && source.iter().any(|folder| path.starts_with(folder))
+                && scan.iter().any(|pattern| {
+                    relative_to(root, &path)
+                        .is_ok_and(|relative| crucible_rules::glob::matches(pattern, &relative))
+                })
                 && inline(&fs::read_to_string(&path).unwrap_or_default()))
         {
             found.push(path);
@@ -463,14 +539,27 @@ mod tests {
     }
 
     #[test]
-    fn a_source_file_with_inline_tests_is_found_only_inside_the_declared_source() {
+    fn inline_tests_are_opt_in_through_scan_patterns() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture");
         let everything = [
             PathBuf::from("tests"),
             PathBuf::from("src"),
             PathBuf::from("inline"),
         ];
-        let declared = discover(&fixture, &everything, &["inline"]).unwrap();
+        // The default discovers Markdown tests only.
+        assert!(
+            !discover(&fixture, &everything, &["inline"])
+                .unwrap()
+                .iter()
+                .any(|file| file.ends_with(".php"))
+        );
+        let declared = discover_with(
+            &fixture,
+            &everything,
+            &["inline"],
+            &["inline/**/*.php".to_owned()],
+        )
+        .unwrap();
         assert!(
             declared.contains(&"inline/Temperature.php".to_owned()),
             "{declared:?}"
@@ -479,12 +568,6 @@ mod tests {
         assert!(
             !declared.iter().any(|file| file.starts_with("src/")),
             "{declared:?}"
-        );
-        assert!(
-            !discover(&fixture, &everything, &[])
-                .unwrap()
-                .iter()
-                .any(|file| file.ends_with(".php"))
         );
     }
 

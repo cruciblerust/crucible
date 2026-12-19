@@ -657,7 +657,7 @@ fn run() -> Result<()> {
     for name in &cli.subscribers {
         let Some(plugin) = plugins::named(&plugins, plugins::Kind::Subscriber, name) else {
             anyhow::bail!(
-                "unknown subscriber `{name}`; configure it under [package.metadata.crucible.plugins]"
+                "unknown subscriber `{name}`; configure it under [plugins] in crucible.toml (or [package.metadata.crucible.plugins])"
             );
         };
         sinks.push((
@@ -1967,7 +1967,7 @@ fn run_report(cli: &Cli, root: &Path, config: &Config, progress: &Progress) -> R
 
     if cli.no_tests && report.steps.is_empty() {
         anyhow::bail!(
-            "`--no-tests` runs checks only; pass --check <name> or configure a check in Cargo metadata"
+            "`--no-tests` runs checks only; pass --check <name> or configure a check in crucible.toml"
         );
     }
 
@@ -1984,6 +1984,13 @@ fn run_report(cli: &Cli, root: &Path, config: &Config, progress: &Progress) -> R
 /// `CRUCIBLE_META_<KEY>` environment variables and a JSON file at
 /// `CRUCIBLE_META_FILE` under the cache directory.
 fn expose_meta(root: &Path, config: &Config) {
+    let legacy = crucible_rules::frontmatter::legacy_declaration_keys(root);
+    if !legacy.is_empty() {
+        eprintln!(
+            "crucible: warning: root crucible.md still has run declaration keys ({}) — move them to crucible.toml; crucible.md is scope/context only",
+            legacy.join(", ")
+        );
+    }
     let Ok(context) = crucible_rules::frontmatter::context_for(root, "") else {
         return;
     };

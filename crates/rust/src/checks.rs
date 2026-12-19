@@ -110,6 +110,17 @@ fn collect(
             bail!("a configured check has an empty name");
         }
 
+        // The PHP side keeps its checks in the same general `checks` table;
+        // entries that name a PHP tool (`command`, `phpstan`, `phpcpd`) are
+        // read by its loader, not this one.
+        if value.as_object().is_some_and(|fields| {
+            fields.contains_key("command")
+                || fields.contains_key("phpstan")
+                || fields.contains_key("phpcpd")
+        }) {
+            continue;
+        }
+
         let spec: CheckSpec = serde_json::from_value(value.clone())
             .with_context(|| format!("invalid configured check `{name}`"))?;
 
@@ -300,6 +311,31 @@ format = "exit"
 
         let checks = load(root).expect("configured checks");
         assert_eq!("sample", checks[0].name);
+    }
+
+    #[test]
+    fn php_side_checks_in_the_general_config_are_ignored() {
+        let directory = tempdir().expect("tempdir");
+        let root = directory.path();
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(
+            root.join("crucible.toml"),
+            r#"
+[checks.lint]
+command = ["sh", "-c", "exit 0"]
+
+[checks.sample]
+argv = ["cargo", "--version"]
+format = "exit"
+"#,
+        )
+        .unwrap();
+        let config = crate::config::Config::load(root, None, false).expect("config");
+        let checks = load_with(root, &config).expect("configured checks");
+        assert_eq!(
+            vec!["sample".to_string()],
+            checks.iter().map(|c| c.name.clone()).collect::<Vec<_>>()
+        );
     }
 
     #[test]

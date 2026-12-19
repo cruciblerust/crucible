@@ -1,4 +1,4 @@
-//! The checks the root `crucible.md` declares: run before the tests, each
+//! The checks the root `crucible.toml` declares: run before the tests, each
 //! judged by its tool's one requirement, a failed one failing the run.
 //! PHPStan and phpcpd-next are the real packages, linked from the project
 //! `CRUCIBLE_ORACLE` names; without it those tests are ignored by name.
@@ -17,11 +17,9 @@ const PASSING: &str =
 fn project(test: &str, checks: &str) -> PathBuf {
     let root = common::root("checks", test, &["tests"]);
     std::fs::write(root.join("tests/A.crucible.md"), PASSING).unwrap();
-    std::fs::write(
-        root.join("crucible.md"),
-        format!("# The run\n\n```json\n{{\"checks\": {checks}}}\n```\n"),
-    )
-    .unwrap();
+    let value: serde_json::Value =
+        serde_json::from_str(&format!("{{\"checks\": {checks}}}")).unwrap();
+    common::write_config(&root, &value);
     root
 }
 
@@ -192,16 +190,10 @@ fn phpstan_fails_on_each_finding_and_phpcpd_on_a_count_other_than_the_one_declar
         "oracle",
         r#"{"stan": {"phpstan": "phpstan.neon"}, "held": {"phpcpd": ["app"], "clones": 1, "minTokens": 40}, "fell": {"phpcpd": ["app"], "clones": 2, "minTokens": 40}}"#,
     );
-    std::fs::write(
-        root.join("crucible.md"),
-        std::fs::read_to_string(root.join("crucible.md"))
-            .unwrap()
-            .replace(
-                "{\"checks\"",
-                "{\"bootstrap\": \"vendor/autoload.php\", \"checks\"",
-            ),
-    )
-    .unwrap();
+    let mut config: serde_json::Value =
+        toml::from_str(&std::fs::read_to_string(root.join("crucible.toml")).unwrap()).unwrap();
+    config["php"]["bootstrap"] = serde_json::json!("vendor/autoload.php");
+    common::write_config(&root, &config);
     let output = crucible(&root, &[]);
     std::fs::remove_dir_all(&root).unwrap();
     let said = said(&output);
@@ -264,4 +256,31 @@ fn phpstan_is_a_gate_by_default_and_no_gate_lets_the_tests_run() {
     std::fs::remove_dir_all(&root).unwrap();
     assert!(second.contains("1 tests in 1 files"), "{second}");
     assert_eq!(Some(1), output.status.code(), "{second}");
+}
+
+#[test]
+fn rust_side_tables_and_checks_in_the_general_config_are_ignored_by_php() {
+    let root = project(
+        "shared-config",
+        r#"{"quiet": {"command": ["true"]}, "cargo": {"argv": ["true"]}}"#,
+    );
+    let mut config: serde_json::Value =
+        toml::from_str(&std::fs::read_to_string(root.join("crucible.toml")).unwrap()).unwrap();
+    config["rust"] = serde_json::json!({
+        "laravel": {"ignore": ["view-missing"]},
+        "runners": {"js": {"argv": ["node"], "format": "junit"}}
+    });
+    common::write_config(&root, &config);
+    let (output, _stream) = run_events(&root);
+    let said = said(&output);
+
+    says(
+        &said,
+        &[
+            "crucible: 1 checks",
+            "check quiet: pass",
+            "1 tests in 1 files",
+        ],
+    );
+    assert_eq!(Some(0), output.status.code(), "{said}");
 }

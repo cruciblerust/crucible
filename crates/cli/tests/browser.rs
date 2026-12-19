@@ -90,16 +90,11 @@ fn project(test: &str, browser: bool) -> PathBuf {
     std::fs::write(root.join("boot.php"), "<?php\n\nspl_autoload_register(static function (string $class): void {\n    if ($class === 'App\\Handler') {\n        require __DIR__ . '/app/Handler.php';\n    }\n});\n").unwrap();
     std::fs::write(root.join("tests/Pages.crucible.md"), PAGES).unwrap();
     std::fs::write(root.join("tests/Other.crucible.md"), OTHER).unwrap();
-    let browser = if browser {
-        r#", "browser": {"requestHandler": "App\\Handler"}"#
-    } else {
-        ""
-    };
-    std::fs::write(
-        root.join("crucible.md"),
-        format!("# The run\n\n```json\n{{\"bootstrap\": \"boot.php\"{browser}}}\n```\n"),
-    )
-    .unwrap();
+    let mut config = serde_json::json!({"php": {"bootstrap": "boot.php"}});
+    if browser {
+        config["php"]["browser"] = serde_json::json!({"requestHandler": "App\\Handler"});
+    }
+    common::write_config(&root, &config);
     root
 }
 
@@ -111,23 +106,22 @@ fn a_visit_in_a_run_that_declares_no_browser_errors_and_says_how_to_declare_one(
     let said = said(&output);
 
     // Undeclared, crucible answers none of Crucible's browser names, and a miss says why.
-    assert!(said.contains("Interface \"LucianoPereira\\Crucible\\Browser\\Server\\RequestHandler\" not found; crucible answers it when the root crucible.md declares a browser, {\"browser\": {\"requestHandler\": ...}}"), "{said}");
+    assert!(said.contains("Interface \"LucianoPereira\\Crucible\\Browser\\Server\\RequestHandler\" not found; crucible answers it when the root crucible.toml declares a browser, [php.browser] requestHandler = ..."), "{said}");
     assert_eq!(Some(1), output.status.code(), "{said}");
 }
 
 #[test]
 fn a_browser_declared_as_anything_but_its_handler_refuses_the_run() {
     let root = project("refused", false);
-    std::fs::write(
-        root.join("crucible.md"),
-        "```json\n{\"browser\": {\"requestHandler\": \"App\\\\Handler\", \"headed\": true}}\n```\n",
-    )
-    .unwrap();
+    common::write_config(
+        &root,
+        &serde_json::json!({"php": {"browser": {"requestHandler": "App\\Handler", "headed": true}}}),
+    );
     let output = crucible(&root, &[]);
     std::fs::remove_dir_all(&root).unwrap();
     let said = said(&output);
 
-    assert!(said.contains("crucible.md declares `browser` as {\"requestHandler\": the class that answers a page's requests}"), "{said}");
+    assert!(said.contains("crucible.toml declares `php.browser` as {\"requestHandler\": the class that answers a page's requests}"), "{said}");
     assert_eq!(Some(2), output.status.code(), "{said}");
 }
 

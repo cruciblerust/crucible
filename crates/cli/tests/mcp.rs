@@ -26,7 +26,10 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         request(2, "tools/list", serde_json::json!({})),
         request(3, "tools/call", serde_json::json!({"name": "crucible_list_tests", "arguments": {}})),
         request(4, "tools/call", serde_json::json!({"name": "crucible_run_tests", "arguments": {}})),
-        request(5, "tools/call", serde_json::json!({"name": "crucible_last_failed", "arguments": {}})),
+        request(5, "tools/call", serde_json::json!({"name": "crucible_config", "arguments": {}})),
+        request(6, "tools/call", serde_json::json!({"name": "crucible_last_failed", "arguments": {}})),
+        request(7, "tools/call", serde_json::json!({"name": "crucible_schema", "arguments": {"kind": "config"}})),
+        request(8, "tools/call", serde_json::json!({"name": "crucible_schema", "arguments": {"kind": "frontmatter"}})),
     ]
     .join("\n")
         + "\n";
@@ -53,7 +56,7 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
         .collect();
     assert_eq!(
-        5,
+        8,
         responses.len(),
         "{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
@@ -70,6 +73,8 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         .collect();
     assert!(tools.contains(&"crucible_list_tests"), "{tools:?}");
     assert!(tools.contains(&"crucible_run_tests"), "{tools:?}");
+    assert!(tools.contains(&"crucible_config"), "{tools:?}");
+    assert!(tools.contains(&"crucible_schema"), "{tools:?}");
     let listed = responses[2]["result"]["content"][0]["text"]
         .as_str()
         .unwrap();
@@ -81,11 +86,38 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         .as_str()
         .unwrap();
     assert!(run.contains("\"outcome\": \"passed\""), "{run}");
-    let failed: serde_json::Value = serde_json::from_str(
+    let config: serde_json::Value = serde_json::from_str(
         responses[4]["result"]["content"][0]["text"]
             .as_str()
             .unwrap(),
     )
     .unwrap();
+    assert_eq!(2, config["schema"]);
+    assert_eq!(5000, config["js"]["testTimeout"]);
+    let failed: serde_json::Value = serde_json::from_str(
+        responses[5]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(0, failed["tests"].as_array().unwrap().len());
+    let config_schema = responses[6]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(config_schema.contains("\"php\""), "{config_schema}");
+    assert!(
+        config_schema.contains("additionalProperties"),
+        "{config_schema}"
+    );
+    let frontmatter_schema = responses[7]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        frontmatter_schema.contains("\"crucible\""),
+        "{frontmatter_schema}"
+    );
+    assert!(
+        frontmatter_schema.contains("\"meta\""),
+        "{frontmatter_schema}"
+    );
 }

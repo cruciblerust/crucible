@@ -8,10 +8,13 @@
 
 use std::sync::LazyLock;
 
+pub mod config;
 pub mod embed;
 pub mod frontmatter;
+pub mod glob;
 pub mod history;
 pub mod order;
+pub mod schema;
 
 use serde::Deserialize;
 

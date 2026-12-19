@@ -123,6 +123,38 @@ fn every_outcome_of_the_rules_comes_from_a_node_test_file() {
 }
 
 #[test]
+fn module_mocking_works_with_hoisting_and_dynamic_imports() {
+    let output = run(
+        "mocks",
+        &fixture("fixture-node"),
+        "tests/mocks.test.mjs",
+        None,
+    );
+    let got = outcomes(&frames(&output));
+    assert!(
+        got.values().all(|outcome| outcome == "pass"),
+        "outcomes: {got:?}\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(got.len(), 2);
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn module_mocking_auto_mocks_without_a_factory() {
+    let output = run(
+        "automock",
+        &fixture("fixture-node"),
+        "tests/auto-mock.test.mjs",
+        None,
+    );
+    let got = outcomes(&frames(&output));
+    assert_eq!(got.values().collect::<Vec<_>>(), ["pass"]);
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
 fn the_vi_api_and_custom_matchers_work() {
     let output = run(
         "compat",
@@ -161,7 +193,9 @@ fn a_file_snapshot_is_written_once_then_matched() {
     );
     let snapshot = root.join("tests/__snapshots__/snap.test.mjs.snap");
     let text = std::fs::read_to_string(&snapshot).unwrap();
-    assert!(text.contains("exports[\"stores 1\"]"), "{text}");
+    assert!(text.starts_with("// Vitest Snapshot v1"), "{text}");
+    assert!(text.contains("exports[`stores 1`]"), "{text}");
+    assert!(text.contains("\"a\": 1"), "{text}");
     let second = runner
         .command("node", &root, "tests/snap.test.mjs", None)
         .output()
@@ -183,6 +217,77 @@ fn a_file_snapshot_is_written_once_then_matched() {
         outcomes(&frames(&third)).into_values().collect::<Vec<_>>(),
         ["fail"]
     );
+    let fourth = runner
+        .command("node", &root, "tests/snap.test.mjs", None)
+        .env("CRUCIBLE_JS_UPDATE_SNAPSHOTS", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        outcomes(&frames(&fourth)).into_values().collect::<Vec<_>>(),
+        ["pass"]
+    );
+    let updated = std::fs::read_to_string(&snapshot).unwrap();
+    assert!(updated.contains("\"a\": 1"), "{updated}");
+    let fifth = runner
+        .command("node", &root, "tests/snap.test.mjs", None)
+        .output()
+        .unwrap();
+    assert_eq!(
+        outcomes(&frames(&fifth)).into_values().collect::<Vec<_>>(),
+        ["pass"]
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_foreign_snapshot_file_is_refused_until_update_snapshots() {
+    let base = scratch("foreign-snapshot");
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("tests/__snapshots__")).unwrap();
+    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    std::fs::write(
+        root.join("tests/snap.test.mjs"),
+        "import { expect, it } from 'vitest';\nit('stores', () => { expect({ a: 1 }).toMatchSnapshot(); });\n",
+    )
+    .unwrap();
+    let snapshot = root.join("tests/__snapshots__/snap.test.mjs.snap");
+    std::fs::write(
+        &snapshot,
+        "// Some Other Snapshot v1\n\nexports[`stores 1`] = `\n{ a: 1 }\n`;\n",
+    )
+    .unwrap();
+    let runner = Runner::install(&scratch("foreign-snapshot-runner")).unwrap();
+    let refused = runner
+        .command("node", &root, "tests/snap.test.mjs", None)
+        .output()
+        .unwrap();
+    let failed = frames(&refused);
+    let message = failed
+        .iter()
+        .find(|f| f.event == "test:finish")
+        .and_then(|f| f.payload["message"].as_str())
+        .unwrap_or_default();
+    assert!(
+        message.contains("not a snapshot format Crucible reads"),
+        "{message}"
+    );
+    assert_eq!(
+        outcomes(&failed).into_values().collect::<Vec<_>>(),
+        ["fail"]
+    );
+    let updated = runner
+        .command("node", &root, "tests/snap.test.mjs", None)
+        .env("CRUCIBLE_JS_UPDATE_SNAPSHOTS", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        outcomes(&frames(&updated))
+            .into_values()
+            .collect::<Vec<_>>(),
+        ["pass"]
+    );
+    let text = std::fs::read_to_string(&snapshot).unwrap();
+    assert!(text.starts_with("// Vitest Snapshot v1"), "{text}");
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -422,4 +527,172 @@ fn a_vue_worker_keeps_its_vite_server_across_files() {
             .count(),
         2
     );
+}
+
+fn link_dir(from: &Path, to: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(from, to).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(from, to).unwrap();
+}
+
+fn write_project(root: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let file = root.join(path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(file, text).unwrap();
+    }
+}
+
+fn run_with_config(test: &str, root: &Path, file: &str, config: &Path) -> Output {
+    let runner = Runner::install(&scratch(test)).unwrap();
+    runner
+        .command("node", root, file, None)
+        .env("CRUCIBLE_CONFIG_FILE", config)
+        .output()
+        .expect("node runs: the runner needs it on PATH")
+}
+
+#[test]
+fn test_config_setup_globals_timeout_and_jsdom_apply() {
+    let base = scratch("config");
+    let root = base.join("project");
+    write_project(
+        &root,
+        &[
+            (
+                "package.json",
+                "{\"name\":\"config\",\"private\":true,\"type\":\"module\"}\n",
+            ),
+            (
+                "setup.mjs",
+                "import { beforeEach, expect } from 'vitest';\nbeforeEach(() => { globalThis.__hooked = (globalThis.__hooked ?? 0) + 1; });\nexpect.extend({ toBeHooked(received) { return { pass: received === globalThis.__hooked, message: () => 'not hooked' }; } });\n",
+            ),
+            (
+                "node_modules/jsdom/package.json",
+                "{\"name\":\"jsdom\",\"version\":\"0.0.0\",\"main\":\"index.cjs\"}\n",
+            ),
+            (
+                "node_modules/jsdom/index.cjs",
+                "class JSDOM { constructor() { const window = { document: { body: { textContent: 'stub' } }, location: { href: 'http://localhost:3000/' } }; window.window = window; this.window = window; } }\nmodule.exports = { JSDOM };\n",
+            ),
+            (
+                "tests/config.test.mjs",
+                "it('has globals, setup, the extended matcher and a dom', () => { expect(1).toBeHooked(); expect(document.body.textContent).toBe('stub'); expect(location.href).toBe('http://localhost:3000/'); globalThis.__mock = vi.fn(); globalThis.__mock(); });\nit('honours testTimeout', async () => { expect(globalThis.__mock).not.toHaveBeenCalled(); expect(1).toBe(1); await new Promise((resolve) => setTimeout(resolve, 150)); });\n",
+            ),
+        ],
+    );
+    let config = base.join("config.toml");
+    std::fs::write(
+        &config,
+        "[js]\nsetupFiles = [\"./setup.mjs\"]\nglobals = true\ntestTimeout = 40\nenvironment = \"jsdom\"\nclearMocks = true\n",
+    )
+    .unwrap();
+    let output = run_with_config("config-run", &root, "tests/config.test.mjs", &config);
+    let got = outcomes(&frames(&output));
+    let id = |name: &str| format!("tests/config.test.mjs::{name}");
+    let expected: BTreeMap<String, String> = [
+        ("has globals, setup, the extended matcher and a dom", "pass"),
+        ("honours testTimeout", "error"),
+    ]
+    .into_iter()
+    .map(|(name, outcome)| (id(name), outcome.to_owned()))
+    .collect();
+    assert_eq!(got, expected);
+    let frames = frames(&output);
+    let timed = frames
+        .iter()
+        .find(|f| f.event == "test:finish" && f.payload["id"] == id("honours testTimeout"))
+        .unwrap();
+    assert!(
+        timed.payload["message"]
+            .as_str()
+            .unwrap()
+            .contains("timed out after 40 ms"),
+        "{:?}",
+        timed.payload
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_bad_config_file_refuses_the_worker() {
+    let base = scratch("bad-config");
+    let root = base.join("project");
+    write_project(
+        &root,
+        &[
+            (
+                "package.json",
+                "{\"name\":\"bad\",\"private\":true,\"type\":\"module\"}\n",
+            ),
+            (
+                "tests/one.test.mjs",
+                "import { expect, it } from 'vitest';\nit('passes', () => { expect(1).toBe(1); });\n",
+            ),
+        ],
+    );
+    let config = base.join("config.toml");
+    std::fs::write(&config, "[js]\nglobals = \"yes\"\n").unwrap();
+    let output = run_with_config("bad-config-run", &root, "tests/one.test.mjs", &config);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("globals must be true or false"), "{stderr}");
+    assert!(frames(&output).is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn vite_loader_reads_test_config_and_mocks() {
+    let vue = fixture("fixture-vue");
+    let node_modules = vue.join("node_modules");
+    if !node_modules.join("vite").is_dir() {
+        // Same requirement as the other Vite fixture tests: install the fixture first.
+        panic!("install the fixture first: npm ci --prefix crates/js/tests/fixture-vue");
+    }
+    let base = scratch("vite-config-mocks");
+    let root = base.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    link_dir(&node_modules, &root.join("node_modules"));
+    write_project(
+        &root,
+        &[
+            (
+                "package.json",
+                "{\"name\":\"vite-config\",\"private\":true,\"type\":\"module\"}\n",
+            ),
+            ("setup.mjs", "globalThis.__setup = 'yes';\n"),
+            (
+                "src/math.ts",
+                "export function add(a: number, b: number): number { return a + b; }\nexport const origin = 'real';\n",
+            ),
+            (
+                "tests/config.test.ts",
+                "import { add, origin } from '@probe/math.js';\nconst mocked = vi.hoisted(() => ({ add: vi.fn((a: number, b: number) => a + b + 10) }));\nvi.mock('@probe/math.js', () => ({ add: mocked.add, origin: 'mock' }));\nit('reads test config and mocks through vite', async () => { expect(__setup).toBe('yes'); expect(__PROBE__).toBe('defined'); expect(origin).toBe('mock'); expect(add(1, 2)).toBe(13); expect(mocked.add).toHaveBeenCalledWith(1, 2); const real = await vi.importActual('@probe/math.js') as { add(a: number, b: number): number }; expect(real.add(1, 2)).toBe(3); });\n",
+            ),
+        ],
+    );
+    let config = base.join("config.toml");
+    std::fs::write(
+        &config,
+        "[js]\nglobals = true\nsetupFiles = [\"./setup.mjs\"]\ntestTimeout = 200\ndefine = { __PROBE__ = \"\\\"defined\\\"\" }\n\n[js.alias]\n\"@probe\" = \"./src\"\n",
+    )
+    .unwrap();
+    let output = run_with_config(
+        "vite-config-mocks-run",
+        &root,
+        "tests/config.test.ts",
+        &config,
+    );
+    let got = outcomes(&frames(&output));
+    assert_eq!(
+        got.values().collect::<Vec<_>>(),
+        ["pass"],
+        "{got:?}\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let _ = std::fs::remove_dir_all(&base);
 }

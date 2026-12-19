@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cruciblerust.github.io/crucible/schema/frontmatter.schema.json",
+  "title": "Crucible Markdown frontmatter",
+  "description": "The YAML frontmatter of a *.crucible.md test document or a crucible.md scope. Engine controls live under crucible:; arbitrary user context lives under meta:.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "crucible": { "$ref": "#/$defs/crucible" },
+    "meta": { "$ref": "#/$defs/meta" }
+  },
+  "$defs": {
+    "nameList": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "stringOrList": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "$ref": "#/$defs/nameList" }
+      ]
+    },
+    "controls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uses": { "$ref": "#/$defs/nameList" },
+        "datasets": { "type": "object" },
+        "group": { "$ref": "#/$defs/stringOrList" },
+        "skip": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "string" }
+          ]
+        },
+        "alone": { "type": "boolean" },
+        "tags": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "refs": { "type": "object" },
+        "vars": { "type": "object" },
+        "fixtures": { "type": "object" }
+      }
+    },
+    "crucible": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uses": { "$ref": "#/$defs/nameList" },
+        "datasets": { "type": "object" },
+        "group": { "$ref": "#/$defs/stringOrList" },
+        "skip": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "string" }
+          ]
+        },
+        "alone": { "type": "boolean" },
+        "tags": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "refs": { "type": "object" },
+        "vars": { "type": "object" },
+        "fixtures": { "type": "object" },
+        "cells": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/controls" }
+        },
+        "cache": { "type": "boolean" },
+        "js_runner": { "type": "string", "minLength": 1 }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "uses",
+            "datasets",
+            "group",
+            "skip",
+            "alone",
+            "tags",
+            "refs",
+            "vars",
+            "fixtures",
+            "cells",
+            "cache",
+            "js_runner",
+            "crucible",
+            "meta"
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

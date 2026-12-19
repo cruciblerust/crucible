@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-pub const FILE: &str = "crucible.toml";
-pub const TESTS_FILE: &str = "tests/crucible.toml";
+pub const FILE: &str = crucible_rules::config::FILE;
 pub const DEFAULT_CACHE: &str = "target/crucible";
 
 #[derive(Debug, Clone)]
@@ -31,33 +30,11 @@ impl Config {
             });
         }
 
-        let candidate = match explicit {
-            Some(path) => {
-                let path = if path.is_absolute() {
-                    path.to_path_buf()
-                } else {
-                    root.join(path)
-                };
-                if !path.is_file() {
-                    bail!("config file {} does not exist", path.display());
-                }
-                Some(path)
-            }
-            None => {
-                let root_file = root.join(FILE);
-                let tests_file = root.join(TESTS_FILE);
-                if root_file.is_file() {
-                    Some(root_file)
-                } else if tests_file.is_file() {
-                    Some(tests_file)
-                } else {
-                    None
-                }
-            }
-        };
-
+        let candidate = crucible_rules::config::find(root, explicit).map_err(anyhow::Error::msg)?;
         let table = match &candidate {
-            Some(path) => Some(read(path)?),
+            Some(path) => {
+                Some(crucible_rules::config::read_path(path).map_err(anyhow::Error::msg)?)
+            }
             None => None,
         };
 
@@ -82,10 +59,12 @@ impl Config {
     }
 
     /// The `crucible` metadata table a file replaces Cargo metadata with.
+    /// The `[rust]` side table is flattened into it, so the Rust loaders read
+    /// `crucible.laravel` and `crucible.runners` as they do Cargo metadata.
     pub fn metadata_table(&self) -> Option<Value> {
         self.table
             .as_ref()
-            .map(|table| json!({ "crucible": table.clone() }))
+            .map(|table| json!({ "crucible": crucible_table(table) }))
     }
 
     /// Rewrite `cargo metadata` JSON so the runners' loaders read the same
@@ -110,7 +89,7 @@ impl Config {
         if let Some(table) = &self.table
             && let Some(metadata) = document.get_mut("metadata").and_then(Value::as_object_mut)
         {
-            metadata.insert("crucible".to_string(), table.clone());
+            metadata.insert("crucible".to_string(), crucible_table(table));
         } else if self.no_config
             && let Some(metadata) = document.get_mut("metadata").and_then(Value::as_object_mut)
         {
@@ -130,15 +109,19 @@ impl Config {
     }
 }
 
-fn read(path: &Path) -> Result<Value> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("could not read {}", path.display()))?;
-    let value: Value =
-        toml::from_str(&text).with_context(|| format!("{} is not valid TOML", path.display()))?;
-    if !value.is_object() {
-        bail!("{} must be a TOML table", path.display());
+/// The `crucible` table for a `crucible.toml`: shared keys stay where they
+/// are, and `[rust]`'s keys (`laravel`, `runners`) become the top-level keys
+/// the Rust loaders read from Cargo metadata.
+fn crucible_table(table: &Value) -> Value {
+    let mut out = table.clone();
+    if let Some(fields) = out.as_object_mut()
+        && let Some(Value::Object(rust)) = fields.remove("rust")
+    {
+        for (key, value) in rust {
+            fields.insert(key, value);
+        }
     }
-    Ok(value)
+    out
 }
 
 fn cache_directory(table: &Value, root: &Path, source: &Option<PathBuf>) -> Result<PathBuf> {
@@ -230,7 +213,11 @@ mod tests {
         let directory = tempdir().expect("tempdir");
         let root = directory.path();
         std::fs::create_dir_all(root.join("tests")).expect("tests");
-        std::fs::write(root.join(TESTS_FILE), "cacheDirectory = \".temp/tests\"\n").expect("write");
+        std::fs::write(
+            root.join(crucible_rules::config::TESTS_FILE),
+            "cacheDirectory = \".temp/tests\"\n",
+        )
+        .expect("write");
         directory
     }
 

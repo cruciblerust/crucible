@@ -162,7 +162,7 @@ pub fn rule_names() -> Vec<&'static str> {
 }
 
 /// The union of the workspace and root-package `crucible.laravel.ignore` arrays
-/// (or the `crucible.toml` [laravel] table when present). An unknown rule is
+/// (or the `crucible.toml` [rust.laravel] table when present). An unknown rule is
 /// an error: a typo must not look like a suppression.
 fn ignored_rules_with(
     metadata: &cargo_metadata::Metadata,

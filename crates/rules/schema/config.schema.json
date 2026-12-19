@@ -1,0 +1,326 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cruciblerust.github.io/crucible/schema/config.schema.json",
+  "title": "Crucible crucible.toml",
+  "description": "The one project configuration file shared by Crucible's PHP, JavaScript and Rust sides. Shared settings live at the top level; side settings live under [php], [js] and [rust]. Legacy discovery is explicit under [scan].",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "cacheDirectory": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Where the run's disposable cache lives, relative to the root unless absolute."
+    },
+    "tests": {
+      "description": "The default test paths when the command line names none.",
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        }
+      ]
+    },
+    "scan": { "$ref": "#/$defs/scan" },
+    "php": { "$ref": "#/$defs/php" },
+    "js": { "$ref": "#/$defs/js" },
+    "rust": { "$ref": "#/$defs/rust" },
+    "checks": {
+      "type": "object",
+      "description": "Checks run before the tests, by name; each entry names one tool.",
+      "additionalProperties": { "$ref": "#/$defs/check" }
+    },
+    "plugins": {
+      "type": "object",
+      "description": "Process plugins by name: subscribers, report formats and progress views.",
+      "additionalProperties": { "$ref": "#/$defs/plugin" }
+    }
+  },
+  "$defs": {
+    "stringList": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "path": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "$ref": "#/$defs/stringList" }
+      ]
+    },
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "scan": {
+      "type": "object",
+      "description": "Explicit discovery patterns for legacy shapes; absent means Markdown test documents only.",
+      "additionalProperties": false,
+      "properties": {
+        "php": {
+          "type": "array",
+          "description": "Glob patterns for .php files scanned for #[Check]/@crucible inline tests.",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "js": {
+          "type": "array",
+          "description": "Glob patterns for standalone JavaScript test files.",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "php": {
+      "type": "object",
+      "description": "The PHP side's run declarations.",
+      "additionalProperties": false,
+      "properties": {
+        "bootstrap": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The PHP file loaded before each test file."
+        },
+        "declare": {
+          "$ref": "#/$defs/stringList",
+          "description": "Foreign names the runner answers, such as phpunit."
+        },
+        "source": {
+          "$ref": "#/$defs/stringList",
+          "description": "Folders holding the project's own code; arch rules and --observe-types read them."
+        },
+        "ini": {
+          "type": "object",
+          "description": "PHP settings each worker starts with.",
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        },
+        "environment": {
+          "$ref": "#/$defs/stringList",
+          "description": "Files the application reads as its environment; a change selects every test."
+        },
+        "coverage": {
+          "type": "object",
+          "description": "Coverage targets by name, each a path and its minimum percentage.",
+          "additionalProperties": { "$ref": "#/$defs/coverageTarget" }
+        },
+        "impact": {
+          "type": "object",
+          "description": "Test paths selected by a change under each folder or file.",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1
+          }
+        },
+        "browser": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requestHandler"],
+          "properties": {
+            "requestHandler": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "coverageTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "min"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "min": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "js": {
+      "type": "object",
+      "description": "The JavaScript side's runner, worker definitions and test options.",
+      "additionalProperties": false,
+      "properties": {
+        "runner": {
+          "type": "string",
+          "minLength": 1,
+          "description": "built-in (the default) or a name declared under [js.runners.<name>]."
+        },
+        "runners": {
+          "type": "object",
+          "description": "Named external workers that speak Crucible's worker protocol.",
+          "additionalProperties": { "$ref": "#/$defs/jsRunner" }
+        },
+        "node": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The node binary; defaults to node on PATH."
+        },
+        "setupFiles": {
+          "$ref": "#/$defs/path",
+          "description": "JavaScript files loaded before each test file."
+        },
+        "globals": { "type": "boolean" },
+        "testTimeout": { "type": "integer", "minimum": 1 },
+        "hookTimeout": { "type": "integer", "minimum": 1 },
+        "environment": { "enum": ["node", "jsdom"] },
+        "include": {
+          "$ref": "#/$defs/path",
+          "description": "Globs keeping matching JavaScript test files; unset keeps built-in discovery."
+        },
+        "exclude": {
+          "$ref": "#/$defs/path",
+          "description": "Globs removing matching JavaScript test files; exclude wins."
+        },
+        "alias": { "$ref": "#/$defs/stringMap" },
+        "define": { "$ref": "#/$defs/stringMap" },
+        "clearMocks": { "type": "boolean" },
+        "resetMocks": { "type": "boolean" },
+        "restoreMocks": { "type": "boolean" },
+        "unstubGlobals": { "type": "boolean" }
+      }
+    },
+    "jsRunner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["script"],
+      "properties": {
+        "script": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Script that speaks --crucible-worker, relative to the root."
+        },
+        "node": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The node binary for this runner; overrides js.node."
+        }
+      }
+    },
+    "rust": {
+      "type": "object",
+      "description": "The Rust side's framework rules and Markdown block runners.",
+      "additionalProperties": false,
+      "properties": {
+        "laravel": { "$ref": "#/$defs/laravel" },
+        "runners": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/rustRunner" }
+        }
+      }
+    },
+    "laravel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ignore": {
+          "type": "array",
+          "description": "Laravel rule names to suppress.",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "rustRunner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argv", "format"],
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "stdin": { "type": "boolean" },
+        "source": { "type": "string" },
+        "format": { "enum": ["vitest-json", "junit", "crucible-tests-json"] },
+        "filter": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "skip": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "list": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "check": {
+      "oneOf": [
+        { "$ref": "#/$defs/commandCheck" },
+        { "$ref": "#/$defs/phpstanCheck" },
+        { "$ref": "#/$defs/phpcpdCheck" },
+        { "$ref": "#/$defs/rustCheck" }
+      ]
+    },
+    "commandCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "timeout": { "type": "number", "exclusiveMinimum": 0 },
+        "gate": { "type": "boolean" }
+      }
+    },
+    "phpstanCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phpstan"],
+      "properties": {
+        "phpstan": { "type": "string", "minLength": 1 },
+        "gate": { "type": "boolean" }
+      }
+    },
+    "phpcpdCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phpcpd", "clones"],
+      "properties": {
+        "phpcpd": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "clones": { "type": "integer", "minimum": 0 },
+        "preset": { "type": "string" },
+        "minTokens": { "type": "integer", "minimum": 0 },
+        "minLines": { "type": "integer", "minimum": 0 },
+        "exclude": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "gate": { "type": "boolean" }
+      }
+    },
+    "rustCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argv"],
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "format": { "enum": ["exit", "cpd-json", "crucible-json"] },
+        "changed": { "type": "boolean" },
+        "timeout": { "type": "integer", "minimum": 1 },
+        "working_dir": { "type": "string", "minLength": 1 }
+      }
+    },
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "argv"],
+      "properties": {
+        "kind": { "enum": ["subscriber", "report-format", "progress-view"] },
+        "argv": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "description": { "type": "string" }
+      }
+    }
+  }
+}

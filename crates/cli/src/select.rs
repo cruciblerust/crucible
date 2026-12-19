@@ -6,8 +6,8 @@
 //! the files a coverage run saw its tests execute (`coverage-map.json`).
 //!
 //! When in doubt, everything runs, and the run says why: a deleted file, a
-//! change to `composer.json` or `composer.lock`, to the root `crucible.md`,
-//! to the bootstrap, or to a declared environment file. A change under a
+//! change to `composer.json` or `composer.lock`, to `crucible.toml`, to a
+//! `crucible.md` scope, to the bootstrap, or to a declared environment file. A change under a
 //! folder a declared `impact` rule names selects the test paths it names,
 //! for what the graph cannot see: a stylesheet, a component, a static file.
 //! Any other change no graph reaches, a file that is neither PHP nor a test
@@ -209,7 +209,13 @@ pub fn widens(declared: &Declared, change: &Change) -> Option<String> {
             "{deleted} was deleted, and what depended on it cannot be read from it"
         ));
     }
-    let mut environment: Vec<&str> = vec!["composer.json", "composer.lock", "crucible.md"];
+    let mut environment: Vec<&str> = vec![
+        "composer.json",
+        "composer.lock",
+        "crucible.toml",
+        "tests/crucible.toml",
+        "crucible.md",
+    ];
     environment.extend(declared.bootstrap.as_deref());
     environment.extend(declared.environment.iter().map(String::as_str));
     environment
@@ -232,6 +238,8 @@ fn reachable(file: &str) -> bool {
         || file.ends_with(SUFFIX)
         || file == "crucible.md"
         || file.ends_with("/crucible.md")
+        || file == "crucible.toml"
+        || file == "tests/crucible.toml"
 }
 
 fn impact(
