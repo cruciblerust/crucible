@@ -48,7 +48,7 @@ use serde_json::{Map, Value};
 
 use crucible_rules::frontmatter;
 
-const KNOWN: &str = "bootstrap, declare, source, ini, environment, coverage, checks, impact, vitest, js, browser, plugins, cacheDirectory, tests, vars, tags, refs, fixtures";
+const KNOWN: &str = "bootstrap, declare, source, ini, environment, coverage, checks, impact, vitest, js, browser, plugins, cacheDirectory, tests, typeTests, vars, tags, refs, fixtures";
 
 #[derive(Debug, Default)]
 pub struct Declared {
@@ -65,6 +65,8 @@ pub struct Declared {
     pub cache_directory: Option<String>,
     /// The default test paths when the command line names none.
     pub tests: Option<Vec<String>>,
+    /// PHPStan type-test files (`*.types.php`).
+    pub type_tests: Option<TypeTests>,
     /// The Vitest run, by the binary it starts (none: the project's own).
     pub vitest: Option<Option<String>>,
     /// The JavaScript side's run, when declared.
@@ -73,6 +75,13 @@ pub struct Declared {
     pub browser: Option<String>,
     /// The process plugins, by name (the lib's, `crucible_report::plugins`).
     pub plugins: BTreeMap<String, crucible_report::plugins::Plugin>,
+}
+
+/// PHPStan type-test files and the configuration to analyse them with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TypeTests {
+    pub paths: Vec<String>,
+    pub phpstan: Option<String>,
 }
 
 /// The JavaScript side's run (`js`).
@@ -236,6 +245,53 @@ impl Declared {
                         );
                     }
                     declared.tests = Some(list);
+                }
+                "typeTests" => {
+                    let (paths, phpstan) = match &value {
+                        Value::String(path) => (vec![path.clone()], None),
+                        Value::Array(_) => (strings(&key, &value)?, None),
+                        Value::Object(fields) => {
+                            if let Some(unknown) = fields
+                                .keys()
+                                .find(|k| !matches!(k.as_str(), "path" | "paths" | "phpstan"))
+                            {
+                                return Err(format!(
+                                    "crucible.md declares `typeTests` with an unknown key `{unknown}`"
+                                ));
+                            }
+                            let paths = match fields.get("paths").or_else(|| fields.get("path")) {
+                                Some(Value::String(path)) => vec![path.clone()],
+                                Some(other) => strings(&key, other)?,
+                                None => {
+                                    return Err("crucible.md declares `typeTests` without a path"
+                                        .to_owned());
+                                }
+                            };
+                            let phpstan = match fields.get("phpstan") {
+                                None => None,
+                                Some(Value::String(path)) if !path.trim().is_empty() => {
+                                    Some(path.clone())
+                                }
+                                Some(_) => {
+                                    return Err(
+                                        "crucible.md declares `typeTests.phpstan` as no file"
+                                            .to_owned(),
+                                    );
+                                }
+                            };
+                            (paths, phpstan)
+                        }
+                        _ => {
+                            return Err(
+                                "crucible.md declares `typeTests` as a path, a list of paths or an object"
+                                    .to_owned(),
+                            );
+                        }
+                    };
+                    if paths.is_empty() || paths.iter().any(|path| path.trim().is_empty()) {
+                        return Err("crucible.md declares `typeTests` with no path".to_owned());
+                    }
+                    declared.type_tests = Some(TypeTests { paths, phpstan });
                 }
                 "coverage" => {
                     let Value::Object(targets) = value else {

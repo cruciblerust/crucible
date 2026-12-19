@@ -61,6 +61,7 @@ mod readers;
 mod result_cache;
 mod run_report;
 mod select;
+mod types;
 mod vitest;
 mod watch;
 use declared::Declared;
@@ -774,7 +775,11 @@ fn run() -> Result<u8, String> {
         files.retain(|file| wanted.contains(file));
         js_files.retain(|file| wanted.contains(file));
     }
-    if files.is_empty() && vitest_scope.is_none() && js_files.is_empty() {
+    if files.is_empty()
+        && vitest_scope.is_none()
+        && js_files.is_empty()
+        && declared.type_tests.is_none()
+    {
         if options.only.is_empty() {
             return Err(format!(
                 "no test file under the paths given: no *{}, and no source file with tests inside it",
@@ -786,7 +791,10 @@ fn run() -> Result<u8, String> {
             options.only.join(", ")
         ));
     }
-    let php_version = if !files.is_empty() {
+    let php_version = if !files.is_empty()
+        || (declared.type_tests.is_some()
+            && (options.only.is_empty() || options.only.iter().any(|s| s == "php")))
+    {
         crucible_php::php_version(&options.php)?
     } else {
         String::new()
@@ -1298,17 +1306,51 @@ fn run() -> Result<u8, String> {
             .into_iter()
             .map(|(k, v)| (k.to_owned(), Value::from(v)))
             .collect();
-        emit(
-            &mut stream,
-            "suite:finish",
-            [
-                ("file", Value::from("vitest")),
-                ("counts", Value::Object(counts)),
-                ("left_out", Value::from(ran.left_out)),
-            ],
-        )?;
+        emit_suite_finish(&mut stream, "vitest", counts, ran.left_out)?;
     }
 
+    let mut type_files = 0usize;
+    if let Some(config) = &declared.type_tests
+        && (options.only.is_empty() || options.only.iter().any(|s| s == "php"))
+    {
+        let (results, counted) = types::run(&runner, &options.php, &options.root, config);
+        type_files = counted;
+        let mut type_counts: BTreeMap<&str, u64> = BTreeMap::new();
+        emit(&mut stream, "suite:start", [("file", Value::from("types"))])?;
+        for result in results {
+            emit(
+                &mut stream,
+                "test:start",
+                [("id", Value::from(result.id.clone()))],
+            )?;
+            emit(
+                &mut stream,
+                "test:finish",
+                [
+                    ("id", Value::from(result.id.clone())),
+                    ("outcome", Value::from(result.outcome)),
+                    ("duration", Value::from(0.0)),
+                    (
+                        "message",
+                        Value::from(if result.message.is_empty() {
+                            String::new()
+                        } else {
+                            result.message.clone()
+                        }),
+                    ),
+                ],
+            )?;
+            readers.test(&result.id, result.outcome);
+            history.record(&result.id, result.outcome, Some(0.0), false);
+            *type_counts.entry(result.outcome).or_default() += 1;
+            tally.finished(result.id, result.outcome.to_owned(), result.message);
+        }
+        let counts: Map<String, Value> = type_counts
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), Value::from(v)))
+            .collect();
+        emit_suite_finish(&mut stream, "types", counts, 0)?;
+    }
     let duration = started.elapsed().as_secs_f64();
     let counts: Map<String, Value> = tally
         .counts
@@ -1334,7 +1376,7 @@ fn run() -> Result<u8, String> {
     tally
         .report(
             &mut said,
-            files.len() + vitest_files + js_files.len(),
+            files.len() + vitest_files + js_files.len() + type_files,
             duration,
         )
         .map_err(|e| e.to_string())?;
@@ -2125,6 +2167,23 @@ fn list_tests(
         }
     }
     Ok(0)
+}
+
+fn emit_suite_finish<W: Write>(
+    stream: &mut Option<Writer<W>>,
+    file: &str,
+    counts: Map<String, Value>,
+    left_out: u64,
+) -> Result<(), String> {
+    emit(
+        stream,
+        "suite:finish",
+        [
+            ("file", Value::from(file.to_owned())),
+            ("counts", Value::Object(counts)),
+            ("left_out", Value::from(left_out)),
+        ],
+    )
 }
 
 fn run_start_payload(files: usize, jobs: usize, declared: &Declared) -> Vec<(&'static str, Value)> {

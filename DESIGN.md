@@ -1988,3 +1988,15 @@ loader; `crucible` and `vitest` both resolve to the runner API. Discovery adds `
 files holding a `js`/`ts` fence (`crucible_js::markdown_has_script`), leaving PHP-only documents
 out; PHP and JS workers run the same document's respective fences, snapshots share the
 `__snapshots__/<doc>.snap` store, and the file's own frontmatter joins the JS context merge.
+
+### D-094: PHPStan type tests
+
+Root `crucible.md` declares `typeTests` (a path, list, or object with `path`/`paths` and optional
+`phpstan` configuration). `crates/cli/src/types.rs` discovers `*.types.php` under those paths,
+reads each `assertType()`-family call and each `// crucible-type-error <identifier>` line as a
+test, runs the project's `vendor/bin/phpstan analyse --error-format=json` once through a wrapper
+including the project config and Crucible's extension, and folds the results into one `types` suite
+(`suite:start`, `test:start`/`test:finish`, `suite:finish`) after the PHP/JS workers. An assertion
+passes with no message on its line; an expected type error passes only when its identifier is
+reported there; unexpected errors and a file with no assertions are errored; missing PHPStan is an
+error result, never a silent pass.
