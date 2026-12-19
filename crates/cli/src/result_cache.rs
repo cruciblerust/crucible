@@ -245,7 +245,93 @@ fn config_hash(
         }
         bytes.push(0);
     }
+    // The class graph cannot see functions, `require`d files or framework
+    // helpers, so a cached pass must also depend on the project's PHP tree:
+    // any PHP source change invalidates cached files instead of risking a
+    // false green. (The finer symbol graph is future work.)
+    bytes.extend_from_slice(
+        cache::sha256::hex(&project_php(&root, &declared.source).as_bytes()).as_bytes(),
+    );
+    bytes.push(0);
     cache::sha256::hex(&bytes)
+}
+
+fn project_php(root: &Path, sources: &[String]) -> String {
+    fn walk(root: &Path, dir: &Path, sources: &[String], found: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name.starts_with('.')
+                    || matches!(
+                        name.as_str(),
+                        "vendor" | "node_modules" | "target" | "storage"
+                    )
+                {
+                    continue;
+                }
+                walk(root, &path, sources, found);
+            } else if path.is_file() {
+                let relative = slashed(root, &path);
+                let in_source = sources.iter().any(|source| {
+                    let prefix = source.trim_end_matches('/');
+                    relative == prefix
+                        || relative
+                            .strip_prefix(prefix)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                });
+                let extension = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let under_tests = relative.starts_with("tests/")
+                    || relative.starts_with("test/")
+                    || relative.starts_with("spec/");
+                let data = matches!(
+                    extension.as_str(),
+                    "php"
+                        | "inc"
+                        | "phtml"
+                        | "json"
+                        | "yaml"
+                        | "yml"
+                        | "xml"
+                        | "ini"
+                        | "env"
+                        | "sql"
+                        | "csv"
+                        | "txt"
+                );
+                if in_source || under_tests || data {
+                    found.push(relative);
+                }
+            }
+        }
+    }
+    fn slashed(root: &Path, path: &Path) -> String {
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    }
+    let mut files = Vec::new();
+    walk(root, root, sources, &mut files);
+    files.sort();
+    files.dedup();
+    let mut text = String::new();
+    for file in files {
+        text.push_str(&file);
+        text.push('\0');
+        if let Ok(content) = fs::read(root.join(&file)) {
+            text.push_str(&cache::sha256::hex(&content));
+        }
+        text.push('\n');
+    }
+    text
 }
 
 fn fingerprint_for(root: &Path, config: &str, file: &str, deps: &[String]) -> Option<String> {

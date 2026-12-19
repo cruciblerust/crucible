@@ -50,6 +50,45 @@ fn unchanged_files_are_cached_and_changes_or_no_cache_rerun() {
 }
 
 #[test]
+fn changing_a_required_php_source_invalidates_the_cache() {
+    let root = common::root("result-cache", "require", &["tests", "src"]);
+    let marker = root.join("marker");
+    let _ = std::fs::write(&marker, "");
+    let path = marker.display().to_string().replace('\\', "/");
+    std::fs::write(
+        root.join("src/Calc.php"),
+        "<?php\nfunction calc(): int { return 2; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/A.crucible.md"),
+        format!(
+            "# A\n\n```php\nrequire_once __DIR__ . '/../src/Calc.php';\nit('reads source', function (): void {{\n    file_put_contents('{path}', 'x', FILE_APPEND);\n    expect(calc())->toBe(2);\n}});\n```\n"
+        ),
+    )
+    .unwrap();
+    let output = crucible(&root, &["--jobs", "1"]);
+    let first = said(&output);
+    says(&first, &["1 pass"]);
+    assert_eq!("x", std::fs::read_to_string(&marker).unwrap());
+
+    let output = crucible(&root, &["--jobs", "1"]);
+    let second = said(&output);
+    says(&second, &["1 cached"]);
+
+    std::fs::write(
+        root.join("src/Calc.php"),
+        "<?php\nfunction calc(): int { return 2; }\n// edited\n",
+    )
+    .unwrap();
+    let output = crucible(&root, &["--jobs", "1"]);
+    let third = said(&output);
+    says(&third, &["1 pass"]);
+    assert_eq!("xx", std::fs::read_to_string(&marker).unwrap());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn frontmatter_cache_false_never_reuses_a_result() {
     let (root, marker) = project("optout", "---\ncache: false\n---\n", "");
     for expected in ["x", "xx"] {

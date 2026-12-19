@@ -41,90 +41,30 @@ final class Mockery
         return $mock;
     }
 
-    /** A loose argument matcher, or one of the given alternatives. */
-    public static function any(mixed ...$alternatives): Argument
+    /** A loose argument matcher. */
+    public static function any(): Closure
     {
-        return Argument::any(...$alternatives);
+        return static fn (): bool => true;
     }
 
-    public static function anyOf(mixed ...$alternatives): Argument
+    public static function on(Closure $matcher): Closure
     {
-        return Argument::any(...$alternatives);
+        return $matcher;
     }
 
-    public static function notAnyOf(mixed ...$alternatives): Argument
+    public static function type(string $type): Closure
     {
-        return Argument::not(Argument::any(...$alternatives));
+        return static fn (mixed $value): bool => $value instanceof $type;
     }
 
-    public static function on(Closure $matcher): Argument
-    {
-        return Argument::satisfies($matcher);
-    }
-
-    public static function satisfies(Closure $matcher): Argument
-    {
-        return Argument::satisfies($matcher);
-    }
-
-    public static function all(Closure $matcher): Argument
-    {
-        return Argument::all($matcher);
-    }
-
-    public static function type(string $type): Argument
-    {
-        return Argument::type($type);
-    }
-
-    public static function isType(string $type): Argument
+    public static function isType(string $type): Closure
     {
         return self::type($type);
     }
 
-    public static function contains(mixed $value): Argument
+    public static function contains(mixed $value): Closure
     {
-        return Argument::contains($value);
-    }
-
-    public static function same(mixed $value): Argument
-    {
-        return Argument::same($value);
-    }
-
-    public static function isSame(mixed $value): Argument
-    {
-        return Argument::same($value);
-    }
-
-    public static function not(mixed $value): Argument
-    {
-        return Argument::not($value);
-    }
-
-    public static function pattern(string $pattern): Argument
-    {
-        return Argument::pattern($pattern);
-    }
-
-    public static function matches(string $pattern): Argument
-    {
-        return Argument::pattern($pattern);
-    }
-
-    public static function capture(mixed &$reference): Argument
-    {
-        return Argument::capture($reference);
-    }
-
-    public static function remaining(): Argument
-    {
-        return Argument::remaining();
-    }
-
-    public static function none(): Argument
-    {
-        return Argument::none();
+        return static fn (mixed $actual): bool => is_array($actual) ? in_array($value, $actual, true) : str_contains((string) $actual, (string) $value);
     }
 
     public static function resetContainer(): void

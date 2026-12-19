@@ -1942,7 +1942,10 @@ refused and the file does not run.
 
 `result_cache::ResultCache` fingerprints each PHP test file by its dependency closure from
 `runner/graph.php` plus `coverage-map.json` edges, scopes, config/bootstrap/environment files,
-runner/PHP version and `declared.ini`. Only all-pass/all-skip entries are stored per file under
+runner/PHP version, `declared.ini` and a hash of the project's PHP tree (all PHP-family files,
+declared source files and test/config data files), since the class graph cannot see functions,
+`require`d files or framework helpers; a source change therefore invalidates cached files rather
+than risking a false green. Only all-pass/all-skip entries are stored per file under
 `.crucible.cache/file-results/`, never when a selection/filter/line/coverage/observe/snapshot-update/
 order/browser option could change what runs, and never for frontmatter `cache: false`. Reused tests
 emit `cached` (a rules outcome with severity 0, distinct from `pass`). Workers take an atomic file
