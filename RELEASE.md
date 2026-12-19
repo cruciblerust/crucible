@@ -1,5 +1,13 @@
 # Crucible — Released
 
+## v1.2.1 — 2026-12-19
+
+Fixed:
+
+- Windows: `crucible-js`'s import graph strips the `\\?\` verbatim prefix from
+  canonical paths, so `--related`/`--changed` selection of JavaScript test files and the graph
+  tests match resolver paths on Windows as they do on Linux and macOS.
+
 ## v1.2.0 — 2026-12-19
 
 `cargo-crucible` 1.2.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,

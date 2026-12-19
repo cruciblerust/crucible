@@ -22,13 +22,13 @@ name = "cargo-crucible"
 path = "src/main.rs"
 
 [dependencies]
-crucible-rules = { path = "../rules", version = "1.2.0" }
-crucible-events = { path = "../events", version = "1.2.0" }
-crucible-php = { path = "../php", version = "1.2.0" }
-crucible-js = { path = "../js", version = "1.2.0" }
-crucible-report = { path = "../report", version = "1.2.0" }
-crucible-ui = { path = "../ui", version = "1.2.0" }
-crucible-rust = { path = "../rust", version = "1.2.0" }
+crucible-rules = { path = "../rules", version = "1.2.1" }
+crucible-events = { path = "../events", version = "1.2.1" }
+crucible-php = { path = "../php", version = "1.2.1" }
+crucible-js = { path = "../js", version = "1.2.1" }
+crucible-report = { path = "../report", version = "1.2.1" }
+crucible-ui = { path = "../ui", version = "1.2.1" }
+crucible-rust = { path = "../rust", version = "1.2.1" }
 serde_json.workspace = true
 
 [dev-dependencies]

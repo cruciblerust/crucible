@@ -45,10 +45,27 @@ const EXTENSIONS: &[&str] = &[
     ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".json",
 ];
 
+/// Windows canonical paths carry a `\\?\` verbatim prefix that Oxc's resolver
+/// drops, so strip it before comparing paths.
+fn clean(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            if let Some(unc) = rest.strip_prefix(r"UNC\") {
+                return PathBuf::from(format!(r"\\{unc}"));
+            }
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
 impl Graph {
     pub fn new(root: &Path) -> Self {
         // The resolver gives real paths; the root has to be one to hold them.
-        let root = &fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+        let root = clean(&fs::canonicalize(root).unwrap_or_else(|_| root.to_owned()));
+        let root = &root;
         let resolver = Resolver::new(ResolveOptions {
             cwd: Some(root.to_owned()),
             tsconfig: Some(TsconfigDiscovery::Auto),
@@ -78,7 +95,10 @@ impl Graph {
     pub fn reach(&mut self, test: &str) -> (BTreeSet<String>, bool) {
         let mut reached = BTreeSet::new();
         let mut opaque = false;
-        let mut queue = VecDeque::from([self.root.join(test)]);
+        let entry = self
+            .root
+            .join(test.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let mut queue = VecDeque::from([clean(&entry)]);
         let mut seen = BTreeSet::new();
         while let Some(path) = queue.pop_front() {
             if !seen.insert(path.clone()) {
@@ -143,7 +163,7 @@ impl Graph {
         let bare = if bare.is_empty() { specifier } else { bare };
         match self.resolver.resolve_file(importer, bare) {
             Ok(resolution) => {
-                let path = resolution.full_path();
+                let path = clean(&resolution.full_path());
                 let inside = path.starts_with(&self.root)
                     && !path.components().any(|c| c.as_os_str() == "node_modules");
                 if inside {

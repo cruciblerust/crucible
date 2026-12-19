@@ -734,7 +734,7 @@ end_of_record## file ./openclover.xml
 ## file ./xml/index.xml
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
-  <build time="<ts>" coverage="crucible 1.2.0">
+  <build time="<ts>" coverage="crucible 1.2.1">
     <runtime name="Rust" version="1.100.1" url="https://www.rust-lang.org/"/>
     <driver name="llvm-cov" version="0.9.4"/>
   </build>

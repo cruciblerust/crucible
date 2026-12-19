@@ -1,6 +1,6 @@
 # Crucible — Manual
 
-**Status:** `1.2.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
+**Status:** `1.2.1`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
 crates.io. This manual describes what the binary does today, and marks the next decisions
 separately. It is the document the website renders. Sections 3 to 8 are the Rust side, section 9
 the PHP and JavaScript sides, section 10 what every side shares.

@@ -12,8 +12,8 @@ homepage.workspace = true
 exclude = ["tests/fixture-vue/node_modules"]
 
 [dependencies]
-crucible-rules = { path = "../rules", version = "1.2.0" }
-crucible-events = { path = "../events", version = "1.2.0" }
+crucible-rules = { path = "../rules", version = "1.2.1" }
+crucible-events = { path = "../events", version = "1.2.1" }
 serde_json.workspace = true
 oxc_allocator = "0.163.0"
 oxc_ast = "0.163.0"
