@@ -199,10 +199,12 @@ fn phpstan(php: &str, root: &Path, configuration: &str, runner: &Runner) -> (&'s
         fs::create_dir_all(wrapper.parent().unwrap_or(root)),
     ) {
         (true, Ok(())) => {
+            // The extension first, so a project's own parameters (such as
+            // crucibleCoverage.path: null) can override its defaults.
             let text = format!(
                 "includes:\n  - {}\n  - {}\n",
-                toml_path(&user),
-                toml_path(&extension)
+                toml_path(&extension),
+                toml_path(&user)
             );
             match fs::write(&wrapper, text) {
                 Ok(()) => wrapper.clone(),
