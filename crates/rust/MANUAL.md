@@ -958,6 +958,11 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
   and assertion conditions. The declared `phpstan` check includes it automatically; `--phpstan-init`
   writes `phpstan-crucible.neon` and copies the runner into `.crucible.cache/phpstan-runner/`
   (run PHPStan with `--autoload-file=.crucible.cache/phpstan-runner/phpstan/autoload.php`).
+- **Coverage outputs**: `--min PERCENT` judges the total line coverage; `--coverage-clover`,
+  `--coverage-openclover`, `--coverage-cobertura` and `--coverage-crap4j` write their XML from
+  the same merged coverage lines/map.
+- **Browser helpers**: `Page` includes `waitForNetworkIdle()`, `assertInertiaComponent()`,
+  `assertInertiaProp()`, `wireClick()` and `assertWireSet()` beside its DOM interactions.
 
 ### Checks, browser and JavaScript
 

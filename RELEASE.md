@@ -55,7 +55,9 @@ Changed:
   and installable with `--phpstan-init`; and PHP CLI additions (`--parallel`, `--shard`,
   `--dirty`, `--exclude-filter`, `--run-test-id`, `--test-id-filter-file`, `--test-files-file`,
   `--watch`, plus `extensions`, `migrate-config`, `mutation-index`, `mutate` and the mild
-  lekoala/kaly-tests harvest of `notTo*`/`value()`/`check()`).
+  lekoala/kaly-tests harvest of `notTo*`/`value()`/`check()`), plus PHP coverage report outputs
+  (`--min`, `--coverage-clover`, `--coverage-openclover`, `--coverage-cobertura`,
+  `--coverage-crap4j`) and Inertia/Livewire browser helpers.
 
 ## v1.1.0 — 2026-12-18
 
