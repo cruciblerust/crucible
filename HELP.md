@@ -143,6 +143,13 @@ and "Exit codes").
 | `--random-order-seed N` | Seed `--order-by random`; the clock by default, and said |
 | `--subscriber NAME` | Feed a declared subscriber plugin the event stream; repeatable |
 | `--only SIDES` | Run only these sides, comma-separated: `php`, `js`, `vitest` |
+| `--tag TAG` | Run tests whose document/cell frontmatter tags include `TAG`; repeatable (any) |
+| `--exclude-tag TAG` | Never run tests with `TAG`; repeatable |
+| `--ref KEY=VALUE` | Run tests whose frontmatter refs contain `KEY: VALUE`; repeatable (any) |
+| `--exclude-ref KEY=VALUE` | Never run tests with that ref; repeatable |
+| `--group NAME` | Run tests in `NAME` (from `->group()` or frontmatter `group`); repeatable (any) |
+| `--exclude-group NAME` | Never run tests in `NAME`; repeatable |
+| `--capabilities` | Print the machine-readable capability document (JSON) and exit |
 | `--no-gate` | Run the tests even when a gating check (PHPStan by default) fails |
 | `--view NAME` | The live view: `auto` and `map` (the default on a terminal that redraws) draw the run as a map inline, one cell per test, with the running test, elapsed and remaining time and a progress bar, then leave the passed tree and the verdict; `map-fullscreen` draws it on the alternate screen; `plain`, `console` and `console-fullscreen` keep the report alone; any other name runs that declared progress-view plugin |
 | `--help` | Print the usage |

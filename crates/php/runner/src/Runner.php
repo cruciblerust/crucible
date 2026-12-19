@@ -30,11 +30,13 @@ final class Runner
      * @param ?Filter   $filter   the tests to run; the others are left out, counted and not reported
      * @param ?Coverage $coverage the lines each test runs, when the run asked for them
      */
+    /** @param ?array<string, mixed> $selection tag/ref/group criteria from the CLI */
     public function __construct(
         private readonly Events $events,
         private readonly string $root,
         private readonly ?Filter $filter = null,
         private readonly ?Coverage $coverage = null,
+        private readonly ?array $selection = null,
     ) {}
 
     /**
@@ -217,7 +219,8 @@ final class Runner
         unset($entries);
 
         foreach ($groups as $group) {
-            Context::set($group['context'] ?? []);
+            $context = $group['context'] ?? [];
+            Context::set($context);
             $anchor  = $group['anchor'];
             $prefix  = $file . ($multi ? '#' . $anchor : '') . '::';
             $own     = $group['registry'];
@@ -240,6 +243,7 @@ final class Runner
             $stepPassed = [];
 
             foreach ($calls as $call) {
+                $selected = $this->selectionMatches($context, $call->groups);
                 $after = [];
                 try {
                     $rows  = $this->rows($call, $own);
@@ -267,7 +271,7 @@ final class Runner
                 $ran    = false;
                 foreach ($rows as $key => $args) {
                     $id = $prefix . $call->id() . ($key === '' ? '' : '#' . $key);
-                    if ($this->filter !== null && !$this->filter->matches($id)) {
+                    if (!$selected || ($this->filter !== null && !$this->filter->matches($id))) {
                         $leftOut++;
                         continue;
                     }
@@ -696,6 +700,84 @@ final class Runner
         });
 
         return $registry;
+    }
+
+    /**
+     * Whether a test matches the CLI's frontmatter criteria: tags (any),
+     * refs key=value (any), groups (any); exclusions of each always win.
+     * Criteria of different kinds AND together.
+     *
+     * @param array<string, mixed> $context
+     * @param list<string>         $groups
+     */
+    private function selectionMatches(array $context, array $groups): bool
+    {
+        if ($this->selection === null) {
+            return true;
+        }
+        $list = static fn (mixed $value): array => is_array($value) ? array_values(array_filter($value, is_string(...))) : (is_string($value) ? [$value] : []);
+        $tags = $list($context['tags'] ?? []);
+        $refs = is_array($context['refs'] ?? null) ? $context['refs'] : [];
+        $criteria = [
+            ['include' => $this->selection['groups'] ?? null, 'exclude' => $this->selection['exclude_groups'] ?? null, 'have' => $groups],
+        ];
+        $matched = static function (array $needles, array $have): bool {
+            foreach ($needles as $needle) {
+                if (in_array($needle, $have, true)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        foreach ($criteria as $rule) {
+            $include = is_array($rule['include']) ? $rule['include'] : [];
+            $exclude = is_array($rule['exclude']) ? $rule['exclude'] : [];
+            if ($include !== [] && !$matched($include, $rule['have'])) {
+                return false;
+            }
+            if ($exclude !== [] && $matched($exclude, $rule['have'])) {
+                return false;
+            }
+        }
+        $tagInclude = is_array($this->selection['tags'] ?? null) ? $this->selection['tags'] : [];
+        $tagExclude = is_array($this->selection['exclude_tags'] ?? null) ? $this->selection['exclude_tags'] : [];
+        if ($tagInclude !== [] && !$matched($tagInclude, $tags)) {
+            return false;
+        }
+        if ($tagExclude !== [] && $matched($tagExclude, $tags)) {
+            return false;
+        }
+        $checkRefs = static function (array $rules, array $refs, bool $include): ?bool {
+            if ($rules === []) {
+                return null;
+            }
+            foreach ($rules as $rule) {
+                if (!is_string($rule) || !str_contains($rule, '=')) {
+                    continue;
+                }
+                [$key, $value] = explode('=', $rule, 2);
+                $hit = array_key_exists($key, $refs) && (string) $refs[$key] === $value;
+                if ($include && $hit) {
+                    return true;
+                }
+                if (!$include && $hit) {
+                    return false;
+                }
+            }
+
+            return $include ? false : null;
+        };
+        $refInclude = is_array($this->selection['refs'] ?? null) ? $this->selection['refs'] : [];
+        $refExclude = is_array($this->selection['exclude_refs'] ?? null) ? $this->selection['exclude_refs'] : [];
+        if ($checkRefs($refInclude, $refs, true) === false) {
+            return false;
+        }
+        if ($checkRefs($refExclude, $refs, false) === false) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

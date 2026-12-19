@@ -53,3 +53,26 @@ it('computes a memo once', function (): void {{
     assert_eq!("x", fixture_runs, "fixture command ran more than once");
     assert_eq!("x", memo_runs, "memo closure ran more than once");
 }
+
+#[test]
+fn capabilities_are_machine_readable() {
+    let root = common::root("memo", "caps", &["tests"]);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-crucible"))
+        .arg("--root")
+        .arg(&root)
+        .arg("--capabilities")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let caps: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(Some(0), output.status.code(), "{text}");
+    assert_eq!(caps["name"], "cargo-crucible");
+    assert_eq!(caps["selection"]["tags"], true);
+    assert_eq!(caps["checks"]["gate"], true);
+    assert!(
+        caps["formats"]
+            .as_array()
+            .is_some_and(|f| f.iter().any(|v| v == "json"))
+    );
+}

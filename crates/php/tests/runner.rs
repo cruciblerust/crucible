@@ -1621,3 +1621,92 @@ it('reads the cell vars', function (): void {
         messages[&format!("{base}#second::it is skipped by the cell frontmatter")]
     );
 }
+
+#[test]
+fn selection_criteria_match_tags_refs_and_groups() {
+    let root = write_case(
+        "selection-criteria",
+        "tests/Criteria.crucible.md",
+        r#"---
+tags: [auth, slow]
+refs:
+  ticket: PROJ-1
+group: [fast]
+cells:
+  billing:
+    tags: [billing]
+    refs:
+      ticket: PROJ-2
+    group: [slow]
+  excluded:
+    tags: [legacy]
+    refs:
+      owner: old
+---
+# Auth
+
+```php
+it('auth test', function (): void { expect(true)->toBeTrue(); });
+```
+
+## Billing
+
+```php
+it('billing test', function (): void { expect(true)->toBeTrue(); });
+```
+
+## Excluded
+
+```php
+it('legacy test', function (): void { expect(true)->toBeTrue(); });
+```
+"#,
+    );
+    let run = |selection: &str| -> BTreeMap<String, String> {
+        let asked = Asked {
+            selection: Some(selection),
+            ..Asked::default()
+        };
+        let output = asked_output(
+            &format!("selection-{}", selection.len()),
+            &root,
+            &[],
+            &[],
+            &asked,
+            "tests/Criteria.crucible.md",
+        );
+        let (outcomes, _) = by_id(&frames(&output));
+        outcomes
+            .into_iter()
+            .map(|(id, outcome)| {
+                (
+                    id.strip_prefix("tests/Criteria.crucible.md#")
+                        .unwrap_or(&id)
+                        .to_owned(),
+                    outcome,
+                )
+            })
+            .collect()
+    };
+    let by_tag = run(r#"{"tags":["billing"]}"#);
+    let by_ref = run(r#"{"refs":["ticket=PROJ-2"]}"#);
+    let by_group = run(r#"{"groups":["slow"]}"#);
+    let excluded = run(r#"{"exclude_tags":["auth","billing"]}"#);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        by_tag.keys().cloned().collect::<Vec<_>>(),
+        vec!["billing::it billing test".to_owned()]
+    );
+    assert_eq!(
+        by_ref.keys().cloned().collect::<Vec<_>>(),
+        vec!["billing::it billing test".to_owned()]
+    );
+    assert_eq!(
+        by_group.keys().cloned().collect::<Vec<_>>(),
+        vec!["billing::it billing test".to_owned()]
+    );
+    assert_eq!(
+        excluded.keys().cloned().collect::<Vec<_>>(),
+        vec!["excluded::it legacy test".to_owned()]
+    );
+}

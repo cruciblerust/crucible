@@ -1909,3 +1909,21 @@ advisory lock file: the first worker computes and atomically renames the seriali
 workers wait, re-check, and read it. `memo($key, $closure)` exposes it directly, and frontmatter
 `fixtures:` (callable `call`, `command` with optional `json`, or static `value`) exposes
 `fixture($name)` through the same single-flight path. The folder is removed after the run.
+
+### D-087: selection criteria and the phpstan-crucible harvest
+
+- **Selection criteria.** `--tag`/`--exclude-tag`, `--ref KEY=VALUE`/`--exclude-ref`,
+  `--group`/`--exclude-group` pass a JSON criteria document through `CRUCIBLE_SELECTION` to the PHP
+  runner, which matches each test against its cell's merged frontmatter context and its
+  `->group()` list before rows run; repeats are OR, kinds AND, exclusions win. `--capabilities`
+  prints a machine-readable JSON document for agents and editors.
+- **PHPStan extension harvest.** From `cruciblephp/phpstan-crucible`, adapted into
+  `Crucible2\Runner\PHPStan`: `SensitiveParameterLoggedRule` (with `SensitiveParameterVisitor` and
+  `SensitiveValue`) reports `#[\SensitiveParameter]` values reaching PSR-3 message/context;
+  `MethodNotCoveredCollector`/`MethodNotCoveredRule` report methods with executable lines no test
+  ran from `coverage-lines.json` v2 (hash-checked) or Clover; `ObservedIterableTypeRule` reports
+  untyped array/iterable slots with observed types from `observed-types.json`;
+  `CrucibleDataCollector`/`CrucibleDataRule` report missing, unreadable or stale data once per
+  analysis. The extension parameters `crucibleCoverage.path` and `crucibleObservedTypes.path`
+  default to `auto` (`.crucible.cache` when the project has Crucible files). No package dependency
+  is added: the classes ship in the embedded runner and load through the extension's services.

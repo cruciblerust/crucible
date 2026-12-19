@@ -5,6 +5,28 @@ parameters:
         - ../functions.php
     universalObjectCratesClasses:
         - Crucible2\Runner\TestCase
+    crucibleCoverage:
+        # Crucible's cache directory or coverage-lines.json. `auto` reads .crucible.cache
+        # when the project has Crucible files and is off otherwise; null turns the rule off.
+        path: auto
+    crucibleObservedTypes:
+        # Crucible's cache directory or observed-types.json, from `cargo-crucible --observe-types`.
+        # `auto` and null as above.
+        path: auto
+
+parametersSchema:
+    crucibleCoverage: structure([
+        path: schema(string(), nullable())
+    ])
+    crucibleObservedTypes: structure([
+        path: schema(string(), nullable())
+    ])
+
+rules:
+    - Crucible2\Runner\PHPStan\Rules\SensitiveParameterLoggedRule
+    - Crucible2\Runner\PHPStan\Rules\MethodNotCoveredRule
+    - Crucible2\Runner\PHPStan\Rules\ObservedIterableTypeRule
+    - Crucible2\Runner\PHPStan\Rules\CrucibleDataRule
 
 services:
     -
@@ -29,3 +51,25 @@ services:
         class: Crucible2\Runner\PHPStan\AssertMethodTypeSpecifyingExtension
         tags:
             - phpstan.typeSpecifier.methodTypeSpecifyingExtension
+    -
+        class: Crucible2\Runner\PHPStan\Collectors\MethodNotCoveredCollector
+        tags:
+            - phpstan.collector
+    -
+        class: Crucible2\Runner\PHPStan\Collectors\CrucibleDataCollector
+        tags:
+            - phpstan.collector
+    -
+        class: Crucible2\Runner\PHPStan\Rules\SensitiveParameterVisitor
+        tags:
+            - phpstan.parser.richParserNodeVisitor
+    -
+        class: Crucible2\Runner\PHPStan\Coverage\CoverageSource
+        arguments:
+            path: %crucibleCoverage.path%
+            root: %currentWorkingDirectory%
+    -
+        class: Crucible2\Runner\PHPStan\Coverage\ObservedTypes
+        arguments:
+            path: %crucibleObservedTypes.path%
+            root: %currentWorkingDirectory%

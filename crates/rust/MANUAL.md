@@ -991,8 +991,17 @@ run saw its tests execute (D-069). A deleted file, `composer.json`, `composer.lo
 why. A change no graph reaches is named and selects nothing; a change that selects nothing is a run
 that exits 0.
 
+`--only php,js,vitest` (also `--only php` or `--only js`) filters sides before discovery.
+`--tag TAG` and `--exclude-tag TAG` match frontmatter `tags`; `--ref KEY=VALUE` and
+`--exclude-ref KEY=VALUE` match frontmatter `refs`; `--group NAME` and `--exclude-group NAME` match
+`->group()` or frontmatter `group`. Repeated values of one flag are OR, different kinds AND
+together, exclusions always win, and the selection applies per test inside the PHP runner.
+
 `--order-by` takes the rules' orders over the files (`default`, `defects`, `duration`, `random`,
 `reverse`; `--random-order-seed N` with `random`). `size` is refused: PHP tests declare none.
+
+`--capabilities` prints a versioned JSON document of sides, selection criteria, formats, views,
+outcomes and checks for agents and editors, and exits 0.
 
 ### Coverage and types
 
@@ -1038,6 +1047,15 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
   and assertion conditions. The declared `phpstan` check includes it automatically; `--phpstan-init`
   writes `phpstan-crucible.neon` and copies the runner into `.crucible.cache/phpstan-runner/`
   (run PHPStan with `--autoload-file=.crucible.cache/phpstan-runner/phpstan/autoload.php`).
+  Adapted from `cruciblephp/phpstan-crucible`, the same extension also reports: a
+  `#[\SensitiveParameter]` value reaching a PSR-3 logger message/context
+  (`sensitiveParameter.logged`); a method no test covers from `.crucible.cache/coverage-lines.json`
+  or Clover (`coverage.untestedMethod`); an untyped `array`/`iterable` slot with the types the tests
+  were observed passing or returning from `observed-types.json` (`observedType.iterableValue`);
+  and unusable/stale coverage or observed-type data (`crucible.dataMissing`,
+  `crucible.dataUnreadable`, `crucible.coverageStale`). Parameters `crucibleCoverage.path` and
+  `crucibleObservedTypes.path` default to `auto` (`.crucible.cache` when present; `null` turns a
+  source off).
 - **Coverage outputs**: `--min PERCENT` judges the total line coverage; `--coverage-clover`,
   `--coverage-openclover`, `--coverage-cobertura` and `--coverage-crap4j` write their XML from
   the same merged coverage lines/map.

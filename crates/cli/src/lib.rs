@@ -78,7 +78,10 @@ const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [
                      [--testdox-text FILE] [--testdox-html FILE] [--testdox-summary FILE] \
                      [--log-otr FILE] [--format FORMAT] [--report FORMAT=PATH]... [--order-by ORDER] \
                      [--random-order-seed N] [--subscriber NAME]... [--view NAME] [--config FILE] \
-                     [--no-config] [--only php,js,vitest] [--no-gate] [PATH ...]";
+                     [--no-config] [--only php,js,vitest] [--no-gate] \
+                     [--tag TAG]... [--exclude-tag TAG]... [--ref KEY=VALUE]... \
+                     [--exclude-ref KEY=VALUE]... [--group G]... [--exclude-group G]... \
+                     [--capabilities] [PATH ...]";
 
 /// What crucible keeps between runs, under the root.
 const CACHE: &str = ".crucible.cache";
@@ -117,6 +120,13 @@ struct Options {
     only: Vec<String>,
     /// Run the tests even when a gating check fails (for diagnostics).
     no_gate: bool,
+    tags: Vec<String>,
+    exclude_tags: Vec<String>,
+    refs: Vec<String>,
+    exclude_refs: Vec<String>,
+    groups: Vec<String>,
+    exclude_groups: Vec<String>,
+    capabilities: bool,
 }
 
 /// What every runner of the run is asked, beside the declarations.
@@ -132,6 +142,8 @@ struct Asks {
     browsers: Option<Arc<browser::Browsers>>,
     /// The run's shared memo folder.
     memo: PathBuf,
+    /// Selection criteria JSON passed to PHP runners.
+    selection: Option<String>,
 }
 
 /// What a worker tells the main thread.
@@ -646,6 +658,34 @@ fn mutation_index(args: &[String]) -> ExitCode {
 
 fn run() -> Result<u8, String> {
     let options = parse(std::env::args().skip(1))?;
+    if options.capabilities {
+        let capabilities = serde_json::json!({
+            "name": "cargo-crucible",
+            "version": env!("CARGO_PKG_VERSION"),
+            "sides": ["php", "js", "vitest"],
+            "selection": {
+                "sides": ["php", "js", "vitest"],
+                "tags": true,
+                "refs": true,
+                "groups": true,
+                "filter": true,
+                "changed": true,
+                "related": true
+            },
+            "formats": ["human", "agent", "json", "markdown", "junit", "sarif", "ndjson", "pdf"],
+            "views": ["auto", "map", "map-fullscreen", "plain", "console", "console-fullscreen"],
+            "outcomes": ["pass", "fail", "error", "skip", "risky", "cached"],
+            "checks": {"tools": ["command", "phpstan", "phpcpd"], "gate": true},
+            "frontmatter": true,
+            "memo": true,
+            "fixtures": true
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&capabilities).map_err(|e| e.to_string())?
+        );
+        return Ok(0);
+    }
     let started = Instant::now();
 
     let declared = Arc::new(if options.no_config {
@@ -911,6 +951,27 @@ fn run() -> Result<u8, String> {
         started.elapsed().as_nanos()
     ));
     fs::create_dir_all(&memo_dir).map_err(|e| format!("{}: {e}", memo_dir.display()))?;
+    let selection = if options.tags.is_empty()
+        && options.exclude_tags.is_empty()
+        && options.refs.is_empty()
+        && options.exclude_refs.is_empty()
+        && options.groups.is_empty()
+        && options.exclude_groups.is_empty()
+    {
+        None
+    } else {
+        Some(
+            serde_json::json!({
+                "tags": options.tags,
+                "exclude_tags": options.exclude_tags,
+                "refs": options.refs,
+                "exclude_refs": options.exclude_refs,
+                "groups": options.groups,
+                "exclude_groups": options.exclude_groups,
+            })
+            .to_string(),
+        )
+    };
     let asks = Asks {
         filter: options.filter.clone(),
         coverage: if options.coverage {
@@ -934,6 +995,7 @@ fn run() -> Result<u8, String> {
             .as_ref()
             .map(|_| Arc::new(browser::Browsers::new(&options.root))),
         memo: memo_dir.clone(),
+        selection,
     };
 
     // The event stream: the `--events` file, and each plugin fed it.
@@ -1470,6 +1532,7 @@ fn start(
                 gate: &gate,
                 browsers: asks.browsers.as_ref(),
                 memo: asks.memo.as_path(),
+                selection: asks.selection.as_deref(),
             };
             loop {
                 let Some(file) = queue
@@ -1567,6 +1630,8 @@ struct Worker<'a> {
     browsers: Option<&'a Arc<browser::Browsers>>,
     /// The run's shared memo folder.
     memo: &'a Path,
+    /// Selection criteria JSON.
+    selection: Option<&'a str>,
 }
 
 /// Runs one file and sends its events as they come, then how it ended.
@@ -1587,6 +1652,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         gate,
         browsers,
         memo,
+        selection,
     } = worker;
     let artifact = coverage.map(|dir| coverage::artifact(dir, &file));
     let observed = observe.map(|dir| coverage::artifact(dir, &file));
@@ -1597,6 +1663,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         coverage: artifact.as_deref(),
         observe: observed.as_deref(),
         memo: Some(memo),
+        selection: *selection,
         ini: driver,
     };
     let mut command = runner.command(php, root, *bootstrap, declarations, &asked, &file);
@@ -1934,6 +2001,13 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         no_config: false,
         only: Vec::new(),
         no_gate: false,
+        tags: Vec::new(),
+        exclude_tags: Vec::new(),
+        refs: Vec::new(),
+        exclude_refs: Vec::new(),
+        groups: Vec::new(),
+        exclude_groups: Vec::new(),
+        capabilities: false,
     };
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -2027,6 +2101,25 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 options.coverage = true;
             }
             "--observe-types" => options.observe = true,
+            "--tag" => options.tags.push(value("--tag")?),
+            "--exclude-tag" => options.exclude_tags.push(value("--exclude-tag")?),
+            "--group" => options.groups.push(value("--group")?),
+            "--exclude-group" => options.exclude_groups.push(value("--exclude-group")?),
+            "--ref" => {
+                let pair = value("--ref")?;
+                if !pair.contains('=') {
+                    return Err(format!("--ref takes KEY=VALUE\n{USAGE}"));
+                }
+                options.refs.push(pair);
+            }
+            "--exclude-ref" => {
+                let pair = value("--exclude-ref")?;
+                if !pair.contains('=') {
+                    return Err(format!("--exclude-ref takes KEY=VALUE\n{USAGE}"));
+                }
+                options.exclude_refs.push(pair);
+            }
+            "--capabilities" => options.capabilities = true,
             "--only" => {
                 let list = value("--only")?;
                 for side in list.split(',') {

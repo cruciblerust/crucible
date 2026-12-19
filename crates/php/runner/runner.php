@@ -74,7 +74,9 @@ try {
     }
     $rawExcludes = (string) getenv('CRUCIBLE_EXCLUDE_FILTERS');
     $excludes = $rawExcludes === '' ? [] : explode("\x1f", $rawExcludes);
-    $run = new Crucible2\Runner\Runner($events, getcwd(), $filter === '' && $excludes === [] ? null : new Crucible2\Runner\Filter($filter === '' ? '*' : $filter, $excludes), $coverage);
+    $rawSelection = (string) getenv('CRUCIBLE_SELECTION');
+    $selection = $rawSelection === '' ? null : json_decode($rawSelection, true, flags: JSON_THROW_ON_ERROR);
+    $run = new Crucible2\Runner\Runner($events, getcwd(), $filter === '' && $excludes === [] ? null : new Crucible2\Runner\Filter($filter === '' ? '*' : $filter, $excludes), $coverage, $selection);
 } catch (Throwable $e) {
     fwrite(STDERR, 'crucible runner: ' . $e->getMessage() . "\n");
     exit(2);

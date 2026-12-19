@@ -103,6 +103,12 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/Observe/Run.php",
     "src/Observe/Values.php",
     "src/PHPStan/AssertConditions.php",
+    "src/PHPStan/Collectors/CrucibleDataCollector.php",
+    "src/PHPStan/Collectors/MethodNotCoveredCollector.php",
+    "src/PHPStan/Coverage/CoverageSource.php",
+    "src/PHPStan/Coverage/ObservedTypes.php",
+    "src/PHPStan/Coverage/Path.php",
+    "src/PHPStan/Coverage/Status.php",
     "src/PHPStan/AssertMethodTypeSpecifyingExtension.php",
     "src/PHPStan/AssertStaticMethodTypeSpecifyingExtension.php",
     "src/PHPStan/ExpectationChainReturnTypeExtension.php",
@@ -110,6 +116,12 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/PHPStan/ExpectationSteps.php",
     "src/PHPStan/ExpectationSubjectTypeSpecifyingExtension.php",
     "src/PHPStan/ExpectFunctionReturnTypeExtension.php",
+    "src/PHPStan/Rules/CrucibleDataRule.php",
+    "src/PHPStan/Rules/MethodNotCoveredRule.php",
+    "src/PHPStan/Rules/ObservedIterableTypeRule.php",
+    "src/PHPStan/Rules/SensitiveParameterLoggedRule.php",
+    "src/PHPStan/Rules/SensitiveParameterVisitor.php",
+    "src/PHPStan/Rules/SensitiveValue.php",
     "src/PhpUnit/Assert.php",
     "src/PhpUnit/AssertionFailedError.php",
     "src/PhpUnit/ComparisonFailure.php",
@@ -178,6 +190,9 @@ impl Runner {
         if let Some(memo) = asked.memo {
             command.env("CRUCIBLE_MEMO_DIR", memo);
         }
+        if let Some(selection) = asked.selection {
+            command.env("CRUCIBLE_SELECTION", selection);
+        }
         command
     }
 }
@@ -231,6 +246,8 @@ pub struct Asked<'a> {
     pub observe: Option<&'a Path>,
     /// The run's shared memo folder (`memo()`/`fixture()`).
     pub memo: Option<&'a Path>,
+    /// Selection criteria JSON (`--tag`, `--ref`, `--group`).
+    pub selection: Option<&'a str>,
     /// PHP settings that load the coverage driver, after the declared ones.
     pub ini: &'a [(&'a str, &'a str)],
 }
