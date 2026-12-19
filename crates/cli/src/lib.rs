@@ -70,7 +70,9 @@ use serde_json::{Map, Value};
 
 const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [--parallel N] [--events FILE] \
                      [--filter PATTERN] [--exclude-filter PATTERN]... [--shard M/N] [--dirty] \
-                     [--changed[=REF]] [--related FILE]... [--coverage] [--observe-types] \
+                     [--changed[=REF]] [--related FILE]... [--coverage] [--min PERCENT] \
+                     [--coverage-clover FILE] [--coverage-openclover FILE] \
+                     [--coverage-cobertura FILE] [--coverage-crap4j FILE] [--observe-types] \
                      [--update-snapshots] [--phpstan-init] [--watch] [--run-test-id ID] \
                      [--test-id-filter-file FILE] [--test-files-file FILE] [--teamcity] [--testdox] \
                      [--testdox-text FILE] [--testdox-html FILE] [--testdox-summary FILE] \
@@ -96,6 +98,8 @@ struct Options {
     update_snapshots: bool,
     phpstan_init: bool,
     watch: bool,
+    coverage_min: Option<f64>,
+    coverage_outputs: BTreeMap<String, PathBuf>,
     test_files_file: Option<PathBuf>,
     run_ids: Vec<String>,
     /// The lib's readers the command line asks for (`readers`).
@@ -1054,10 +1058,30 @@ fn run() -> Result<u8, String> {
         let met = match coverage::Merged::read(&dir, &covered) {
             Ok(merged) => {
                 merged.write(&cache, &options.root)?;
-                cache::index(&cache)?;
                 merged
+                    .write_reports(&options.coverage_outputs, &options.root)
+                    .map_err(|e| e.to_string())?;
+                cache::index(&cache)?;
+                let mut met = merged
                     .report(&mut said, &options.root, &declared)
-                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
+                if let Some(min) = options.coverage_min {
+                    let (hit, all) = merged.totals();
+                    let total = if all == 0 {
+                        0.0
+                    } else {
+                        (hit as f64 * 10_000.0 / all as f64).floor() / 100.0
+                    };
+                    if total < min {
+                        met = false;
+                        writeln!(
+                            said,
+                            "  total          {total:>7.2}%  under --min {min:.2}%"
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
+                }
+                met
             }
             Err(why) => {
                 writeln!(said, "Coverage: {why}").map_err(|e| e.to_string())?;
@@ -1675,6 +1699,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         update_snapshots: false,
         phpstan_init: false,
         watch: false,
+        coverage_min: None,
+        coverage_outputs: BTreeMap::new(),
         test_files_file: None,
         run_ids: Vec::new(),
         readers: readers::Asked::default(),
@@ -1758,6 +1784,24 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             "--related" => options.related.push(PathBuf::from(value("--related")?)),
             "--coverage" => options.coverage = true,
+            "--min" => {
+                let value = value("--min")?
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|min| (0.0..=100.0).contains(min))
+                    .ok_or_else(|| format!("--min takes a percentage from 0 to 100\n{USAGE}"))?;
+                options.coverage_min = Some(value);
+                options.coverage = true;
+            }
+            flag @ ("--coverage-clover"
+            | "--coverage-openclover"
+            | "--coverage-crap4j"
+            | "--coverage-cobertura") => {
+                let path = PathBuf::from(value(flag)?);
+                let key = flag.trim_start_matches("--coverage-").to_owned();
+                options.coverage_outputs.insert(key, path);
+                options.coverage = true;
+            }
             "--observe-types" => options.observe = true,
             "--root" => options.root = PathBuf::from(value("--root")?),
             "--php" => options.php = value("--php")?,
@@ -1855,7 +1899,7 @@ mod tests {
             .filter_map(|rest| {
                 let name: String = rest
                     .chars()
-                    .take_while(|c| c.is_ascii_lowercase() || *c == '-')
+                    .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
                     .collect();
                 (!name.is_empty()).then_some(name)
             })

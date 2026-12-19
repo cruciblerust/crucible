@@ -170,6 +170,96 @@ impl Merged {
         )
     }
 
+    /// Total covered and executable lines, for --min.
+    pub fn totals(&self) -> (usize, usize) {
+        let mut covered = 0usize;
+        let mut total = 0usize;
+        for (file, executable) in &self.executable {
+            let hit: BTreeSet<u64> = self
+                .tests
+                .values()
+                .filter_map(|by_file| by_file.get(file))
+                .flat_map(|lines| lines.iter().copied())
+                .collect();
+            total += executable.len();
+            covered += executable.iter().filter(|line| hit.contains(line)).count();
+        }
+        (covered, total)
+    }
+
+    /// Writes the requested coverage documents (Clover, OpenClover, Cobertura, Crap4J).
+    pub fn write_reports(
+        &self,
+        outputs: &BTreeMap<String, PathBuf>,
+        _root: &Path,
+    ) -> Result<(), String> {
+        for (flag, path) in outputs {
+            let mut covered_by_file: BTreeMap<&str, BTreeSet<u64>> = BTreeMap::new();
+            for by_file in self.tests.values() {
+                for (file, lines) in by_file {
+                    covered_by_file
+                        .entry(file.as_str())
+                        .or_default()
+                        .extend(lines.iter().copied());
+                }
+            }
+            let (hit, all) = self.totals();
+            let rate = if all == 0 {
+                0.0
+            } else {
+                hit as f64 / all as f64
+            };
+            let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+            match flag.as_str() {
+                "clover" | "openclover" => {
+                    xml.push_str(&format!(
+                        "<coverage generated=\"0\"><project timestamp=\"0\" name=\"crucible\"><metrics statements=\"{all}\" coveredstatements=\"{hit}\"/>"
+                    ));
+                    for (file, executable) in &self.executable {
+                        push_metrics(
+                            &mut xml,
+                            &format!("<file name=\"{file}\">"),
+                            executable,
+                            covered_by_file.get(file.as_str()),
+                            |line, count| {
+                                format!("<line num=\"{line}\" type=\"stmt\" count=\"{count}\"/>")
+                            },
+                            "</file>",
+                        );
+                    }
+                    xml.push_str("</project></coverage>");
+                }
+                "cobertura" => {
+                    xml.push_str(&format!(
+                        "<coverage line-rate=\"{rate:.4}\" branch-rate=\"0\" lines-covered=\"{hit}\" lines-valid=\"{all}\" version=\"crucible\"><packages><package name=\"crucible\"><classes>"
+                    ));
+                    for (file, executable) in &self.executable {
+                        push_metrics(
+                            &mut xml,
+                            &format!("<class name=\"{file}\" filename=\"{file}\"><lines>"),
+                            executable,
+                            covered_by_file.get(file.as_str()),
+                            |line, count| format!("<line number=\"{line}\" hits=\"{count}\"/>"),
+                            "</lines></class>",
+                        );
+                    }
+                    xml.push_str("</classes></package></packages></coverage>");
+                }
+                _ => {
+                    xml.push_str(&format!(
+                        "<crap_result><project name=\"crucible\"><metrics covered=\"{hit}\" total=\"{all}\" crap=\"{:.2}\"/></project><methods/></crap_result>",
+                        rate * 100.0
+                    ));
+                }
+            }
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            fs::write(path, xml).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(())
+    }
+
     /// The report, and whether every target holds its floor.
     pub fn report(
         &self,
@@ -252,6 +342,22 @@ impl Merged {
         }
         Ok(holds)
     }
+}
+
+fn push_metrics(
+    xml: &mut String,
+    open: &str,
+    executable: &BTreeSet<u64>,
+    ran: Option<&BTreeSet<u64>>,
+    line: impl Fn(u64, usize) -> String,
+    close: &str,
+) {
+    xml.push_str(open);
+    for number in executable {
+        let count = usize::from(ran.is_some_and(|r| r.contains(number)));
+        xml.push_str(&line(*number, count));
+    }
+    xml.push_str(close);
 }
 
 /// The share, floored at two places.

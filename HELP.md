@@ -125,6 +125,11 @@ and "Exit codes").
 | `--changed[=REF]` | Run the test files that reach what differs from `REF` (`HEAD` by default), the working tree and untracked files with it |
 | `--related FILE` | Run the test files that reach `FILE`; repeatable |
 | `--coverage` | Record the lines each test runs with Xdebug or pcov, write the published coverage formats and judge the declared targets |
+| `--min PERCENT` | Fail the coverage step below this line-coverage percentage; implies `--coverage` |
+| `--coverage-clover FILE` | Write Clover XML; implies `--coverage` |
+| `--coverage-openclover FILE` | Write OpenClover XML; implies `--coverage` |
+| `--coverage-cobertura FILE` | Write Cobertura XML; implies `--coverage` |
+| `--coverage-crap4j FILE` | Write Crap4J XML; implies `--coverage` |
 | `--observe-types` | Hold the declared source's phpdocs to what the tests passed and got back |
 | `--teamcity` | Write TeamCity service messages on stdout |
 | `--testdox` | Write the testdox documentation on stdout |

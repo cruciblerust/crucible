@@ -198,6 +198,61 @@ final class Page
         return $this;
     }
 
+    /** The Inertia component named by the page's data-page attribute. */
+    public function assertInertiaComponent(string $component): self
+    {
+        $actual = $this->script("(() => { const el = document.querySelector('[data-page]'); if (!el) return null; try { return (JSON.parse(el.getAttribute('data-page')) || {}).component ?? null; } catch (e) { return null; } })()");
+        Assertions::$count++;
+        if ($actual !== $component) {
+            throw new AssertionFailed('Expected Inertia component ' . json_encode($component) . ', got ' . json_encode($actual) . '.');
+        }
+
+        return $this;
+    }
+
+    /** One Inertia prop, by dot path, equal to `$expected`. */
+    public function assertInertiaProp(string $path, mixed $expected): self
+    {
+        $keys = array_values(array_filter(explode('.', $path), static fn (string $k): bool => $k !== ''));
+        $access = 'data.props';
+        foreach ($keys as $key) {
+            $access .= '?.[' . json_encode($key) . ']';
+        }
+        $actual = $this->script("(() => { const el = document.querySelector('[data-page]'); if (!el) return null; let data; try { data = JSON.parse(el.getAttribute('data-page')); } catch (e) { return null; } const out = {$access}; return out === undefined ? null : out; })()");
+        Assertions::$count++;
+        if ($actual != $expected) {
+            throw new AssertionFailed('Expected Inertia prop ' . $path . ' to equal ' . json_encode($expected) . ', got ' . json_encode($actual) . '.');
+        }
+
+        return $this;
+    }
+
+    /** Clicks the element whose text contains `$text`, as Livewire's wireClick helper does. */
+    public function wireClick(string $text): self
+    {
+        $needle = json_encode($text);
+        $found = $this->script("(() => { const text = {$needle}; const els = Array.from(document.querySelectorAll('[wire\\:click], button, a')); const el = els.find((e) => (e.textContent || '').includes(text)); if (!el) return false; el.click(); return true; })()");
+        Assertions::$count++;
+        if ($found !== true) {
+            throw new AssertionFailed('Expected an element matching ' . json_encode($text) . ' to click.');
+        }
+
+        return $this;
+    }
+
+    /** The value bound to a Livewire `wire:model` field equals `$expected`. */
+    public function assertWireSet(string $name, mixed $expected): self
+    {
+        $wanted = json_encode($name);
+        $actual = $this->script("(() => { const want = {$wanted}; const els = Array.from(document.querySelectorAll('[wire\\:model], [wire\\:model\\.defer], [wire\\:model\\.live]')); const el = els.find((e) => e.getAttribute('wire:model') === want || e.getAttribute('wire:model.defer') === want || e.getAttribute('wire:model.live') === want); if (!el) return null; return el.type === 'checkbox' ? el.checked : el.value; })()");
+        Assertions::$count++;
+        if ($actual != $expected) {
+            throw new AssertionFailed('Expected wire:model ' . $name . ' to be ' . json_encode($expected) . ', got ' . json_encode($actual) . '.');
+        }
+
+        return $this;
+    }
+
     /** Whether anything matches now, with no wait. */
     private function present(string $target): bool
     {
