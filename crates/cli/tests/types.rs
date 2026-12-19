@@ -1,6 +1,7 @@
-//! PHPStan type tests (`*.types.php`): discovery and run integration. Real
-//! PHPStan is an oracle; without vendor/bin/phpstan the run reports the missing
-//! tool as the types suite's error.
+//! PHPStan type tests written in Crucible Markdown (`*.crucible.md` with a
+//! `types` fence): discovery and run integration. Real PHPStan is an oracle;
+//! without vendor/bin/phpstan the run reports the missing tool as the types
+//! suite's error.
 mod common;
 use common::{crucible, said, says};
 
@@ -13,8 +14,8 @@ fn type_tests_are_configured_discovered_and_report_missing_phpstan() {
     )
     .unwrap();
     std::fs::write(
-        root.join("tests/Types/Ids.types.php"),
-        "<?php\nassertType('int', 1);\n",
+        root.join("tests/Types/Ids.crucible.md"),
+        "# Types\n\n```types\nassertType('int', 1);\n```\n",
     )
     .unwrap();
     let output = crucible(&root, &[]);

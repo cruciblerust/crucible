@@ -1989,14 +1989,15 @@ files holding a `js`/`ts` fence (`crucible_js::markdown_has_script`), leaving PH
 out; PHP and JS workers run the same document's respective fences, snapshots share the
 `__snapshots__/<doc>.snap` store, and the file's own frontmatter joins the JS context merge.
 
-### D-094: PHPStan type tests
+### D-094: PHPStan type tests in Markdown documents
 
 Root `crucible.md` declares `typeTests` (a path, list, or object with `path`/`paths` and optional
-`phpstan` configuration). `crates/cli/src/types.rs` discovers `*.types.php` under those paths,
-reads each `assertType()`-family call and each `// crucible-type-error <identifier>` line as a
-test, runs the project's `vendor/bin/phpstan analyse --error-format=json` once through a wrapper
-including the project config and Crucible's extension, and folds the results into one `types` suite
-(`suite:start`, `test:start`/`test:finish`, `suite:finish`) after the PHP/JS workers. An assertion
-passes with no message on its line; an expected type error passes only when its identifier is
-reported there; unexpected errors and a file with no assertions are errored; missing PHPStan is an
-error result, never a silent pass.
+`phpstan` configuration) pointing at `.crucible.md` documents. A document participates when it
+holds a CommonMark `types` fence; its `types` fences compile to line-preserving PHP under
+`.crucible.cache/type-tests/`, and the PHP runner (which reads only `php` fences) ignores them.
+Inside a `types` fence, each `assertType()`-family call and each `// crucible-type-error <id>`
+line is a test; one PHPStan analysis over the compiled files decides them and maps report lines
+back to the Markdown document. Assertions pass with no message on their line; expected type errors
+pass only when that identifier is reported there; unexpected errors and a document with no
+assertions are errored; missing PHPStan is an error result. Results fold into the shared `types`
+suite after the PHP/JS workers.

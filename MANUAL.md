@@ -1090,14 +1090,26 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
   `crucible.dataUnreadable`, `crucible.coverageStale`). Parameters `crucibleCoverage.path` and
   `crucibleObservedTypes.path` default to `auto` (`.crucible.cache` when present; `null` turns a
   source off).
-- **PHPStan type tests**: declare `typeTests` in the root `crucible.md` as a path, a list of paths,
-  or `{"path": "tests/Types", "phpstan": "phpstan.neon"}`. Every `assertType()`,
-  `assertNativeType()`, `assertSuperType()` and `assertVariableCertainty()` call in a `*.types.php`
-  under those paths is one test, passing when PHPStan reports no error on that line; every line
-  carrying `// crucible-type-error <identifier>` is one test, passing only when PHPStan reports that
-  identifier there. Other PHPStan errors are errored entries, a file with no assertion tests
-  nothing, and missing PHPStan is an error. One analysis runs after the tests and folds into the
-  same events, report, counts and exit code as a `types` suite.
+- **PHPStan type tests in Markdown**: declare `typeTests` in the root `crucible.md` as a path, a
+  list of paths, or `{"path": "tests/Types", "phpstan": "phpstan.neon"}`. A `*.crucible.md` under
+  those paths participates through its `types` fences (other fences, including `php`, are
+  untouched); its code compiles to line-preserving PHP in the cache and PHPStan analyses it.
+  Every `assertType()`, `assertNativeType()`, `assertSuperType()` and
+  `assertVariableCertainty()` call inside a `types` fence is one test, passing when PHPStan reports
+  no error on that Markdown line; every line carrying `// crucible-type-error <identifier>` is one
+  test, passing only when PHPStan reports that identifier there. Other PHPStan errors are errored
+  entries, a document with no assertion tests nothing, and missing PHPStan is an error. One
+  analysis runs after the tests and folds into the same events, report, counts and exit code as a
+  `types` suite.
+
+  ````md
+  # Types
+
+  ```types
+  assertType('int', 1);
+  $sum = ids()[0] + 'x'; // crucible-type-error binaryOp.invalid
+  ```
+  ````
 - **Coverage outputs**: `--min PERCENT` judges the total line coverage; `--coverage-clover`,
   `--coverage-openclover`, `--coverage-cobertura` and `--coverage-crap4j` write their XML from
   the same merged coverage lines/map.

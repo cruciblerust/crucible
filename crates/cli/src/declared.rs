@@ -65,7 +65,7 @@ pub struct Declared {
     pub cache_directory: Option<String>,
     /// The default test paths when the command line names none.
     pub tests: Option<Vec<String>>,
-    /// PHPStan type-test files (`*.types.php`).
+    /// PHPStan type-test Markdown documents (`*.crucible.md` with `types` fences).
     pub type_tests: Option<TypeTests>,
     /// The Vitest run, by the binary it starts (none: the project's own).
     pub vitest: Option<Option<String>>,

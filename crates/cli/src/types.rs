@@ -1,6 +1,8 @@
-//! PHPStan type tests (`*.types.php`): every `assertType()`-family call and
-//! every line carrying `// crucible-type-error <identifier>` is a test. One
-//! PHPStan analysis over the declared paths decides them.
+//! PHPStan type tests written in Crucible Markdown (`*.crucible.md` with
+//! `types` fences): every `assertType()`-family call and every line carrying
+//! `// crucible-type-error <identifier>` inside a `types` fence is a test.
+//! The fences compile to line-preserving PHP under the cache and one PHPStan
+//! analysis decides them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -35,8 +37,8 @@ pub fn run(
     root: &Path,
     config: &TypeTests,
 ) -> (Vec<TypeResult>, usize) {
-    let mut files = Vec::new();
-    if let Err(why) = collect(root, &config.paths, &mut files) {
+    let mut docs = Vec::new();
+    if let Err(why) = collect(root, &config.paths, &mut docs) {
         return (
             vec![TypeResult {
                 id: "types::files".to_owned(),
@@ -46,46 +48,77 @@ pub fn run(
             0,
         );
     }
-    files.sort();
-    files.dedup();
-    let count = files.len();
+    docs.sort();
+    docs.dedup();
+    let compiled_root = root.join(".crucible.cache/type-tests");
+    let _ = fs::remove_dir_all(&compiled_root);
+    let mut compiled_to_doc: BTreeMap<String, String> = BTreeMap::new();
+    let mut compiled_args: Vec<String> = Vec::new();
     let mut expected = Vec::new();
     let mut file_results = Vec::new();
-    for file in &files {
-        let text = fs::read_to_string(root.join(file)).unwrap_or_default();
-        let before = expected.len();
-        for (index, raw) in text.lines().enumerate() {
-            let line = index as u64 + 1;
-            let comment = raw.find("//").map(|at| &raw[at + 2..]);
-            if let Some(comment) = comment
-                && let Some(id) = type_error_identifier(comment)
-            {
-                expected.push(Expected {
-                    file: file.clone(),
-                    line,
-                    kind: ExpectedKind::TypeError(id),
-                });
-                continue;
-            }
-            let trimmed = raw.trim_start();
-            if trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("/*") {
-                continue;
-            }
-            if let Some(name) = assertion_name(raw) {
-                expected.push(Expected {
-                    file: file.clone(),
-                    line,
-                    kind: ExpectedKind::Assertion(name),
-                });
-            }
-        }
-        if expected.len() == before {
+    let mut type_files = 0usize;
+    for doc in &docs {
+        let text = fs::read_to_string(root.join(doc)).unwrap_or_default();
+        let Some((php_code, entries)) = compile_doc(&text) else {
+            continue;
+        };
+        type_files += 1;
+        if entries.is_empty() {
             file_results.push(TypeResult {
-                id: format!("{file}::no type assertions"),
+                id: format!("{doc}::no type assertions"),
                 outcome: "error",
-                message: "a type test file with no assertion tests nothing".to_owned(),
+                message: "a type test document with no assertion tests nothing".to_owned(),
             });
         }
+        for (line, kind) in entries {
+            expected.push(Expected {
+                file: doc.clone(),
+                line,
+                kind,
+            });
+        }
+        let compiled_rel = format!(
+            ".crucible.cache/type-tests/{}.php",
+            crate::cache::sha256::hex(doc.as_bytes())
+        );
+        let compiled_path = root.join(&compiled_rel);
+        if let Some(parent) = compiled_path.parent()
+            && fs::create_dir_all(parent).is_err()
+        {
+            return (
+                vec![TypeResult {
+                    id: "types::files".to_owned(),
+                    outcome: "error",
+                    message: format!("cannot create {}", parent.display()),
+                }],
+                0,
+            );
+        }
+        if let Err(error) = fs::write(&compiled_path, php_code) {
+            return (
+                vec![TypeResult {
+                    id: format!("{doc}::compile error"),
+                    outcome: "error",
+                    message: format!("{}: {error}", compiled_path.display()),
+                }],
+                0,
+            );
+        }
+        compiled_to_doc.insert(compiled_rel.clone(), doc.clone());
+        compiled_args.push(compiled_path.display().to_string());
+    }
+    if type_files == 0 {
+        return (
+            vec![TypeResult {
+                id: "types::files".to_owned(),
+                outcome: "error",
+                message: format!(
+                    "no *.crucible.md document with a `types` fence under {}",
+                    config.paths.join(", ")
+                ),
+            }],
+            0,
+        );
     }
 
     let binary = root.join("vendor/bin/phpstan");
@@ -96,7 +129,7 @@ pub fn run(
                 outcome: "error",
                 message: format!("PHPStan is not installed at {}", binary.display()),
             }],
-            count,
+            type_files,
         );
     }
     let wrapper = root.join(".crucible.cache/phpstan-types.neon");
@@ -125,7 +158,7 @@ pub fn run(
                 outcome: "error",
                 message: format!("{}: {error}", wrapper.display()),
             }],
-            count,
+            type_files,
         );
     }
     let output = Command::new(php)
@@ -141,7 +174,7 @@ pub fn run(
             "--autoload-file={}",
             runner.dir().join("phpstan/autoload.php").display()
         ))
-        .args(&config.paths)
+        .args(&compiled_args)
         .current_dir(root)
         .stdin(Stdio::null())
         .output();
@@ -154,7 +187,7 @@ pub fn run(
                     outcome: "error",
                     message: format!("{php} did not start PHPStan: {error}"),
                 }],
-                count,
+                type_files,
             );
         }
     };
@@ -168,7 +201,7 @@ pub fn run(
                     String::from_utf8_lossy(&output.stderr).trim_end()
                 ),
             }],
-            count,
+            type_files,
         );
     };
 
@@ -180,6 +213,7 @@ pub fn run(
             .strip_prefix(&format!("{root_norm}/"))
             .unwrap_or(&normalized)
             .to_owned();
+        let doc = compiled_to_doc.get(&relative).cloned().unwrap_or(relative);
         for message in entry["messages"].as_array().into_iter().flatten() {
             let line = message["line"].as_u64().unwrap_or(0);
             let text = message["message"].as_str().unwrap_or_default().to_owned();
@@ -188,7 +222,7 @@ pub fn run(
                 .unwrap_or_default()
                 .to_owned();
             findings
-                .entry(relative.clone())
+                .entry(doc.clone())
                 .or_default()
                 .entry(line)
                 .or_default()
@@ -196,10 +230,17 @@ pub fn run(
         }
     }
     let mut results = file_results;
-    for file in &files {
-        let file_findings = findings.get(file);
+    let mut docs_with_expected: BTreeSet<String> = BTreeSet::new();
+    for item in &expected {
+        docs_with_expected.insert(item.file.clone());
+    }
+    for doc in &docs {
+        if !docs_with_expected.contains(doc) && !findings.contains_key(doc) {
+            continue;
+        }
+        let file_findings = findings.get(doc);
         let mut handled_lines: BTreeSet<u64> = BTreeSet::new();
-        for item in expected.iter().filter(|item| &item.file == file) {
+        for item in expected.iter().filter(|item| &item.file == doc) {
             handled_lines.insert(item.line);
             let at_line = file_findings
                 .and_then(|map| map.get(&item.line))
@@ -207,26 +248,15 @@ pub fn run(
                 .unwrap_or(&[]);
             let (id, outcome, message) = match &item.kind {
                 ExpectedKind::Assertion(name) => {
-                    let id = format!("{file}::{name} line {}", item.line);
+                    let id = format!("{doc}::{name} line {}", item.line);
                     if at_line.is_empty() {
                         (id, "pass", String::new())
                     } else {
-                        let detail = at_line
-                            .iter()
-                            .map(|(identifier, text)| {
-                                if identifier.is_empty() {
-                                    text.clone()
-                                } else {
-                                    format!("{text} [{identifier}]")
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join("; ");
-                        (id, "fail", detail)
+                        (id, "fail", format_findings(at_line))
                     }
                 }
                 ExpectedKind::TypeError(wanted) => {
-                    let id = format!("{file}::type-error {wanted} line {}", item.line);
+                    let id = format!("{doc}::type-error {wanted} line {}", item.line);
                     if at_line.iter().any(|(identifier, _)| identifier == wanted) {
                         (id, "pass", String::new())
                     } else {
@@ -261,21 +291,10 @@ pub fn run(
                 if handled_lines.contains(line) {
                     continue;
                 }
-                let detail = at_line
-                    .iter()
-                    .map(|(identifier, text)| {
-                        if identifier.is_empty() {
-                            text.clone()
-                        } else {
-                            format!("{text} [{identifier}]")
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ");
                 results.push(TypeResult {
-                    id: format!("{file}::unexpected error line {line}"),
+                    id: format!("{doc}::unexpected error line {line}"),
                     outcome: "error",
-                    message: detail,
+                    message: format_findings(at_line),
                 });
             }
         }
@@ -294,7 +313,21 @@ pub fn run(
             message: text,
         });
     }
-    (results, count)
+    (results, type_files)
+}
+
+fn format_findings(findings: &[(String, String)]) -> String {
+    findings
+        .iter()
+        .map(|(identifier, text)| {
+            if identifier.is_empty() {
+                text.clone()
+            } else {
+                format!("{text} [{identifier}]")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn collect(root: &Path, paths: &[String], found: &mut Vec<String>) -> Result<(), String> {
@@ -310,7 +343,7 @@ fn collect(root: &Path, paths: &[String], found: &mut Vec<String>) -> Result<(),
                     continue;
                 }
                 walk(root, &path, found);
-            } else if name.ends_with(".types.php") {
+            } else if name.ends_with(".crucible.md") {
                 found.push(slashed_relative(root, &path));
             }
         }
@@ -322,7 +355,9 @@ fn collect(root: &Path, paths: &[String], found: &mut Vec<String>) -> Result<(),
             root.join(configured)
         };
         if path.is_file() {
-            found.push(slashed_relative(root, &path));
+            if configured.ends_with(".crucible.md") {
+                found.push(slashed_relative(root, &path));
+            }
         } else if path.is_dir() {
             walk(root, &path, found);
         } else {
@@ -337,6 +372,56 @@ fn slashed_relative(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+/// Compile a document's `types` fences to line-preserving PHP and collect the
+/// assertions and expected type-error lines inside them. None when the
+/// document has no `types` fence.
+fn compile_doc(markdown: &str) -> Option<(String, Vec<(u64, ExpectedKind)>)> {
+    let normalized = markdown.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.lines().collect();
+    let all = crucible_rules::frontmatter::fences(markdown);
+    let types: Vec<_> = all
+        .iter()
+        .filter(|fence| fence.language == "types")
+        .collect();
+    if types.is_empty() {
+        return None;
+    }
+    let mut out: Vec<String> = vec![String::new(); lines.len()];
+    let mut entries = Vec::new();
+    for fence in types {
+        for index in fence.start..fence.end.min(lines.len()) {
+            let line = lines[index];
+            let strip = fence
+                .indent
+                .min(line.len() - line.trim_start_matches(' ').len());
+            let code = &line[strip..];
+            out[index] = code.to_owned();
+            let trimmed = code.trim_start();
+            if trimmed.starts_with("//")
+                || trimmed.starts_with('*')
+                || trimmed.starts_with("/*")
+                || code.trim().is_empty()
+            {
+                continue;
+            }
+            if let Some(comment) = code.find("//").map(|at| &code[at + 2..])
+                && let Some(id) = type_error_identifier(comment)
+            {
+                entries.push((index as u64 + 1, ExpectedKind::TypeError(id)));
+                continue;
+            }
+            if let Some(name) = assertion_name(code) {
+                entries.push((index as u64 + 1, ExpectedKind::Assertion(name)));
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out[0] = "<?php".to_owned();
+    Some((out.join("\n"), entries))
 }
 
 fn assertion_name(line: &str) -> Option<String> {
@@ -364,4 +449,23 @@ fn type_error_identifier(comment: &str) -> Option<String> {
         .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
         .collect();
     (!ident.is_empty()).then_some(ident)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_fences_compile_with_markdown_line_numbers() {
+        let markdown = "# Types\n\n```types\nassertType('int', 1);\n$x = 1; // crucible-type-error foo.bar\n```\n\n```js\nnotTypes();\n```\n";
+        let (php, entries) = compile_doc(markdown).expect("types fence");
+        assert!(php.starts_with("<?php\n\n\nassertType('int', 1);\n"));
+        assert!(php.contains("$x = 1; // crucible-type-error foo.bar"));
+        assert_eq!(2, entries.len());
+        assert_eq!(4, entries[0].0);
+        assert!(matches!(entries[0].1, ExpectedKind::Assertion(_)));
+        assert_eq!(5, entries[1].0);
+        assert!(matches!(&entries[1].1, ExpectedKind::TypeError(id) if id == "foo.bar"));
+        assert!(compile_doc("# No types\n\n```php\nit('x', fn () => null);\n```\n").is_none());
+    }
 }

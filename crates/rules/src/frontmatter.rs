@@ -364,6 +364,87 @@ pub fn meta_env(context: &Map<String, Value>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// One CommonMark code fence in a Markdown document.
+pub struct Fence {
+    /// The first word of the info string, lowercased.
+    pub language: String,
+    /// Spaces of opening indent, removed from code lines by the compiler.
+    pub indent: usize,
+    /// First and one-past-last code line index (0-based lines).
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Every CommonMark code fence in `markdown`, in document order: backticks or
+/// tildes, three or more, up to three spaces of indent; a backtick fence's
+/// info string holds no backtick; a closing fence uses the same character at
+/// least as long. An unclosed fence runs to the end of the document.
+pub fn fences(markdown: &str) -> Vec<Fence> {
+    let normalized = markdown.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.lines().collect();
+    let mut found = Vec::new();
+    let mut state: Option<(char, usize, usize, String, usize)> = None;
+    for (index, line) in lines.iter().enumerate() {
+        if let Some((ch, len, indent, language, start)) = state.take() {
+            if closes_fence(line, ch, len) {
+                found.push(Fence {
+                    language,
+                    indent,
+                    start,
+                    end: index,
+                });
+            } else {
+                state = Some((ch, len, indent, language, start));
+            }
+            continue;
+        }
+        let trimmed = line.trim_start_matches(' ');
+        let indent = line.len() - trimmed.len();
+        if indent > 3 {
+            continue;
+        }
+        let Some(ch) = trimmed.chars().next() else {
+            continue;
+        };
+        if ch != '`' && ch != '~' {
+            continue;
+        }
+        let len = trimmed.chars().take_while(|c| *c == ch).count();
+        if len < 3 {
+            continue;
+        }
+        let info = &trimmed[len..];
+        if ch == '`' && info.contains('`') {
+            continue;
+        }
+        let language = info
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        state = Some((ch, len, indent, language, index + 1));
+    }
+    if let Some((_, _, indent, language, start)) = state {
+        found.push(Fence {
+            language,
+            indent,
+            start,
+            end: lines.len(),
+        });
+    }
+    found
+}
+
+fn closes_fence(line: &str, ch: char, len: usize) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    let indent = line.len() - trimmed.len();
+    if indent > 3 {
+        return false;
+    }
+    let run = trimmed.chars().take_while(|c| *c == ch).count();
+    run >= len && trimmed[run..].trim().is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
