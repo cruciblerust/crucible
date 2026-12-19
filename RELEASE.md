@@ -18,9 +18,16 @@ Added:
   mutually exclusive.
 - The JavaScript side joins the PHP files in one run, event stream, report, exit code, `--filter`,
   `--changed`/`--related` (Oxc import graph), history and `--coverage` (V8 precise coverage per
-  test turned into the same lines/map artifacts and hashes as PHP). Workers adapt in number up to
-  `--jobs`, start with a V8 compile cache under the run's cache directory, and a worker that dies
-  reports its file broken while a fresh worker continues.
+  test turned into the same lines/map artifacts and hashes as PHP). PHP and JavaScript workers
+  run together, sharing `--jobs` in proportion to each side's files. Workers adapt in number up
+  to `--jobs`, start with a V8 compile cache under the run's cache directory, and a worker that
+  dies reports its file broken while a fresh worker continues. Measured on 120 Vue SFC files (240
+  tests): built-in runner 1.24 s at `--jobs 1`, 0.99 s at 2, 1.02 s at 4, 1.22 s at 8; the same
+  through vc-test as a worker 1.96 s, 1.64 s, 1.58 s, 1.74 s.
+- The built-in JavaScript API now includes `vi.fn`/`vi.spyOn` (and `toHaveBeenCalled*`/
+  `toHaveReturned*`), fake timers (`vi.useFakeTimers`, advance/run, `vi.setSystemTime`),
+  `expect.extend`, `expect.poll`, and file or inline snapshots. `vi.mock` module mocking remains
+  outside the built-in runner: use the `vitest` declaration or a named worker.
 - **One terminal UI for every side** (D-082): the Rust side's terminal screen, presenters, live
   map and final report move to `crucible-ui` and are drawn by the PHP and JavaScript side too.
   `--view auto` and `map` draw the inline map (one cell per test, current test, elapsed/remaining
@@ -35,8 +42,11 @@ Changed:
   `JavaScript` or `PHP`), the tests step and the summary include the JavaScript files.
 - The PHP coverage driver is only looked up when PHP files run; the JavaScript side uses V8
   coverage.
-- README, MANUAL.md, HELP.md, DESIGN.md and the site document the JavaScript side and the shared
-  live views. The workspace is eight crates over one lib.
+- README, MANUAL.md, HELP.md, DESIGN.md and the site document the JavaScript side, its runner
+  API, concurrency and the shared live views. The workspace is eight crates over one lib.
+- Cross-repo conformance: vapor-chamber's CI job `crucible-worker` builds `cargo-crucible` and
+  runs its vc-test worker through a fixture with `--coverage` and `--related`; Crucible's tests
+  cover both runner choices and concurrent PHP/JavaScript workers.
 
 ## v1.1.0 — 2026-12-18
 

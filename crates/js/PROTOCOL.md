@@ -81,6 +81,13 @@ stdout: a test's own prints belong in its `test:output`.
   the worker's exit status and stderr; a fresh worker runs the files left.
 - A file is done when its done line comes, so a file must not read stdin.
 
+Conformance in both repositories: Crucible's `crates/cli/tests/js.rs` and
+`crates/js/tests/runner.rs` cover the built-in runner and an external worker;
+vapor-chamber's `tests/vc-test-crucible-worker.test.ts` covers vc-test's side,
+and its CI job `crucible-worker` runs
+`scripts/vc-test/crucible-conformance.mjs` against the built `cargo-crucible`
+binary with `--coverage` and `--related`.
+
 ## A file's isolation
 
 Each file is evaluated in a module graph of its own: a project module a file

@@ -123,6 +123,70 @@ fn every_outcome_of_the_rules_comes_from_a_node_test_file() {
 }
 
 #[test]
+fn the_vi_api_and_custom_matchers_work() {
+    let output = run(
+        "compat",
+        &fixture("fixture-node"),
+        "tests/compat.test.mjs",
+        None,
+    );
+    let frames = frames(&output);
+    let got = outcomes(&frames);
+    assert!(
+        got.values().all(|outcome| outcome == "pass"),
+        "outcomes: {got:?}\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn a_file_snapshot_is_written_once_then_matched() {
+    let base = scratch("snapshot");
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(
+        root.join("tests/snap.test.mjs"),
+        "import { expect, it } from 'vitest';\nit('stores', () => { expect({ a: 1 }).toMatchSnapshot(); });\n",
+    )
+    .unwrap();
+    let runner = Runner::install(&base.join("runner")).unwrap();
+    let first = runner
+        .command("node", &root, "tests/snap.test.mjs", None)
+        .output()
+        .unwrap();
+    assert_eq!(
+        outcomes(&frames(&first)).into_values().collect::<Vec<_>>(),
+        ["pass"]
+    );
+    let snapshot = root.join("tests/__snapshots__/snap.test.mjs.snap");
+    let text = std::fs::read_to_string(&snapshot).unwrap();
+    assert!(text.contains("exports[\"stores 1\"]"), "{text}");
+    let second = runner
+        .command("node", &root, "tests/snap.test.mjs", None)
+        .output()
+        .unwrap();
+    assert_eq!(
+        outcomes(&frames(&second)).into_values().collect::<Vec<_>>(),
+        ["pass"]
+    );
+    std::fs::write(
+        &snapshot,
+        "// Crucible Snapshot v1\n\nexports[\"stores 1\"] = \"{ b: 2 }\";\n",
+    )
+    .unwrap();
+    let third = runner
+        .command("node", &root, "tests/snap.test.mjs", None)
+        .output()
+        .unwrap();
+    assert_eq!(
+        outcomes(&frames(&third)).into_values().collect::<Vec<_>>(),
+        ["fail"]
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn typescript_runs_with_no_vite_its_types_stripped_by_node() {
     let output = run(
         "typed",

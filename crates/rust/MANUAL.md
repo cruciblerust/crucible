@@ -980,6 +980,10 @@ side:
   (`--view NAME`) are processes. The Rust side reads them from Cargo metadata, the PHP side from
   the root `crucible.md`'s `plugins`. The built-in live views (`auto`, `map`, `map-fullscreen`,
   `plain`, `console`, `console-fullscreen`) are the shared terminal UI's, not plugins.
+- **Selection and coverage.** `--related` uses the same Vitest-tier decision and Oxc import
+  graph whether the JavaScript side runs on Crucible's runner or a named worker; `--coverage`
+  turns both runners' V8 data into the same `coverage-lines.json`/`coverage-map.json` artifacts
+  as PHP. vapor-chamber's vc-test conformance job exercises both with the real binary.
 - **The terminal UI.** `crucible-ui` draws the live map and the report left after it for every
   side (D-082).
 
@@ -1078,6 +1082,13 @@ Not yet:
 - the Laravel for Rust adapter;
 - test-level impact selection on the Rust side (a change selects packages; the selectors of
   section 4 select tests); the PHP side selects test files by its class graph (section 9);
+- the built-in JavaScript runner's Vitest API is `describe`, `test`/`it`, hooks,
+  `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` and
+  fake timers (`vi.useFakeTimers` with advance/run and `vi.setSystemTime`), `expect.extend`,
+  `expect.poll`, and file/inline snapshots (`toMatchSnapshot`, `toMatchInlineSnapshot`); it has
+  no module mocking (`vi.mock`/`vi.hoisted`), snapshot update mode or full Vitest snapshot
+  formatting yet. A project needing them declares `vitest` (D-070) or names a worker such as
+  vc-test (D-081);
 - a custom harness or a `#[crucible::test]` dialect.
 
 Those are decisions, not accidental omissions. The package-level selection is honest until a

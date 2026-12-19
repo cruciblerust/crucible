@@ -149,8 +149,14 @@ PHP tests (D-081).
 Crucible's runner answers `import { describe, it, expect } from 'vitest'` with its own API: no
 Vitest is installed or started. TypeScript and TSX run with Node's type stripping, and when the
 project has its own Vite, files load through it, so Vue single-file components, aliases and
-plugins work as in the project's build. `--filter`, `--changed`, `--related` (by an Oxc import
-graph) and `--coverage` (V8 precise coverage per test, in the same artifacts as PHP) reach it.
+plugins work as in the project's build. It covers `describe`, `test`/`it`, hooks,
+`only`/`skip`/`todo`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` (with the mock matchers
+`toHaveBeenCalled*` and `toHaveReturned*`), fake timers (`vi.useFakeTimers`, advance/run,
+`vi.setSystemTime`), `expect.extend`, `expect.poll`, and file or inline snapshots
+(`toMatchSnapshot`, `toMatchInlineSnapshot`). Module mocking (`vi.mock`) is not built in;
+projects needing it use the `vitest` declaration (D-070) or a named worker. `--filter`,
+`--changed`, `--related` (by an Oxc import graph) and `--coverage` (V8 precise coverage per
+test, in the same artifacts as PHP) reach it.
 
 ```sh
 cargo-crucible --filter 'adds' --coverage
@@ -173,8 +179,10 @@ On the JavaScript side:
 
 - **Vitest-style tests** — `describe`, `it`, `test`, `expect`, hooks and `it.each`; files named
   `*.test.*` or `*.spec.*`.
-- **Warm workers** — files run one after another on adaptive `node` workers, each file in its own
-  module graph, with a V8 compile cache under the run's cache directory.
+- **Warm workers** — files run one after another on adaptive `node` workers (measured on 120 Vue
+  SFC files: 1.24 s at `--jobs 1`, 0.99 s at `--jobs 2`, 1.02 s at `--jobs 4`, 1.22 s at
+  `--jobs 8`), each file in its own module graph, with a V8 compile cache under the run's cache
+  directory. PHP and JavaScript files run together, sharing the `--jobs` budget.
 - **A named worker** — `js.runner` starts a script that speaks `crates/js/PROTOCOL.md`; vc-test
   is one.
 - **V8 coverage** — per-test precise coverage becomes the same lines/map artifacts PHP writes.

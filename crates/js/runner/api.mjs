@@ -5,15 +5,77 @@
 // The tree lives on globalThis, under a registered symbol: the runner imports
 // this file through Node, and a test file loaded through Vite gets a module
 // instance of its own; both reach the one tree.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { inspect } from 'node:util';
 import { equals } from './equals.mjs';
+import { realNow, sleepReal, vi } from './vi.mjs';
+
+export { vi };
 
 const KEY = Symbol.for('crucible.js.state');
 /** @type {{ root: Suite, current: Suite, assertions: number, only: boolean }} */
 const state = (globalThis[KEY] ??= (() => {
   const root = newSuite('', null, 'run');
-  return { root, current: root, assertions: 0, only: false };
+  return {
+    root,
+    current: root,
+    assertions: 0,
+    only: false,
+    customMatchers: new Map(),
+    currentTest: '',
+    snapshotCounters: new Map(),
+    snapshots: null,
+  };
 })());
+
+const snapshotPath = (file) => join(dirname(file), '__snapshots__', `${basename(file)}.snap`);
+
+function loadSnapshots(file) {
+  const path = snapshotPath(file);
+  const entries = new Map();
+  if (existsSync(path)) {
+    for (const line of readFileSync(path, 'utf8').split('\n')) {
+      const match = /^exports\[("(?:\\.|[^"\\])*")\] = ("(?:\\.|[^"\\])*");$/.exec(line);
+      if (match) entries.set(JSON.parse(match[1]), JSON.parse(match[2]));
+    }
+  }
+  return { path, entries, dirty: false };
+}
+
+/** Starts a test file's snapshot store (`tests/__snapshots__/<file>.snap`). */
+export function _beginFile(file) {
+  state.currentTest = '';
+  state.snapshotCounters = new Map();
+  state.snapshots = loadSnapshots(file);
+}
+
+/** Writes the file's snapshot store when a new snapshot was recorded. */
+export function _endFile() {
+  const snap = state.snapshots;
+  if (!snap?.dirty || snap.path === null) return;
+  mkdirSync(dirname(snap.path), { recursive: true });
+  const lines = ['// Crucible Snapshot v1', ''];
+  for (const [key, value] of snap.entries) lines.push(`exports[${JSON.stringify(key)}] = ${JSON.stringify(value)};`);
+  writeFileSync(snap.path, `${lines.join('\n')}\n`);
+  snap.dirty = false;
+}
+
+function snapshotKey() {
+  const name = state.currentTest || 'default';
+  const n = (state.snapshotCounters.get(name) ?? 0) + 1;
+  state.snapshotCounters.set(name, n);
+  return `${name} ${n}`;
+}
+
+function snapshotValue(value) {
+  return inspect(value, { depth: null, breakLength: Infinity, sorted: true, compact: true });
+}
+
+function snapshotStore() {
+  state.snapshots ??= { path: null, entries: new Map(), dirty: false };
+  return state.snapshots;
+}
 
 /**
  * @typedef {{ kind: 'suite', name: string, parent: Suite | null, mode: Mode, items: Array<Suite | Test>,
@@ -40,6 +102,11 @@ export function _reset() {
   state.current = state.root;
   state.assertions = 0;
   state.only = false;
+  state.customMatchers.clear();
+  state.currentTest = '';
+  state.snapshotCounters.clear();
+  state.snapshots = null;
+  vi._reset();
 }
 
 function declareSuite(mode) {
@@ -144,7 +211,7 @@ function matchers(actual, negated) {
     state.assertions++;
     if (pass === negated) throw new AssertionFailed(negated ? `expected not: ${message}` : `expected: ${message}`);
   };
-  return {
+  const out = {
     toBe: (e) => claim(Object.is(actual, e), `${show(actual)} to be ${show(e)}`),
     toEqual: (e) => claim(equals(actual, e), `${show(actual)} to equal ${show(e)}`),
     toStrictEqual: (e) => claim(equals(actual, e, true), `${show(actual)} to strictly equal ${show(e)}`),
@@ -171,6 +238,65 @@ function matchers(actual, negated) {
       return claim(got.found && equals(got.value, value[0]), `${show(actual)} to have property ${show(path)} equal to ${show(value[0])}`);
     },
     toMatch: (re) => claim(typeof re === 'string' ? String(actual).includes(re) : re.test(String(actual)), `${show(actual)} to match ${show(re)}`),
+    toHaveBeenCalled: () => claim(actual?._isMockFunction === true && actual.mock.calls.length > 0, `${show(actual)} to have been called`),
+    toHaveBeenCalledOnce: () => claim(actual?._isMockFunction === true && actual.mock.calls.length === 1, `${show(actual)} to have been called once, it was called ${actual?.mock?.calls?.length ?? 0} times`),
+    toHaveBeenCalledTimes: (n) => claim(actual?._isMockFunction === true && actual.mock.calls.length === n, `${show(actual)} to have been called ${show(n)} times, it was called ${actual?.mock?.calls?.length ?? 0} times`),
+    toHaveBeenCalledWith: (...expected) => claim(actual?._isMockFunction === true && actual.mock.calls.some((call) => equals(call, expected)), `${show(actual)} to have been called with ${show(expected)}, calls were ${show(actual?.mock?.calls ?? [])}`),
+    toHaveBeenLastCalledWith: (...expected) => {
+      const calls = actual?.mock?.calls ?? [];
+      const last = calls[calls.length - 1];
+      return claim(calls.length > 0 && equals(last, expected), `${show(actual)} to have been last called with ${show(expected)}, last call was ${show(last)}`);
+    },
+    toHaveReturned: () => claim(actual?._isMockFunction === true && actual.mock.results.some((result) => result.type === 'return'), `${show(actual)} to have returned`),
+    toHaveReturnedWith: (expected) => claim(actual?._isMockFunction === true && actual.mock.results.some((result) => result.type === 'return' && equals(result.value, expected)), `${show(actual)} to have returned with ${show(expected)}`),
+    toMatchSnapshot: (propertyMatchers) => {
+      const key = snapshotKey();
+      const store = snapshotStore();
+      const serialized = snapshotValue(actual);
+      const existing = store.entries.get(key);
+      if (existing === undefined) {
+        store.entries.set(key, serialized);
+        store.dirty = true;
+        claim(propertyMatchers === undefined || matchesObject(actual, propertyMatchers), `${show(actual)} to match snapshot properties ${show(propertyMatchers)}`);
+        return;
+      }
+      const properties = propertyMatchers === undefined || matchesObject(actual, propertyMatchers);
+      claim(properties && existing === serialized, `${show(actual)} to match snapshot ${JSON.stringify(key)}\n  snapshot: ${existing}\n  received: ${serialized}`);
+    },
+    toMatchInlineSnapshot: (expected) => {
+      const serialized = snapshotValue(actual);
+      if (expected === undefined) {
+        claim(false, `inline snapshot needs an expected value; received ${serialized}`);
+        return;
+      }
+      claim(String(expected).trim() === serialized.trim(), `${serialized} to match inline snapshot ${show(expected)}`);
+    },
+    toThrowErrorMatchingSnapshot: () => {
+      let thrown;
+      let threw = false;
+      try {
+        if (typeof actual === 'function') actual();
+        else throw actual;
+      } catch (e) {
+        threw = true;
+        thrown = e;
+      }
+      const key = snapshotKey();
+      const store = snapshotStore();
+      const text = thrown instanceof Error ? thrown.message : String(thrown);
+      const existing = store.entries.get(key);
+      if (!threw) {
+        claim(false, 'a throw, nothing was thrown');
+        return;
+      }
+      if (existing === undefined) {
+        store.entries.set(key, text);
+        store.dirty = true;
+        claim(true, `a throw matching snapshot ${JSON.stringify(key)}`);
+        return;
+      }
+      claim(existing === text, `a thrown error matching snapshot ${JSON.stringify(key)}\n  snapshot: ${existing}\n  received: ${text}`);
+    },
     toThrow: (expected) => {
       if (typeof actual !== 'function') throw new TypeError('toThrow expects a function');
       let thrown;
@@ -184,6 +310,29 @@ function matchers(actual, negated) {
       return claim(threw && thrownMatches(thrown, expected), `a throw${expected === undefined ? '' : ` matching ${show(expected)}`}, ${threw ? `got ${show(thrown)}` : 'nothing was thrown'}`);
     },
   };
+  for (const [name, definition] of state.customMatchers) {
+    out[name] = (...args) => {
+      const context = {
+        isNot: negated,
+        equals,
+        utils: { stringify: show, printReceived: show, printExpected: show, matcherHint: (hint) => hint },
+      };
+      const finish = (result) => {
+        if (!result || typeof result !== 'object' || typeof result.pass !== 'boolean') {
+          throw new TypeError(`custom matcher "${name}" must return { pass, message }`);
+        }
+        state.assertions++;
+        if (result.pass === negated) {
+          const detail = typeof result.message === 'function' ? result.message() : typeof result.message === 'string' ? result.message : `${show(actual)} failed ${name}`;
+          throw new AssertionFailed(`${negated ? 'expected not: ' : 'expected: '}${detail}`);
+        }
+      };
+      const result = definition.call(context, actual, ...args);
+      if (result && typeof result.then === 'function') return Promise.resolve(result).then(finish);
+      return finish(result);
+    };
+  }
+  return out;
 }
 
 function thrownMatches(thrown, expected) {
@@ -232,3 +381,43 @@ export function expect(actual) {
   m.rejects.not = settled(actual, true, 'rejects');
   return m;
 }
+
+/** Add custom matchers: each receives `(received, ...args)` with `this.isNot`, `this.equals`, `this.utils`. */
+expect.extend = (definitions) => {
+  for (const [name, definition] of Object.entries(definitions)) {
+    if (typeof definition !== 'function') throw new TypeError(`expect.extend: ${name} is not a function`);
+    state.customMatchers.set(name, definition);
+  }
+};
+
+/** Retry a matcher over `fn`'s value until it passes or the timeout expires. */
+expect.poll = (fn, options = {}) => {
+  const settings = typeof options === 'number' ? { timeout: options } : options;
+  const names = Object.keys(matchers(undefined, false));
+  const make = (negated) => {
+    const out = {};
+    for (const name of names) {
+      out[name] = async (...args) => {
+        const timeout = settings.timeout ?? 1000;
+        const interval = settings.interval ?? 50;
+        const deadline = realNow() + timeout;
+        let last = null;
+        for (;;) {
+          try {
+            const value = await fn();
+            await matchers(value, negated)[name](...args);
+            return;
+          } catch (e) {
+            last = e;
+          }
+          if (realNow() >= deadline) throw last ?? new AssertionFailed(`poll timed out after ${timeout}ms`);
+          await sleepReal(interval);
+        }
+      };
+    }
+    return out;
+  };
+  const poll = make(false);
+  poll.not = make(true);
+  return poll;
+};

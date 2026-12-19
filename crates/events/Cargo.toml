@@ -1,6 +1,6 @@
 [package]
 name = "crucible-events"
-description = "Crucible's live event stream, shared by its PHP and Rust sides: one JSON object per line, written and read"
+description = "Crucible's live event stream, shared by its PHP, JavaScript and Rust sides: one JSON object per line, written and read"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1761,9 +1761,24 @@ answers `import ... from 'vitest'` with its own API: `describe`, `it`/`test`, ho
 event stream as the PHP runner. Test files are `*.test.*` or `*.spec.*` scripts under the run's
 paths, excluding hidden folders, `node_modules` and `vendor`.
 
+The built-in API covers `describe`, `test`/`it`, hooks, `only`/`skip`/`todo`, `it.each`,
+`expect`'s matchers, `vi.fn`/`vi.spyOn` with `toHaveBeenCalled*`/`toHaveReturned*`, fake timers
+(`vi.useFakeTimers`, advance/run, `setSystemTime`), `expect.extend`, `expect.poll`, and file or
+inline snapshots. Module mocking (`vi.mock`/`vi.hoisted`) and Vitest's snapshot update mode are
+not claimed; a project that needs them keeps D-070's `vitest` tier or names a worker such as
+vc-test. Snapshots live at `__snapshots__/<file>.snap` in a small `exports` format and are written
+when absent, matched when present; mocks and fake timers reset at each file.
+
 Workers are warm: `src/pool.rs` starts one immediately and another only while the work left,
 spread over the workers running, would outlast a worker's start plus its first file, up to
-`--jobs`. Every file runs in a fresh module graph in the same process (packages and globals shared,
+`--jobs`. Measured 2026-12-19 on Node 24.24.0 over a generated Vue SFC suite (120 files, 240
+tests, SSR render through the project's Vite): built-in runner `--jobs 1` 1.24 s, `--jobs 2`
+0.99 s, `--jobs 4` 1.02 s, `--jobs 8` 1.22 s; the same files through vapor-chamber's vc-test
+worker 1.96 s / 1.64 s / 1.58 s / 1.74 s. The adaptive pool's restraint (two or four workers pay;
+eight overshoot) is the reason it does not start all `--jobs` at once. PHP and JavaScript files
+run together: `split_jobs` splits `--jobs` in proportion to each side's file count, at least one
+worker per non-empty side, and their worker messages share one channel/consumer for one stream,
+tally, history and map. Every file runs in a fresh module graph in the same process (packages and globals shared,
 as a Vitest worker with isolation off); a worker that dies while running a file reports that file
 broken and a fresh worker takes the rest. The protocol is stdin: one file a line; stdout: the
 rules' event frames plus `worker` lines (`ready`, `done`); anything else is a stray line. A file is
@@ -1778,7 +1793,16 @@ coverage through its inspector at each test's start and end; `crucible-js::cover
 ranges into the same per-test lines, executable lines, loaded files and hashes as the PHP side,
 using Oxc for statement starts and inline source maps for Vite-transformed modules. Both run in the
 same stream, tally, report and exit code as PHP. `NODE_COMPILE_CACHE` under the run's cache folder
-keeps V8's compile cache between runs.
+keeps V8's compile cache between runs. The shared `crucible-rules::embed` installer writes both
+runners' embedded files to fingerprinted temp folders, and `runner_files!`/`runner_handle!` keep
+the two crates' install and fingerprint code in one home (zero `cargo cpd` clones).
+
+Protocol conformance is checked on both sides and together: Crucible's `crates/cli/tests/js.rs`
+and `crates/js/tests/runner.rs` cover the built-in runner, an external worker, concurrent PHP/JS,
+related selection with both runner choices and snapshots; vapor-chamber's
+`tests/vc-test-crucible-worker.test.ts` covers vc-test's worker; its CI job `crucible-worker`
+builds this `cargo-crucible` and runs `scripts/vc-test/crucible-conformance.mjs` with `--coverage`
+and `--related`, asserting events, selection, exit code and coverage artifacts together.
 
 ### D-082: one terminal UI for every side
 

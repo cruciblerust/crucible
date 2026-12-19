@@ -1,6 +1,6 @@
 [package]
 name = "crucible-report"
-description = "Crucible's reports and readers, shared by its PHP and Rust sides: JUnit, SARIF, TeamCity, TestDox, Open Test Reporting, coverage formats and plugins"
+description = "Crucible's reports and readers, shared by its PHP, JavaScript and Rust sides: JUnit, SARIF, TeamCity, TestDox, Open Test Reporting, coverage formats and plugins"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

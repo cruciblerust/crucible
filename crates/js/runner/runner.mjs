@@ -22,7 +22,7 @@ import { dirname, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { format } from 'node:util';
-import { _reset, _state, DEFAULT_TIMEOUT } from './api.mjs';
+import { _beginFile, _endFile, _reset, _state, DEFAULT_TIMEOUT } from './api.mjs';
 import { Events } from './events.mjs';
 import { coverage } from './coverage.mjs';
 import { loader } from './load.mjs';
@@ -38,6 +38,9 @@ const [rulesFile, root, onlyFile, filterText] = worker ? [args[1], args[2], null
 
 const realStderr = process.stderr.write.bind(process.stderr);
 const realExit = process.exit.bind(process);
+// Runner timeouts always use the real clock, even inside a test's fake timers.
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
 
 // stdout carries events (and a worker's done lines) alone. A test's prints go
 // to its buffer; anything printed outside a test (a Vite warning, a module's
@@ -131,9 +134,9 @@ function withTimeout(promise, ms) {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
+      timer = realSetTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
     }),
-  ]).finally(() => clearTimeout(timer));
+  ]).finally(() => realClearTimeout(timer));
 }
 
 const run = async (fn, ms) => {
@@ -185,6 +188,7 @@ class FileRun {
     const started = process.hrtime.bigint();
     let outcome = null;
     let message = null;
+    state.currentTest = [...names, t.name].join(' > ');
     const mode = inherited === 'run' ? t.mode : inherited;
     if (mode === 'skip' || !onlyAllows(t)) outcome = 'skip';
     else if (mode === 'todo') [outcome, message] = ['incomplete', 'todo'];
@@ -250,16 +254,19 @@ class FileRun {
 /** Runs one file through `load`, writes its events; returns the code it comes to. */
 async function runFile(load, file) {
   _reset();
+  _beginFile(file);
   await cov?.take();
   try {
     await load.load(file);
   } catch (e) {
+    _endFile();
     toStderr(`crucible runner: ${file} did not load: ${describeError(e)}\n`);
     return 2;
   }
   const ran = new FileRun(file);
   events.emit('suite:start', { file });
   await ran.suite(state.root, [], 'run');
+  _endFile();
   await cov?.take('');
   cov?.write(file);
   events.emit('suite:finish', { file, counts: ran.counts, left_out: ran.leftOut });

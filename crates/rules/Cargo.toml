@@ -1,6 +1,6 @@
 [package]
 name = "crucible-rules"
-description = "Crucible's rules, shared by its PHP and Rust sides: outcomes, history, orders, sizes, exit codes and the event envelope"
+description = "Crucible's rules, shared by its PHP, JavaScript and Rust sides: outcomes, history, orders, sizes, exit codes and the event envelope"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

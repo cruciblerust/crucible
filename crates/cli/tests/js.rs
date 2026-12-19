@@ -129,6 +129,45 @@ fn php_and_js_files_share_one_run() {
 }
 
 #[test]
+fn php_and_js_files_run_at_the_same_time() {
+    let root = project(
+        "together",
+        "{}",
+        &[
+            (
+                "tests/meet.test.mjs",
+                r#"import { expect, it } from 'vitest';
+import { existsSync, writeFileSync } from 'node:fs';
+it('meets the php side', async () => {
+  writeFileSync('js-here', '1');
+  const until = Date.now() + 5000;
+  while (!existsSync('php-here') && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+  expect(existsSync('php-here')).toBe(true);
+});
+"#,
+            ),
+            (
+                "tests/Meet.crucible.md",
+                r#"# Meet
+
+```php
+it('meets the js side', function (): void {
+    file_put_contents('php-here', '1');
+    $until = microtime(true) + 5;
+    while (!file_exists('js-here') && microtime(true) < $until) {
+        usleep(10000);
+    }
+    expect(file_exists('js-here'))->toBe(true);
+});
+```
+"#,
+            ),
+        ],
+    );
+    run_says(root, &["--jobs", "2"], 0, &["2 tests in 2 files", "2 pass"]);
+}
+
+#[test]
 fn the_filter_reaches_the_workers() {
     let root = project(
         "filter",
@@ -265,6 +304,36 @@ fn related_runs_the_test_files_whose_imports_reach_the_change() {
                 "tests/other.test.ts",
                 "import { expect, it } from 'vitest';\nimport { other } from '../src/other.js';\nit('is one', () => { expect(other).toBe(1); });\n",
             ),
+        ],
+    );
+    run_says(
+        root,
+        &["--related", "src/price.ts"],
+        0,
+        &[
+            "the JavaScript side runs the 1 of 2 test files that reach 1 changed modules",
+            "1 tests in 1 files",
+            "1 pass",
+        ],
+    );
+}
+
+#[test]
+fn related_selection_is_the_same_with_a_named_runner() {
+    let root = project(
+        "related-external",
+        "{\"runner\": \"tools/runner.mjs\"}",
+        &[
+            ("tools/runner.mjs", EXTERNAL),
+            (
+                "src/price.ts",
+                "export const price = (n: number) => n * 2;\n",
+            ),
+            (
+                "tests/cart.test.ts",
+                "import { price } from '../src/price.js';\n",
+            ),
+            ("tests/other.test.ts", "export const other = 1;\n"),
         ],
     );
     run_says(

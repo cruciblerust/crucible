@@ -364,7 +364,8 @@ fn run() -> Result<u8, String> {
     let mut stream = (!targets.is_empty()).then(|| Writer::new(plugins::Tee(targets)));
     let mut readers = readers::Readers::open(&options.readers, &options.root)?;
     readers.start();
-    let jobs = options.jobs.min(files.len());
+    let (php_jobs, js_jobs) = split_jobs(options.jobs, files.len(), js_files.len());
+    let jobs = php_jobs + js_jobs;
     emit(
         &mut stream,
         "run:start",
@@ -427,10 +428,50 @@ fn run() -> Result<u8, String> {
     let mut finished_tests: Vec<(String, String, f64)> = Vec::new();
 
     let asks = Arc::new(asks);
-    let rx = start(&options, &runner, bootstrap, &declared, &asks, queued, jobs);
+    // The JavaScript runner is installed before any worker starts, so an
+    // installation error cannot leave a PHP worker running with no consumer.
+    let js_runner = (js_jobs > 0)
+        .then(|| crucible_js::Runner::install(&std::env::temp_dir()))
+        .transpose()
+        .map_err(|e| format!("the JavaScript runner: {e}"))?;
+    let php_rx = (php_jobs > 0).then(|| {
+        start(
+            &options, &runner, bootstrap, &declared, &asks, queued, php_jobs,
+        )
+    });
+    let js_rx = js_runner.as_ref().and_then(|js_runner| {
+        let declared_js = declared.js.as_ref()?;
+        let start = js::Start {
+            runner: js_runner,
+            declared: declared_js,
+            root: &options.root,
+            filter: options.filter.as_deref(),
+            compile_cache: cache.join("node-compile"),
+            coverage: asks.coverage.clone(),
+        };
+        Some(js::start(&start, js_files.clone(), js_jobs))
+    });
+    // PHP and JavaScript workers run together; one channel carries both streams
+    // to the single consumer, which owns the tally, history, stream and map.
+    let (tx, rx) = mpsc::channel();
+    let forwarders: Vec<_> = php_rx
+        .into_iter()
+        .chain(js_rx)
+        .map(|source| {
+            let tx = tx.clone();
+            thread::spawn(move || {
+                for message in source {
+                    if tx.send(message).is_err() {
+                        break;
+                    }
+                }
+            })
+        })
+        .collect();
+    drop(tx);
     let mut tally = Tally::default();
-    // What the workers say, PHP's and then JavaScript's, into the stream and the tally.
-    let mut consume = |rx: mpsc::Receiver<Message>| -> Result<(), String> {
+    // What the workers say, PHP's and JavaScript's, into the stream and the tally.
+    let mut consume = |rx: &mpsc::Receiver<Message>| -> Result<(), String> {
         loop {
             let message = match rx.recv_timeout(Duration::from_millis(250)) {
                 Ok(message) => message,
@@ -477,25 +518,12 @@ fn run() -> Result<u8, String> {
         }
         Ok(())
     };
-    consume(rx)?;
+    consume(&rx)?;
+    for forwarder in forwarders {
+        let _ = forwarder.join();
+    }
     if let Some(browsers) = &asks.browsers {
         browsers.close();
-    }
-    if let Some(declared_js) = &declared.js
-        && !js_files.is_empty()
-    {
-        let js_runner = crucible_js::Runner::install(&std::env::temp_dir())
-            .map_err(|e| format!("the JavaScript runner: {e}"))?;
-        let start = js::Start {
-            runner: &js_runner,
-            declared: declared_js,
-            root: &options.root,
-            filter: options.filter.as_deref(),
-            compile_cache: cache.join("node-compile"),
-            coverage: asks.coverage.clone(),
-        };
-        let js_jobs = options.jobs.min(js_files.len());
-        consume(js::start(&start, js_files.clone(), js_jobs))?;
     }
     // The map comes down before anything else is written.
     let map_shown = live.take().map(crucible_ui::live::Live::close).is_some();
@@ -719,6 +747,26 @@ fn expected_tests<'a>(
         total += per_file.get(file.as_str()).copied()?;
     }
     (total > 0).then_some(total)
+}
+
+/// Splits the run's worker budget between PHP and JavaScript files in
+/// proportion to their counts. A side with work gets at least one worker, so
+/// both sides run together; `--jobs 1` with both sides therefore starts two
+/// workers, one per side, and never more than one per selected file.
+fn split_jobs(jobs: usize, php: usize, js: usize) -> (usize, usize) {
+    let total = php + js;
+    if total == 0 {
+        return (0, 0);
+    }
+    if js == 0 {
+        return (jobs.min(php).max(1), 0);
+    }
+    if php == 0 {
+        return (0, jobs.min(js).max(1));
+    }
+    let workers = jobs.min(total).max(2);
+    let php_jobs = ((workers * php + total / 2) / total).clamp(1, workers - 1);
+    (php_jobs, workers - php_jobs)
 }
 
 /// The map's title: crucible's release and the sides the run runs.
@@ -1297,6 +1345,17 @@ mod tests {
                 (!name.is_empty()).then_some(name)
             })
             .collect()
+    }
+
+    #[test]
+    fn worker_budget_is_split_between_php_and_js_sides() {
+        assert_eq!((0, 0), split_jobs(4, 0, 0));
+        assert_eq!((4, 0), split_jobs(4, 10, 0));
+        assert_eq!((2, 0), split_jobs(8, 2, 0));
+        assert_eq!((0, 3), split_jobs(8, 0, 3));
+        assert_eq!((2, 2), split_jobs(4, 10, 10));
+        assert_eq!((3, 1), split_jobs(4, 9, 1));
+        assert_eq!((1, 1), split_jobs(1, 1, 1));
     }
 
     #[test]
