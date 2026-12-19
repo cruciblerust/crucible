@@ -1883,3 +1883,20 @@ map; the map now also covers the PHP, JavaScript and Vitest tiers of a run.
   on unmet expectations; safe defaults for self/static/enum/union returns; and verified
   expectations counting as assertions so expectation-only tests are not risky. The declared
   `mockery` alias remains a small compatibility facade over the same runtime.
+
+### D-085: frontmatter, side selection and gating checks
+
+- **Frontmatter (D-210, D-211 extended).** A Markdown document may open with a YAML frontmatter
+  block, parsed by a small built-in subset (maps, lists, flow `[]`/`{}`, scalars; no dependency).
+  Compilation blanks the block so line numbers stay the Markdown's. Root `crucible.md` accepts
+  the same declarations as its json fence. Test documents read `uses`, `datasets`, `group`,
+  `skip`, `alone`, `vars`, `tags`, `refs` and per-anchor `cells`; unknown keys stay context.
+  Context merges root → ancestor scopes → document → cell (maps merge, lists/scalars replace),
+  and `meta()`/`$this->meta()` plus closure-parameter injection expose it. JS/Rust exposure is
+  future work.
+- **Side selection.** `--only php,js,vitest` filters sides before discovery so skipped sides start
+  no workers; `--only php` and `--only js` select one side without legacy test shapes.
+- **Gating checks (D-204 extended).** A check may declare `gate: true` (PHPStan defaults to gate)
+  so a failure stops the run before any test worker starts, emits check events and `run:finish`,
+  skips the test step, exits 1 and leaves the test cache untouched. `--no-gate` runs the tests
+  anyway for diagnostics.

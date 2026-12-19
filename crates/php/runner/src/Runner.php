@@ -51,18 +51,27 @@ final class Runner
         $inline = str_ends_with($file, '.php');
         try {
             $scopes = [];
+            $meta   = [];
             foreach ($inline ? [] : $this->scopes($path) as $scope) {
                 $scopes[$scope] = $this->load($scope);
+                if (str_ends_with($scope, '.md')) {
+                    $scopeText = @file_get_contents($scope);
+                    if ($scopeText !== false) {
+                        $meta = Context::merge($meta, Markdown::frontmatter($scopeText));
+                    }
+                }
             }
             $markdown = '';
             $cells    = [];
             if ($inline) {
                 $groups = [['anchor' => '', 'registry' => Inline::registry($path), 'error' => null]];
+                $baseMeta = $meta;
             } else {
                 $markdown = @file_get_contents($path);
                 if ($markdown === false) {
                     throw new LogicException("cannot read {$path}");
                 }
+                $baseMeta = Context::merge($meta, Markdown::frontmatter($markdown));
                 $cells = Markdown::cells($markdown);
                 $multi = count($cells) > 1;
                 $groups = [];
@@ -86,6 +95,22 @@ final class Runner
                     }
                 }
             }
+            $frontCells = $baseMeta['cells'] ?? [];
+            if ($frontCells !== null && !is_array($frontCells)) {
+                throw new LogicException('frontmatter `cells` is no mapping');
+            }
+            foreach ($groups as &$group) {
+                $override = $frontCells[$group['anchor']] ?? null;
+                if ($override !== null && !is_array($override)) {
+                    throw new LogicException("frontmatter `cells.{$group['anchor']}` is no mapping");
+                }
+                $groupMeta = $override === null ? $baseMeta : Context::merge($baseMeta, $override);
+                $group['context'] = Context::values($groupMeta);
+                if ($group['error'] === null) {
+                    self::applyFrontmatter($group['registry'], $groupMeta);
+                }
+            }
+            unset($group);
         } catch (Throwable $e) {
             fwrite(STDERR, "crucible runner: {$file} did not load: " . self::describe($e) . "\n");
 
@@ -158,6 +183,7 @@ final class Runner
             if ($group['error'] !== null || $group['caseErr'] !== null) {
                 continue;
             }
+            Context::set($group['context'] ?? []);
             foreach ($group['registry']->fileHooks['first'] as $hook) {
                 try {
                     self::fileHook($hook, $group['case'])();
@@ -191,6 +217,7 @@ final class Runner
         unset($entries);
 
         foreach ($groups as $group) {
+            Context::set($group['context'] ?? []);
             $anchor  = $group['anchor'];
             $prefix  = $file . ($multi ? '#' . $anchor : '') . '::';
             $own     = $group['registry'];
@@ -274,6 +301,7 @@ final class Runner
                 continue;
             }
             try {
+                Context::set($group['context'] ?? []);
                 foreach ($group['registry']->fileHooks['last'] as $hook) {
                     self::fileHook($hook, $group['case'])();
                 }
@@ -458,6 +486,7 @@ final class Runner
 
             $body = self::bind($call->body, $object);
             $args = self::resolveClosures($body, $args, $object);
+            $args = self::resolveContext($body, $args, Context::get());
 
             if ($call->throws === null) {
                 $value  = $body(...$args);
@@ -667,6 +696,105 @@ final class Runner
         });
 
         return $registry;
+    }
+
+    /**
+     * Fill closure parameters not supplied by datasets/depends from the
+     * merged frontmatter context by parameter name, so a test may declare
+     * `function (string $source)` and receive frontmatter `source`.
+     *
+     * @param list<mixed>|array<int|string, mixed> $args
+     * @param array<string, mixed>                 $context
+     *
+     * @return array<int|string, mixed>
+     */
+    private static function resolveContext(Closure $body, array $args, array $context): array
+    {
+        if ($context === []) {
+            return $args;
+        }
+        $params   = (new ReflectionFunction($body))->getParameters();
+        $provided = count(array_filter(array_keys($args), is_int(...)));
+        $named    = [];
+        foreach ($params as $i => $param) {
+            if ($i < $provided || $param->isVariadic()) {
+                continue;
+            }
+            $name = $param->getName();
+            if (array_key_exists($name, $context) && !array_key_exists($name, $args)) {
+                $named[$name] = $context[$name];
+            }
+        }
+
+        return $named === [] ? $args : [...$args, ...$named];
+    }
+
+    /**
+     * Apply runner-level frontmatter declarations to a document/cell: uses
+     * (test case classes/traits), datasets, groups, skip, alone. Unknown keys
+     * stay available through meta().
+     *
+     * @param array<string, mixed> $meta
+     */
+    private static function applyFrontmatter(Registry $registry, array $meta): void
+    {
+        if (array_key_exists('uses', $meta)) {
+            if (!is_array($meta['uses']) || !array_is_list($meta['uses'])) {
+                throw new LogicException('frontmatter `uses` is no list of classes or traits');
+            }
+            foreach ($meta['uses'] as $class) {
+                if (!is_string($class) || $class === '') {
+                    throw new LogicException('frontmatter `uses` names no class or trait');
+                }
+            }
+            if ($meta['uses'] !== []) {
+                $registry->uses[] = new UsesCall(array_values($meta['uses']));
+            }
+        }
+        if (array_key_exists('datasets', $meta)) {
+            if (!is_array($meta['datasets'])) {
+                throw new LogicException('frontmatter `datasets` is no mapping of names to rows');
+            }
+            foreach ($meta['datasets'] as $name => $rows) {
+                if (!is_string($name) || $name === '' || !is_array($rows)) {
+                    throw new LogicException('frontmatter `datasets` must map names to lists of rows');
+                }
+                $registry->datasets[$name] = $rows;
+            }
+        }
+        $groups = [];
+        if (array_key_exists('group', $meta)) {
+            $list = is_string($meta['group']) ? [$meta['group']] : $meta['group'];
+            if (!is_array($list) || !array_is_list($list)) {
+                throw new LogicException('frontmatter `group` is no list of names');
+            }
+            foreach ($list as $group) {
+                if (!is_string($group) || $group === '') {
+                    throw new LogicException('frontmatter `group` names no group');
+                }
+                $groups[] = $group;
+            }
+            if ($groups !== []) {
+                foreach ($registry->tests as $call) {
+                    $call->group(...$groups);
+                }
+            }
+        }
+        $skip = $meta['skip'] ?? null;
+        if ($skip !== null && $skip !== false) {
+            if (!is_bool($skip) && !is_string($skip)) {
+                throw new LogicException('frontmatter `skip` is neither true/false nor a reason');
+            }
+            $reason = is_string($skip) ? $skip : 'skipped by frontmatter';
+            foreach ($registry->tests as $call) {
+                $call->skip ??= $reason;
+            }
+        }
+        if (($meta['alone'] ?? false) === true) {
+            $registry->alone = true;
+        } elseif (array_key_exists('alone', $meta) && $meta['alone'] !== false) {
+            throw new LogicException('frontmatter `alone` is neither true nor false');
+        }
     }
 
     private static function instantiate(string $class, string $name): object

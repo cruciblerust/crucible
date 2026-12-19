@@ -25,16 +25,22 @@ fn project(test: &str, checks: &str) -> PathBuf {
     root
 }
 
+/// Runs Crucible with `--events`, reads the stream and removes the project.
+fn run_events(root: &std::path::Path) -> (std::process::Output, String) {
+    let events = root.join("events.jsonl");
+    let output = crucible(root, &["--events", events.to_str().unwrap()]);
+    let stream = std::fs::read_to_string(&events).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    (output, stream)
+}
+
 #[test]
 fn a_command_passes_on_exit_zero_and_fails_with_what_it_printed() {
     let root = project(
         "commands",
         r#"{"quiet": {"command": ["true"]}, "loud": {"command": ["sh", "-c", "echo it broke; exit 3"]}}"#,
     );
-    let events = root.join("events.jsonl");
-    let output = crucible(&root, &["--events", events.to_str().unwrap()]);
-    let stream = std::fs::read_to_string(&events).unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
+    let (output, stream) = run_events(&root);
     let said = said(&output);
 
     says(
@@ -213,4 +219,49 @@ fn phpstan_fails_on_each_finding_and_phpcpd_on_a_count_other_than_the_one_declar
     assert!(said.contains("FAIL  check fell, "), "{said}");
     assert!(said.contains("      expected 2, found 1\n      25 lines duplicated across app/One.php:3 ↔ app/Two.php:3\n"), "{said}");
     assert_eq!(Some(1), output.status.code(), "{said}");
+}
+
+#[test]
+fn a_gating_check_stops_before_the_tests() {
+    let root = project(
+        "gate",
+        r#"{"types": {"command": ["sh", "-c", "echo it broke; exit 3"], "gate": true}}"#,
+    );
+    // The test would report pass if it ran; the gate stops before it starts.
+    let (output, stream) = run_events(&root);
+    let said = said(&output);
+    says(
+        &said,
+        &[
+            "FAIL  check types, ",
+            "crucible: tests not run: gate check types did not pass",
+        ],
+    );
+    assert!(!said.contains("tests in 1 files"), "{said}");
+    assert!(!said.contains(" 1 pass"), "{said}");
+    assert_eq!(Some(1), output.status.code(), "{said}");
+    assert!(stream.contains(r#""event":"run:start""#), "{stream}");
+    assert!(stream.contains(r#""event":"check:finish""#), "{stream}");
+    assert!(stream.contains(r#""event":"run:finish""#), "{stream}");
+    assert!(!stream.contains("suite:start"), "{stream}");
+    assert!(!stream.contains("test:start"), "{stream}");
+}
+
+#[test]
+fn phpstan_is_a_gate_by_default_and_no_gate_lets_the_tests_run() {
+    let root = project("gate-default", r#"{"types": {"phpstan": "phpstan.neon"}}"#);
+    let output = crucible(&root, &[]);
+    let first = said(&output);
+    assert!(first.contains("ERROR check types, "), "{first}");
+    assert!(
+        first.contains("crucible: tests not run: gate check types did not pass"),
+        "{first}"
+    );
+    assert_eq!(Some(1), output.status.code(), "{first}");
+
+    let output = crucible(&root, &["--no-gate"]);
+    let second = said(&output);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(second.contains("1 tests in 1 files"), "{second}");
+    assert_eq!(Some(1), output.status.code(), "{second}");
 }

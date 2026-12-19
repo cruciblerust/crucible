@@ -146,6 +146,12 @@ class TestCase extends PhpUnit\Assert
         return $this->name;
     }
 
+    /** Read a frontmatter value from the test's merged context. */
+    final public function meta(?string $key = null, mixed $default = null): mixed
+    {
+        return Context::get($key, $default);
+    }
+
     /** Assertions made some other way, counted as the test's. */
     final public function addToAssertionCount(int $count): void
     {

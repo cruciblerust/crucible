@@ -245,7 +245,8 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
   SARIF, NDJSON and PDF.
 - **The cache formats** PHP Crucible publishes, which the PHP and JavaScript sides write under
   `.crucible.cache`.
-- **The root `crucible.md` declarations** of the PHP side, and the `.crucible.md` test file.
+- **The root `crucible.md` declarations** of the PHP side (json fence or frontmatter), and the
+  `.crucible.md` test file with frontmatter metadata/context and multi-file documents.
 - **The JavaScript side** (D-081): Vitest-style tests on Node 22.15+, its own runner or a named
   worker speaking `crates/js/PROTOCOL.md`, V8 coverage, and the shared live map (D-082).
 

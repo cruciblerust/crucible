@@ -78,7 +78,7 @@ const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [
                      [--testdox-text FILE] [--testdox-html FILE] [--testdox-summary FILE] \
                      [--log-otr FILE] [--format FORMAT] [--report FORMAT=PATH]... [--order-by ORDER] \
                      [--random-order-seed N] [--subscriber NAME]... [--view NAME] [--config FILE] \
-                     [--no-config] [PATH ...]";
+                     [--no-config] [--only php,js,vitest] [--no-gate] [PATH ...]";
 
 /// What crucible keeps between runs, under the root.
 const CACHE: &str = ".crucible.cache";
@@ -113,6 +113,10 @@ struct Options {
     paths: Vec<PathBuf>,
     config: Option<PathBuf>,
     no_config: bool,
+    /// The sides to run; empty means every side the project declares.
+    only: Vec<String>,
+    /// Run the tests even when a gating check fails (for diagnostics).
+    no_gate: bool,
 }
 
 /// What every runner of the run is asked, beside the declarations.
@@ -648,6 +652,10 @@ fn run() -> Result<u8, String> {
         Declared::read_config(&options.root, options.config.as_deref())?
     });
     run_report::refuse_unknown(&options.report, &declared.plugins)?;
+    let wants = |side: &str| options.only.is_empty() || options.only.iter().any(|s| s == side);
+    let php_side = wants("php");
+    let js_side = wants("js");
+    let vitest_side = wants("vitest");
     let source: Vec<&str> = declared.source.iter().map(String::as_str).collect();
     let configured_paths = if options.paths.is_empty() {
         declared
@@ -661,7 +669,7 @@ fn run() -> Result<u8, String> {
     // The paths that reach Vitest's tests are Vitest's too; a Vitest test file is its alone.
     let mut paths = configured_paths.clone();
     let mut vitest_paths = Vec::new();
-    if declared.vitest.is_some() {
+    if vitest_side && declared.vitest.is_some() {
         for path in &configured_paths {
             if vitest::holds_tests(&options.root, path) {
                 vitest_paths.push(path.to_string_lossy().into_owned());
@@ -674,7 +682,7 @@ fn run() -> Result<u8, String> {
     let mut vitest_scope = (!vitest_paths.is_empty()).then_some(vitest::Scope::Run(vitest_paths));
     // The JavaScript side's files, under the same paths; a JavaScript test file is its alone.
     let mut js_files = Vec::new();
-    if declared.js.is_some() {
+    if js_side && declared.js.is_some() {
         for path in &configured_paths {
             js::collect(&options.root, path, &mut js_files);
         }
@@ -686,7 +694,7 @@ fn run() -> Result<u8, String> {
             !(options.root.join(path).is_file() && crucible_js::is_script(&path.to_string_lossy()))
         });
     }
-    let mut files = if paths.is_empty() {
+    let mut files = if !php_side || paths.is_empty() {
         Vec::new()
     } else {
         discover(&options.root, &paths, &source).map_err(|e| e.to_string())?
@@ -703,9 +711,15 @@ fn run() -> Result<u8, String> {
         js_files.retain(|file| wanted.contains(file));
     }
     if files.is_empty() && vitest_scope.is_none() && js_files.is_empty() {
+        if options.only.is_empty() {
+            return Err(format!(
+                "no test file under the paths given: no *{}, and no source file with tests inside it",
+                crucible_php::SUFFIX
+            ));
+        }
         return Err(format!(
-            "no test file under the paths given: no *{}, and no source file with tests inside it",
-            crucible_php::SUFFIX
+            "no test file for the selected sides ({}) under the paths given",
+            options.only.join(", ")
         ));
     }
     if !files.is_empty() {
@@ -769,6 +783,53 @@ fn run() -> Result<u8, String> {
     checks::report(&mut human, &checked).map_err(|e| e.to_string())?;
     let mut steps: Vec<_> = checked.iter().map(run_report::check).collect();
     let checks_failed = u8::from(checked.iter().any(|check| check.outcome != "pass"));
+    let gated: Vec<&str> = checked
+        .iter()
+        .filter(|check| check.gate && check.outcome != "pass")
+        .map(|check| check.name.as_str())
+        .collect();
+    if !gated.is_empty() && !options.no_gate {
+        let note = format!(
+            "tests not run: gate check {} did not pass",
+            gated.join(", ")
+        );
+        say(&mut human, &format!("crucible: {note}"))?;
+        if let Some(path) = &options.events {
+            let file = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut stream = Writer::new(file);
+            let emit = |writer: &mut Writer<File>, name: &str, payload: Vec<(&str, Value)>| {
+                writer
+                    .emit(name, payload)
+                    .map(drop)
+                    .map_err(|e| format!("the event stream: {e}"))
+            };
+            emit(&mut stream, "run:start", run_start_payload(0, 0, &declared))?;
+            for check in &checked {
+                emit(&mut stream, "check:finish", check_payload(check))?;
+            }
+            emit(
+                &mut stream,
+                "run:finish",
+                vec![
+                    ("duration", Value::from(started.elapsed().as_secs_f64())),
+                    ("counts", Value::Object(Map::new())),
+                    ("complete", Value::from(false)),
+                ],
+            )?;
+        }
+        if options.report.any() {
+            steps.push(crucible_report::run::Step::skipped("tests", &note, 0));
+            let report = run_report::report(steps);
+            run_report::write(
+                &options.report,
+                &report,
+                &options.root,
+                &declared.plugins,
+                &mut io::stdout(),
+            )?;
+        }
+        return Ok(1);
+    }
 
     if options.changed.is_some() || !options.related.is_empty() {
         let mut change = match &options.changed {
@@ -897,22 +958,10 @@ fn run() -> Result<u8, String> {
     emit(
         &mut stream,
         "run:start",
-        vec![
-            ("files", Value::from(files.len() + js_files.len())),
-            ("jobs", Value::from(jobs)),
-            ("declared", Value::from(declared.to_string())),
-        ],
+        run_start_payload(files.len() + js_files.len(), jobs, &declared),
     )?;
     for check in &checked {
-        let mut payload = vec![
-            ("name", Value::from(check.name.clone())),
-            ("outcome", Value::from(check.outcome)),
-            ("duration", Value::from(check.duration)),
-        ];
-        if !check.reason.is_empty() {
-            payload.push(("reason", Value::from(check.reason.clone())));
-        }
-        emit(&mut stream, "check:finish", payload)?;
+        emit(&mut stream, "check:finish", check_payload(check))?;
     }
 
     // Largest first, which keeps the workers even, unless an order is asked for.
@@ -1681,6 +1730,26 @@ fn answer(
     }
 }
 
+fn run_start_payload(files: usize, jobs: usize, declared: &Declared) -> Vec<(&'static str, Value)> {
+    vec![
+        ("files", Value::from(files)),
+        ("jobs", Value::from(jobs)),
+        ("declared", Value::from(declared.to_string())),
+    ]
+}
+
+fn check_payload(check: &checks::Finished) -> Vec<(&'static str, Value)> {
+    let mut payload = vec![
+        ("name", Value::from(check.name.clone())),
+        ("outcome", Value::from(check.outcome)),
+        ("duration", Value::from(check.duration)),
+    ];
+    if !check.reason.is_empty() {
+        payload.push(("reason", Value::from(check.reason.clone())));
+    }
+    payload
+}
+
 fn emit<W: Write, K: AsRef<str>>(
     stream: &mut Option<Writer<W>>,
     name: &str,
@@ -1848,6 +1917,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         paths: Vec::new(),
         config: None,
         no_config: false,
+        only: Vec::new(),
+        no_gate: false,
     };
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -1941,6 +2012,27 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 options.coverage = true;
             }
             "--observe-types" => options.observe = true,
+            "--only" => {
+                let list = value("--only")?;
+                for side in list.split(',') {
+                    let side = side.trim().to_ascii_lowercase();
+                    if side.is_empty() {
+                        continue;
+                    }
+                    if !matches!(side.as_str(), "php" | "js" | "vitest") {
+                        return Err(format!(
+                            "--only takes php, js or vitest, got `{side}`\n{USAGE}"
+                        ));
+                    }
+                    if !options.only.contains(&side) {
+                        options.only.push(side);
+                    }
+                }
+                if options.only.is_empty() {
+                    return Err(format!("--only names no side\n{USAGE}"));
+                }
+            }
+            "--no-gate" => options.no_gate = true,
             "--root" => options.root = PathBuf::from(value("--root")?),
             "--php" => options.php = value("--php")?,
             "--jobs" | "--parallel" => {

@@ -31,6 +31,8 @@ pub struct Finished {
     /// `pass`, `fail` or `error`, the rules' words.
     pub outcome: &'static str,
     pub duration: f64,
+    /// A gating check stops the run before its tests when it does not pass.
+    pub gate: bool,
     /// Why it did not pass, then what it found or printed.
     pub reason: String,
 }
@@ -50,18 +52,19 @@ pub fn run<'a>(
                 scope.spawn(move || {
                     let started = Instant::now();
                     let (outcome, reason) = match check {
-                        Check::Command { argv, timeout } => command(argv, *timeout, root),
-                        Check::Phpstan { configuration } => {
+                        Check::Command { argv, timeout, .. } => command(argv, *timeout, root),
+                        Check::Phpstan { configuration, .. } => {
                             phpstan(php, root, configuration, runner)
                         }
-                        Check::Phpcpd { settings, clones } => {
-                            phpcpd(runner, php, root, bootstrap, settings, *clones)
-                        }
+                        Check::Phpcpd {
+                            settings, clones, ..
+                        } => phpcpd(runner, php, root, bootstrap, settings, *clones),
                     };
                     Finished {
                         name: name.clone(),
                         outcome,
                         duration: started.elapsed().as_secs_f64(),
+                        gate: check.gate(),
                         reason,
                     }
                 })

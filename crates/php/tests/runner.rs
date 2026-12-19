@@ -1225,7 +1225,6 @@ it('runs after a broken cell', function (): void {
     let snap = std::fs::read_to_string(root.join("tests/__snapshots__/Workbook.crucible.md.snap"))
         .unwrap_or_default();
     let _ = std::fs::remove_dir_all(&root);
-    let base = "tests/Workbook.crucible.md";
     assert_eq!(
         outcomes,
         table(&[
@@ -1493,5 +1492,132 @@ it('shows a toThrow failure message', function (): void {
     assert!(
         message.starts_with("the top message\nExpected"),
         "{message}"
+    );
+}
+
+#[test]
+fn frontmatter_declares_uses_datasets_context_and_cell_overrides() {
+    let root = scratch("frontmatter");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(
+        root.join("tests/crucible.md"),
+        r#"---
+vars:
+  scope_var: from-scope
+refs:
+  ticket: PROJ-9
+---
+
+# Scope
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/Front.crucible.md"),
+        r#"---
+uses: [FrontTrait]
+vars:
+  source: src
+  threshold: 3
+refs:
+  ticket: PROJ-1
+tags: [auth, "ticket:PROJ-1"]
+group: [fast]
+datasets:
+  rows:
+    - { n: 2 }
+    - { n: 3 }
+cells:
+  second:
+    skip: "cell skipped"
+  third:
+    vars:
+      source: third-src
+---
+# Front
+
+```php
+trait FrontTrait
+{
+    public function traitName(): string
+    {
+        return 'trait';
+    }
+}
+
+it('reads frontmatter through meta and parameters', function (string $source, int $threshold): void {
+    expect($source)->toBe('src');
+    expect($threshold)->toBe(3);
+    expect(meta('refs.ticket'))->toBe('PROJ-1');
+    expect(meta('scope_var'))->toBe('from-scope');
+    expect(meta('tags'))->toBe(['auth', 'ticket:PROJ-1']);
+    expect($this->meta('source'))->toBe('src');
+    expect($this->traitName())->toBe('trait');
+});
+
+it('reads frontmatter datasets', function (int $n): void {
+    expect($n)->toBeGreaterThan(0);
+})->with('rows');
+```
+
+## Second
+
+```php
+it('is skipped by the cell frontmatter', function (): void {
+    expect(false)->toBeTrue();
+});
+```
+
+## Third
+
+```php
+it('reads the cell vars', function (): void {
+    expect(meta('source'))->toBe('third-src');
+    expect(meta('refs.ticket'))->toBe('PROJ-1');
+});
+```
+"#,
+    )
+    .unwrap();
+    let output = output(
+        "frontmatter-runner",
+        &root,
+        &[],
+        &[],
+        "tests/Front.crucible.md",
+    );
+    let (outcomes, messages) = by_id(&frames(&output));
+    let _ = std::fs::remove_dir_all(&root);
+    let base = "tests/Front.crucible.md";
+    assert_eq!(
+        outcomes,
+        table(&[
+            (
+                "tests/Front.crucible.md#front::it reads frontmatter through meta and parameters",
+                "pass"
+            ),
+            (
+                "tests/Front.crucible.md#front::it reads frontmatter datasets#0",
+                "pass"
+            ),
+            (
+                "tests/Front.crucible.md#front::it reads frontmatter datasets#1",
+                "pass"
+            ),
+            (
+                "tests/Front.crucible.md#second::it is skipped by the cell frontmatter",
+                "skip"
+            ),
+            (
+                "tests/Front.crucible.md#third::it reads the cell vars",
+                "pass"
+            ),
+        ]),
+        "stderr: {}\noutcomes: {outcomes:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        "cell skipped",
+        messages[&format!("{base}#second::it is skipped by the cell frontmatter")]
     );
 }

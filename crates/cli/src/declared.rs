@@ -91,14 +91,29 @@ pub enum Check {
     Command {
         argv: Vec<String>,
         timeout: Option<f64>,
+        gate: bool,
     },
     /// The project's `vendor/bin/phpstan` with this configuration: it passes
-    /// when PHPStan reports nothing.
-    Phpstan { configuration: String },
+    /// when PHPStan reports nothing. A gate by default.
+    Phpstan { configuration: String, gate: bool },
     /// The project's phpcpd-next over `settings` (`paths`, `preset`,
     /// `minTokens`, `minLines`, `exclude`): it passes when it finds exactly
     /// `clones`.
-    Phpcpd { settings: Value, clones: u64 },
+    Phpcpd {
+        settings: Value,
+        clones: u64,
+        gate: bool,
+    },
+}
+
+impl Check {
+    pub fn gate(&self) -> bool {
+        match self {
+            Self::Command { gate, .. } | Self::Phpstan { gate, .. } | Self::Phpcpd { gate, .. } => {
+                *gate
+            }
+        }
+    }
 }
 
 /// A coverage target: the folder it judges and its floor, in percent.
@@ -129,16 +144,21 @@ impl Declared {
         let Ok(markdown) = std::fs::read_to_string(&path) else {
             return Ok(Self::default());
         };
-        let blocks = json_blocks(&markdown);
-        let declared = match blocks.as_slice() {
-            [] => Self::default(),
-            [block] => Self::parse(block)?,
-            more => {
-                return Err(format!(
-                    "crucible.md holds {} json blocks; a run's declarations are one",
-                    more.len()
-                ));
+        let declared = match frontmatter_block(&markdown)? {
+            Some(yaml) => {
+                let value = parse_yaml(&yaml)?;
+                Self::parse(&serde_json::to_string(&value).map_err(|e| e.to_string())?)?
             }
+            None => match json_blocks(&markdown).as_slice() {
+                [] => Self::default(),
+                [block] => Self::parse(block)?,
+                more => {
+                    return Err(format!(
+                        "crucible.md holds {} json blocks; a run's declarations are one",
+                        more.len()
+                    ));
+                }
+            },
         };
         if let Some(bootstrap) = &declared.bootstrap
             && !root.join(bootstrap).is_file()
@@ -377,6 +397,15 @@ impl Check {
                 Self::TOOLS
             ));
         };
+        let gate = match fields.remove("gate") {
+            None => *tool == "phpstan",
+            Some(Value::Bool(on)) => on,
+            Some(_) => {
+                return Err(format!(
+                    "crucible.md declares the check `{name}` with `gate` as neither true nor false"
+                ));
+            }
+        };
         let check = match *tool {
             "command" => {
                 let argv = fields.remove("command").expect("the tool is there");
@@ -389,7 +418,11 @@ impl Check {
                         format!("crucible.md declares the check `{name}` with a timeout that is no number of seconds above 0")
                     })?),
                 };
-                Self::Command { argv, timeout }
+                Self::Command {
+                    argv,
+                    timeout,
+                    gate,
+                }
             }
             "phpstan" => {
                 let Some(Value::String(configuration)) = fields.remove("phpstan") else {
@@ -397,7 +430,10 @@ impl Check {
                         "crucible.md declares the check `{name}` with phpstan as no configuration file"
                     ));
                 };
-                Self::Phpstan { configuration }
+                Self::Phpstan {
+                    configuration,
+                    gate,
+                }
             }
             _ => {
                 let paths = fields.remove("phpcpd").expect("the tool is there");
@@ -419,6 +455,7 @@ impl Check {
                 Self::Phpcpd {
                     settings: Value::Object(settings),
                     clones,
+                    gate,
                 }
             }
         };
@@ -509,6 +546,262 @@ fn strings(key: &str, value: &Value) -> Result<Vec<String>, String> {
         .collect()
 }
 
+/// The YAML frontmatter block at the top of a Markdown file, if there is one.
+fn frontmatter_block(markdown: &str) -> Result<Option<String>, String> {
+    let mut lines = markdown.lines();
+    let Some(first) = lines.next() else {
+        return Ok(None);
+    };
+    if first.trim_end() != "---" {
+        return Ok(None);
+    }
+    let mut body = String::new();
+    for line in lines {
+        if matches!(line.trim(), "---" | "...") {
+            return Ok(Some(body));
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    Err("crucible.md's frontmatter opens with --- and never closes".to_owned())
+}
+
+fn yaml_separators(text: &str, wanted: char) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut quote = None;
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = bytes[i] as char;
+        if let Some(q) = quote {
+            if ch == '\\' && q == '"' {
+                i += 1;
+            } else if ch == q {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '[' || ch == '{' {
+            depth += 1;
+        } else if ch == ']' || ch == '}' {
+            depth = depth.saturating_sub(1);
+        } else if ch == wanted && depth == 0 {
+            found.push(i);
+        }
+        i += 1;
+    }
+    found
+}
+
+fn yaml_colon(text: &str) -> Option<usize> {
+    yaml_separators(text, ':').into_iter().next()
+}
+
+fn yaml_split(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    for at in yaml_separators(text, ',') {
+        parts.push(text[start..at].trim());
+        start = at + 1;
+    }
+    parts.push(text[start..].trim());
+    parts.into_iter().filter(|part| !part.is_empty()).collect()
+}
+
+fn yaml_scalar(text: &str) -> Result<Value, String> {
+    let text = text.trim();
+    if text.is_empty() || matches!(text, "null" | "~") {
+        return Ok(Value::Null);
+    }
+    if matches!(text, "true" | "false") {
+        return Ok(Value::Bool(text == "true"));
+    }
+    if text.starts_with('[') && !text.ends_with(']') {
+        return Err(format!(
+            "crucible.md frontmatter list is not closed: {text}"
+        ));
+    }
+    if text.starts_with('{') && !text.ends_with('}') {
+        return Err(format!("crucible.md frontmatter map is not closed: {text}"));
+    }
+    if let Some(inner) = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        let inner = inner.trim();
+        if inner.is_empty() {
+            return Ok(Value::Array(Vec::new()));
+        }
+        let mut values = Vec::new();
+        for part in yaml_split(inner) {
+            values.push(yaml_scalar(part)?);
+        }
+        return Ok(Value::Array(values));
+    }
+    if let Some(inner) = text
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        let inner = inner.trim();
+        let mut map = Map::new();
+        if inner.is_empty() {
+            return Ok(Value::Object(map));
+        }
+        for part in yaml_split(inner) {
+            let Some(colon) = yaml_colon(part) else {
+                return Err(format!(
+                    "crucible.md frontmatter flow map entry is no `key: value`: {part}"
+                ));
+            };
+            let key = part[..colon].trim();
+            let key = key
+                .strip_prefix('"')
+                .and_then(|k| k.strip_suffix('"'))
+                .or_else(|| key.strip_prefix('\'').and_then(|k| k.strip_suffix('\'')))
+                .unwrap_or(key);
+            map.insert(key.to_owned(), yaml_scalar(&part[colon + 1..])?);
+        }
+        return Ok(Value::Object(map));
+    }
+    if text.starts_with('"')
+        && text.ends_with('"')
+        && text.len() >= 2
+        && let Ok(decoded) = serde_json::from_str::<String>(text)
+    {
+        return Ok(Value::String(decoded));
+    }
+    if text.starts_with('\'') && text.ends_with('\'') && text.len() >= 2 {
+        return Ok(Value::String(text[1..text.len() - 1].replace("''", "'")));
+    }
+    if let Ok(number) = text.parse::<i64>() {
+        return Ok(Value::from(number));
+    }
+    if let Ok(number) = text.parse::<f64>()
+        && (text.contains('.') || text.contains(['e', 'E']))
+    {
+        return Ok(Value::from(number));
+    }
+    Ok(Value::String(text.to_owned()))
+}
+
+struct YamlLine<'a> {
+    indent: usize,
+    text: &'a str,
+}
+
+fn yaml_block(lines: &[YamlLine<'_>], at: &mut usize, indent: usize) -> Result<Value, String> {
+    if *at >= lines.len() {
+        return Ok(Value::Null);
+    }
+    if lines[*at].indent != indent {
+        return Err("crucible.md frontmatter indentation is inconsistent".to_owned());
+    }
+    let first = lines[*at].text;
+    if first.starts_with("- ") || first == "-" {
+        let mut items = Vec::new();
+        while *at < lines.len()
+            && lines[*at].indent == indent
+            && (lines[*at].text.starts_with("- ") || lines[*at].text == "-")
+        {
+            let rest = lines[*at].text[1..].trim();
+            *at += 1;
+            if rest.is_empty() {
+                if *at < lines.len() && lines[*at].indent > indent {
+                    let inner = lines[*at].indent;
+                    items.push(yaml_block(lines, at, inner)?);
+                } else {
+                    items.push(Value::Null);
+                }
+            } else {
+                items.push(yaml_scalar(rest)?);
+            }
+        }
+        if *at < lines.len() && lines[*at].indent > indent {
+            return Err(format!(
+                "crucible.md frontmatter has an unexpected indented line: {}",
+                lines[*at].text
+            ));
+        }
+        return Ok(Value::Array(items));
+    }
+
+    let mut map = Map::new();
+    while *at < lines.len()
+        && lines[*at].indent == indent
+        && !lines[*at].text.starts_with("- ")
+        && lines[*at].text != "-"
+    {
+        let text = lines[*at].text;
+        let Some(colon) = yaml_colon(text) else {
+            return Err(format!(
+                "crucible.md frontmatter line is no `key: value`: {text}"
+            ));
+        };
+        let key = text[..colon].trim();
+        let key = key
+            .strip_prefix('"')
+            .and_then(|k| k.strip_suffix('"'))
+            .or_else(|| key.strip_prefix('\'').and_then(|k| k.strip_suffix('\'')))
+            .unwrap_or(key);
+        if key.is_empty() {
+            return Err(format!("crucible.md frontmatter line has no key: {text}"));
+        }
+        let rest = text[colon + 1..].trim();
+        *at += 1;
+        let value = if rest.is_empty() {
+            if *at < lines.len() && lines[*at].indent > indent {
+                let inner = lines[*at].indent;
+                yaml_block(lines, at, inner)?
+            } else {
+                Value::Null
+            }
+        } else {
+            yaml_scalar(rest)?
+        };
+        map.insert(key.to_owned(), value);
+    }
+    if *at < lines.len() && lines[*at].indent > indent {
+        return Err(format!(
+            "crucible.md frontmatter has an unexpected indented line: {}",
+            lines[*at].text
+        ));
+    }
+    Ok(Value::Object(map))
+}
+
+fn parse_yaml(text: &str) -> Result<Value, String> {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let raw = raw.trim_end();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start_matches(' ').len();
+        lines.push(YamlLine {
+            indent,
+            text: raw.trim_start_matches(' '),
+        });
+    }
+    if lines.is_empty() {
+        return Ok(Value::Object(Map::new()));
+    }
+    let first = lines[0].indent;
+    let mut at = 0;
+    let value = yaml_block(&lines, &mut at, first)?;
+    if at != lines.len() {
+        return Err(format!(
+            "crucible.md frontmatter has a line at an unexpected indentation: {}",
+            lines[at].text
+        ));
+    }
+    if !value.is_object() {
+        return Err("crucible.md frontmatter is no mapping of keys to values".to_owned());
+    }
+    Ok(value)
+}
+
 /// The content of each ` ```json ` fence, each fence alone on its line at
 /// column 0, as the runner reads its ` ```php ` ones.
 fn json_blocks(markdown: &str) -> Vec<String> {
@@ -535,7 +828,7 @@ fn json_blocks(markdown: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn declared(json: &str) -> Result<Declared, String> {
+    fn config(markdown: &str) -> Result<Declared, String> {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "crucible-declared-{}-{}",
@@ -544,11 +837,67 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("tempdir");
-        let markdown = format!("```json\n{json}\n```\n");
         std::fs::write(directory.join("crucible.md"), markdown).expect("write");
         let result = Declared::read_config(&directory, None);
         let _ = std::fs::remove_dir_all(&directory);
         result
+    }
+
+    fn declared(json: &str) -> Result<Declared, String> {
+        config(&format!("```json\n{json}\n```\n"))
+    }
+
+    fn with_frontmatter(yaml: &str) -> Result<Declared, String> {
+        config(&format!("---\n{yaml}\n---\n\n# The run\n"))
+    }
+
+    #[test]
+    fn frontmatter_declares_the_same_run_as_the_json_fence() {
+        let config = with_frontmatter(
+            r#"cacheDirectory: .temp/cache
+tests: [spec, tests]
+source:
+  - app
+  - src
+js: {}
+checks:
+  lint: { command: [npm, run, lint], timeout: 60 }
+coverage:
+  App: { path: app, min: 90 }
+"#,
+        )
+        .expect("frontmatter");
+        assert_eq!(Some(".temp/cache".to_owned()), config.cache_directory);
+        assert_eq!(
+            Some(vec!["spec".to_owned(), "tests".to_owned()]),
+            config.tests
+        );
+        assert_eq!(vec!["app".to_owned(), "src".to_owned()], config.source);
+        assert!(config.js.is_some());
+        assert!(config.checks.contains_key("lint"));
+        assert!(matches!(
+            config.checks.get("lint"),
+            Some(Check::Command { gate: false, .. })
+        ));
+        assert_eq!(90.0, config.coverage["App"].min);
+    }
+
+    #[test]
+    fn frontmatter_errors_refuse_the_run() {
+        assert!(
+            with_frontmatter("source: [app\n")
+                .expect_err("malformed")
+                .contains("frontmatter")
+        );
+        assert!(with_frontmatter("- app\n- src").is_err());
+        let directory =
+            std::env::temp_dir().join(format!("crucible-frontmatter-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("crucible.md"), "---\nsource: [app]\n").unwrap();
+        let error = Declared::read_config(&directory, None).expect_err("open frontmatter");
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(error.contains("never closes"), "{error}");
     }
 
     #[test]

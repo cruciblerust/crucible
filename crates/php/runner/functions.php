@@ -90,6 +90,15 @@ function dataset(string $name, iterable|Closure $rows): void
     Registry::current()->dataset($name, $rows);
 }
 
+/**
+ * Read a frontmatter value from the test's merged context, or all of it with
+ * no key. Dotted keys read nested maps: `meta('refs.ticket')`.
+ */
+function meta(?string $key = null, mixed $default = null): mixed
+{
+    return \Crucible2\Runner\Context::get($key, $default);
+}
+
 /** @param string $message what a failure says first */
 function expect(mixed $value = null, string $message = ''): Expectation
 {

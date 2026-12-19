@@ -456,3 +456,47 @@ fn a_script_named_as_a_path_is_never_a_php_test_file() {
         &["1 tests in 1 files", "1 pass"],
     );
 }
+
+#[test]
+fn only_selects_the_php_or_javascript_side() {
+    let root = project(
+        "only",
+        "{}",
+        &[
+            ("tests/a.test.mjs", PASSING),
+            (
+                "tests/P.crucible.md",
+                "# P\n\n```php\nit('passes', function (): void { expect(1)->toBe(1); });\n```\n",
+            ),
+        ],
+    );
+    let php_events = root.join("php.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "php", "--events", php_events.to_str().unwrap()],
+    );
+    let php_said = said(&output);
+    assert_eq!(Some(0), output.status.code(), "{php_said}");
+    assert!(php_said.contains("1 tests in 1 files"), "{php_said}");
+    assert!(!php_said.contains("a.test.mjs"), "{php_said}");
+    let stream = std::fs::read_to_string(&php_events).unwrap();
+    assert!(
+        stream.contains("tests/P.crucible.md::it passes"),
+        "{stream}"
+    );
+    assert!(!stream.contains("a.test.mjs"), "{stream}");
+
+    let js_events = root.join("js.jsonl");
+    let output = crucible(
+        &root,
+        &["--only", "js", "--events", js_events.to_str().unwrap()],
+    );
+    let js_said = said(&output);
+    let js_stream = std::fs::read_to_string(&js_events).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{js_said}");
+    assert!(js_said.contains("1 tests in 1 files"), "{js_said}");
+    assert!(!js_said.contains("P.crucible.md"), "{js_said}");
+    assert!(js_stream.contains("tests/a.test.mjs::adds"), "{js_stream}");
+    assert!(!js_stream.contains("P.crucible.md"), "{js_stream}");
+}

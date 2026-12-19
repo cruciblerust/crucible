@@ -142,6 +142,8 @@ and "Exit codes").
 | `--order-by ORDER` | Run the files in `default`, `defects`, `duration`, `random` or `reverse` order |
 | `--random-order-seed N` | Seed `--order-by random`; the clock by default, and said |
 | `--subscriber NAME` | Feed a declared subscriber plugin the event stream; repeatable |
+| `--only SIDES` | Run only these sides, comma-separated: `php`, `js`, `vitest` |
+| `--no-gate` | Run the tests even when a gating check (PHPStan by default) fails |
 | `--view NAME` | The live view: `auto` and `map` (the default on a terminal that redraws) draw the run as a map inline, one cell per test, with the running test, elapsed and remaining time and a progress bar, then leave the passed tree and the verdict; `map-fullscreen` draws it on the alternate screen; `plain`, `console` and `console-fullscreen` keep the report alone; any other name runs that declared progress-view plugin |
 | `--help` | Print the usage |
 

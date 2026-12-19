@@ -868,6 +868,40 @@ keeps the ids it always had; with several, the id carries the anchor —
 test file: a dependency on a duplicate name or in another test file is refused by name. A
 document with a `Step` heading stays one cell, since its headings are steps, not file boundaries.
 
+A document may open with a YAML frontmatter block (`---` at line 1, closed by `---` or `...`),
+parsed by Crucible without a YAML dependency; its lines are blank in the compiled PHP, so line
+numbers stay the Markdown's. The runner reads `uses` (test case classes/traits), `datasets`,
+`group`, `skip` (true or a reason), `alone`, `vars`, `tags`, `refs`, and per-anchor overrides
+under `cells`; unknown keys stay available as context. Frontmatter merges root `crucible.md` →
+ancestor directory `crucible.md` scopes → document → `cells.<anchor>`; maps merge, lists and
+scalars replace. Tests read the merged context with `meta('key', $default)` (dotted keys read
+nested maps), `$this->meta(...)`, or by naming a closure parameter after a `vars` key:
+
+```yaml
+---
+uses: [Tests\TestCase]
+group: [fast]
+vars:
+  source: src
+  threshold: 3
+tags: [auth, "ticket:PROJ-123"]
+refs:
+  ticket: PROJ-123
+cells:
+  totals:
+    skip: "work in progress"
+---
+```
+
+```php
+it('reads context', function (string $source, int $threshold): void {
+    expect($source)->toBe('src');
+    expect(meta('refs.ticket'))->toBe('PROJ-123');
+});
+```
+
+The root `crucible.md` accepts the same frontmatter for its run declarations (`bootstrap`,
+`declare`, `source`, `imports`, `checks`, `js`, `coverage`, …) beside the original `json` fence.
 A folder's `crucible.md` is its scope: read before every test file beneath it, outermost first.
 `uses()` there with `->in(...)` gives the folders named a test case class, traits, or both;
 without `->in()` it gives its own folder. A test file's own `uses()` gives the file, and its class
@@ -1142,6 +1176,7 @@ Not yet:
   dataset/table closure typing and Pest `$this` hook-property extensions of PHP Crucible are not
   ported yet, `mutate` is a small comparison-operator mutation proof over covered lines, and
   Markdown documents do not yet carry JS/TS cells.
+- JS and Rust sides do not yet expose the frontmatter context (`meta()`) — only the PHP side does;
 - the built-in JavaScript runner's Vitest API is `describe`, `test`/`it`, hooks,
   `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` and
   fake timers (`vi.useFakeTimers` with advance/run and `vi.setSystemTime`), `expect.extend`,

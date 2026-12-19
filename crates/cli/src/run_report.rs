@@ -237,6 +237,7 @@ mod tests {
             name: "phpstan".into(),
             outcome,
             duration: 1.5,
+            gate: false,
             reason: "level 9: 2 errors".into(),
         };
         let pass = check(&finished("pass"));

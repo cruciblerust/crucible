@@ -70,6 +70,7 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/Browser/ProtocolError.php",
     "src/Browser/RequestHandler.php",
     "src/Browser/Selector.php",
+    "src/Context.php",
     "src/Coverage.php",
     "src/Double/Argument.php",
     "src/Double/DoubleCreationException.php",

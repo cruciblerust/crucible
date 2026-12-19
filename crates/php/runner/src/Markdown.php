@@ -418,4 +418,242 @@ final class Markdown
 
         return trim($slug ?? '', '-');
     }
+
+    /**
+     * Parse a YAML frontmatter block at the top of a Markdown document into
+     * an associative array. No frontmatter returns an empty array; a block
+     * that opens and never closes, or a malformed line, throws.
+     *
+     * @return array<string, mixed>
+     */
+    public static function frontmatter(string $markdown): array
+    {
+        $lines = self::lines($markdown);
+        if (($lines[0] ?? null) === null || trim($lines[0]) !== '---') {
+            return [];
+        }
+        $end = null;
+        for ($i = 1, $count = count($lines); $i < $count; $i++) {
+            if (in_array(trim($lines[$i]), ['---', '...'], true)) {
+                $end = $i;
+                break;
+            }
+        }
+        if ($end === null) {
+            throw new \LogicException('frontmatter opens with --- and never closes');
+        }
+        $items = [];
+        foreach (array_slice($lines, 1, $end - 1) as $raw) {
+            $text = rtrim($raw);
+            $trimmed = trim($text);
+            if ($trimmed === '' || str_starts_with($trimmed, '#')) {
+                continue;
+            }
+            $indent = strlen($text) - strlen(ltrim($text, ' '));
+            $items[] = ['indent' => $indent, 'text' => ltrim($text, ' ')];
+        }
+        if ($items === []) {
+            return [];
+        }
+        $at = 0;
+        $value = self::yamlBlock($items, $at, $items[0]['indent']);
+        if ($at !== count($items)) {
+            throw new \LogicException('frontmatter has a line at an unexpected indentation: ' . $items[$at]['text']);
+        }
+        if (!is_array($value) || array_is_list($value)) {
+            throw new \LogicException('frontmatter is no mapping of keys to values');
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param list<array{indent: int, text: string}> $items
+     *
+     * @return mixed
+     */
+    private static function yamlBlock(array $items, int &$at, int $indent): mixed
+    {
+        if ($at >= count($items)) {
+            return null;
+        }
+        $first = $items[$at]['text'];
+        if ($indent > $items[$at]['indent'] || $items[$at]['indent'] !== $indent) {
+            throw new \LogicException('frontmatter indentation is inconsistent');
+        }
+        if (str_starts_with($first, '- ') || $first === '-') {
+            $list = [];
+            while ($at < count($items) && $items[$at]['indent'] === $indent && (str_starts_with($items[$at]['text'], '- ') || $items[$at]['text'] === '-')) {
+                $rest = trim(substr($items[$at]['text'], 1));
+                $at++;
+                if ($rest === '') {
+                    if ($at < count($items) && $items[$at]['indent'] > $indent) {
+                        $list[] = self::yamlBlock($items, $at, $items[$at]['indent']);
+                    } else {
+                        $list[] = null;
+                    }
+                } else {
+                    $list[] = self::yamlValue($rest);
+                }
+            }
+            if ($at < count($items) && $items[$at]['indent'] > $indent) {
+                throw new \LogicException('frontmatter has an unexpected indented line under a list: ' . $items[$at]['text']);
+            }
+
+            return $list;
+        }
+
+        $map = [];
+        while ($at < count($items) && $items[$at]['indent'] === $indent && !str_starts_with($items[$at]['text'], '- ')) {
+            $text = $items[$at]['text'];
+            $colon = self::yamlColon($text);
+            if ($colon === null) {
+                throw new \LogicException("frontmatter line is no `key: value`: {$text}");
+            }
+            $key = trim(substr($text, 0, $colon));
+            if ($key === '') {
+                throw new \LogicException("frontmatter line has no key: {$text}");
+            }
+            if ((str_starts_with($key, '"') && str_ends_with($key, '"')) || (str_starts_with($key, "'") && str_ends_with($key, "'"))) {
+                $key = (string) self::yamlValue($key);
+            }
+            $rest = trim(substr($text, $colon + 1));
+            $at++;
+            if ($rest === '') {
+                if ($at < count($items) && $items[$at]['indent'] > $indent) {
+                    $map[$key] = self::yamlBlock($items, $at, $items[$at]['indent']);
+                } else {
+                    $map[$key] = null;
+                }
+            } else {
+                $map[$key] = self::yamlValue($rest);
+            }
+        }
+        if ($at < count($items) && $items[$at]['indent'] > $indent) {
+            throw new \LogicException('frontmatter has an unexpected indented line: ' . $items[$at]['text']);
+        }
+
+        return $map;
+    }
+
+    private static function yamlColon(string $text): ?int
+    {
+        $quote = null;
+        $depth = 0;
+        for ($i = 0, $len = strlen($text); $i < $len; $i++) {
+            $ch = $text[$i];
+            if ($quote !== null) {
+                if ($ch === '\\' && $quote === '"') {
+                    $i++;
+                } elseif ($ch === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+            if ($ch === '"' || $ch === "'") {
+                $quote = $ch;
+            } elseif ($ch === '[' || $ch === '{') {
+                $depth++;
+            } elseif ($ch === ']' || $ch === '}') {
+                $depth = max(0, $depth - 1);
+            } elseif ($ch === ':' && $depth === 0) {
+                return $i;
+            }
+        }
+
+        return null;
+    }
+
+    private static function yamlValue(string $text): mixed
+    {
+        $text = trim($text);
+        if ($text === '' || $text === 'null' || $text === '~') {
+            return null;
+        }
+        if (($text === 'true') || ($text === 'false')) {
+            return $text === 'true';
+        }
+        if (str_starts_with($text, '[') && str_ends_with($text, ']')) {
+            $inner = trim(substr($text, 1, -1));
+            if ($inner === '') {
+                return [];
+            }
+
+            return array_map(static fn (string $part): mixed => self::yamlValue($part), self::yamlSplit($inner));
+        }
+        if (str_starts_with($text, '{') && str_ends_with($text, '}')) {
+            $inner = trim(substr($text, 1, -1));
+            $map   = [];
+            if ($inner === '') {
+                return $map;
+            }
+            foreach (self::yamlSplit($inner) as $part) {
+                $colon = self::yamlColon($part);
+                if ($colon === null) {
+                    throw new \LogicException("frontmatter flow map entry is no `key: value`: {$part}");
+                }
+                $key = trim(substr($part, 0, $colon));
+                if ((str_starts_with($key, '"') && str_ends_with($key, '"')) || (str_starts_with($key, "'") && str_ends_with($key, "'"))) {
+                    $key = (string) self::yamlValue($key);
+                }
+                $map[$key] = self::yamlValue(substr($part, $colon + 1));
+            }
+
+            return $map;
+        }
+        if (str_starts_with($text, '"') && str_ends_with($text, '"') && strlen($text) >= 2) {
+            $decoded = json_decode($text);
+            if (is_string($decoded)) {
+                return $decoded;
+            }
+        }
+        if (str_starts_with($text, "'") && str_ends_with($text, "'") && strlen($text) >= 2) {
+            return str_replace("''", "'", substr($text, 1, -1));
+        }
+        if (preg_match('/^-?\d+$/', $text) === 1) {
+            return (int) $text;
+        }
+        if (preg_match('/^-?(?:\d+\.\d*|\d*\.\d+)(?:[eE][-+]?\d+)?$/', $text) === 1) {
+            return (float) $text;
+        }
+
+        return $text;
+    }
+
+    /**
+     * Split a flow value at top-level commas, respecting quotes and brackets.
+     *
+     * @return list<string>
+     */
+    private static function yamlSplit(string $text): array
+    {
+        $parts = [];
+        $start = 0;
+        $quote = null;
+        $depth = 0;
+        for ($i = 0, $len = strlen($text); $i < $len; $i++) {
+            $ch = $text[$i];
+            if ($quote !== null) {
+                if ($ch === '\\' && $quote === '"') {
+                    $i++;
+                } elseif ($ch === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+            if ($ch === '"' || $ch === "'") {
+                $quote = $ch;
+            } elseif ($ch === '[' || $ch === '{') {
+                $depth++;
+            } elseif ($ch === ']' || $ch === '}') {
+                $depth = max(0, $depth - 1);
+            } elseif ($ch === ',' && $depth === 0) {
+                $parts[] = trim(substr($text, $start, $i - $start));
+                $start = $i + 1;
+            }
+        }
+        $parts[] = trim(substr($text, $start));
+
+        return array_values(array_filter($parts, static fn (string $part): bool => $part !== ''));
+    }
 }
