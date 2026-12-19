@@ -306,6 +306,12 @@ pub fn context_for(root: &Path, file: &str) -> Result<Map<String, Value>, String
             paths.push(scope);
         }
     }
+    if !file.is_empty() {
+        let document = root.join(file);
+        if document.is_file() {
+            paths.push(document);
+        }
+    }
     for path in paths {
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;

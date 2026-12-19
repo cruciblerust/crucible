@@ -532,3 +532,60 @@ it('reads context by parameter and meta()', ({ source, threshold }) => {
     says(&said, &["1 tests in 1 files", "1 pass"]);
     assert_eq!(Some(0), output.status.code(), "{said}");
 }
+
+#[test]
+fn a_markdown_document_runs_js_and_ts_fences_beside_php() {
+    let root = project(
+        "md-cells",
+        "{}",
+        &[(
+            "tests/Mixed.crucible.md",
+            r#"---
+vars:
+  factor: 3
+---
+# Mixed
+
+```php
+it('php side', function (): void {
+    expect(2 + 2)->toBe(4);
+});
+```
+
+```js
+import { expect, it } from 'vitest';
+it('js side', ({ factor }) => {
+    expect(1 + 1).toBe(2);
+    expect(factor).toBe(3);
+});
+```
+
+```ts
+const double = (n: number): number => n * 2;
+it('ts side', () => {
+    expect(double(4)).toBe(8);
+});
+```
+"#,
+        )],
+    );
+    let events = root.join("events.jsonl");
+    let output = crucible(&root, &["--events", events.to_str().unwrap()]);
+    let said = said(&output);
+    let stream = std::fs::read_to_string(&events).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    says(&said, &["3 pass"]);
+    assert_eq!(Some(0), output.status.code(), "{said}");
+    assert!(
+        stream.contains("tests/Mixed.crucible.md::it php side"),
+        "{stream}"
+    );
+    assert!(
+        stream.contains("tests/Mixed.crucible.md::js side"),
+        "{stream}"
+    );
+    assert!(
+        stream.contains("tests/Mixed.crucible.md::ts side"),
+        "{stream}"
+    );
+}

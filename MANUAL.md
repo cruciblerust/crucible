@@ -1103,13 +1103,13 @@ that does not pass fails the run (D-071). Browser tests drive Chromium through t
 Playwright, the pages answered in the test's own process (D-067). A declared `vitest` folds the
 project's JavaScript tests into the same run, report and exit code (D-070).
 
-A declared `js` runs them on Crucible's own JavaScript side (D-081). Its test files read the merged
-frontmatter context from the root and ancestor `crucible.md` scopes: `import { meta } from
-'vitest'` (or `'crucible'`) with `meta('vars.key')`/`meta()`, and every test and hook body receives
-the context object as its first argument (`it('reads', ({ source }) => ...)`).
 A declared `js` runs them on Crucible's own JavaScript side (D-081). Every script named
-`*.test.*` or `*.spec.*` under the run's paths runs, skipping hidden folders, `node_modules` and
-`vendor`; a test file is a JavaScript test file alone, never a PHP one. Files run on warm `node`
+`*.test.*` or `*.spec.*` under the run's paths runs, and any `*.crucible.md` document holding a
+`js` or `ts` fence runs its fences as one module (line-preserving; `ts` types stripped), skipping
+hidden folders, `node_modules` and `vendor`. Its test files read the merged frontmatter context
+from the root, ancestor `crucible.md` scopes and the document: `import { meta } from 'vitest'`
+(or `'crucible'`) with `meta('vars.key')`/`meta()`, and every test and hook body receives the
+context object as its first argument (`it('reads', ({ source }) => ...)`). Files run on warm `node`
 workers (Node 22.15 or newer; older refuses by name), one module graph per file, up to `--jobs`
 adaptive workers with a V8 compile cache under the run's cache directory. The runner answers
 `import ... from 'vitest'` with its own API — `describe`, `it`/`test`, hooks, `it.each`, `expect`
@@ -1255,8 +1255,7 @@ Not yet:
   section 4 select tests); the PHP side selects test files by its class graph (section 9);
 - PHP's bundled PHPStan extension covers the assertion and expectation narrowing surface; the
   dataset/table closure typing and Pest `$this` hook-property extensions of PHP Crucible are not
-  ported yet, `mutate` is a small comparison-operator mutation proof over covered lines, and
-  Markdown documents do not yet carry JS/TS cells.
+  ported yet, and `mutate` is a small comparison-operator mutation proof over covered lines.
 - the Rust side exposes root frontmatter as environment variables (`CRUCIBLE_META_<KEY>`) and `CRUCIBLE_META_FILE` (JSON under the cache directory), not per-Markdown-file context yet;
 - the built-in JavaScript runner's Vitest API is `describe`, `test`/`it`, hooks,
   `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` and

@@ -1978,3 +1978,13 @@ one implementation. At startup the Rust side merges root `crucible.md` frontmatt
 `vars`, writes `meta.json` under the configured cache directory, and exports each top-level value
 as `CRUCIBLE_META_<UPPER_SNAKE>` (lists/maps as JSON) plus `CRUCIBLE_META_FILE`. Every cargo,
 nextest and rustdoc child inherits them. Per-Markdown-file merge remains future work.
+
+### D-093: JavaScript cells in Markdown documents
+
+`crates/js/runner/markdown.mjs` compiles a `.crucible.md` document's `js`/`ts` fences into one
+line-preserving module (non-code lines blank; `ts` types stripped with positions kept), and both
+loaders compile it on import: a `load` hook in the Node loader and a Vite plugin for the Vite
+loader; `crucible` and `vitest` both resolve to the runner API. Discovery adds `.crucible.md`
+files holding a `js`/`ts` fence (`crucible_js::markdown_has_script`), leaving PHP-only documents
+out; PHP and JS workers run the same document's respective fences, snapshots share the
+`__snapshots__/<doc>.snap` store, and the file's own frontmatter joins the JS context merge.

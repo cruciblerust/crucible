@@ -31,7 +31,7 @@ use crate::select::Change;
 pub fn collect(root: &Path, path: &Path, found: &mut Vec<String>) {
     let absolute = root.join(path);
     if absolute.is_file() {
-        if crucible_js::is_test_file(&path.to_string_lossy()) {
+        if js_test_file(&absolute, &path.to_string_lossy()) {
             found.push(relative(root, &absolute));
         }
         return;
@@ -51,10 +51,18 @@ pub fn collect(root: &Path, path: &Path, found: &mut Vec<String>) {
         }
         if entry.is_dir() {
             collect(root, &entry, found);
-        } else if crucible_js::is_test_file(&name) {
+        } else if js_test_file(&entry, &name) {
             found.push(relative(root, &entry));
         }
     }
+}
+
+fn js_test_file(path: &Path, name: &str) -> bool {
+    if crucible_js::is_test_file(name) {
+        return true;
+    }
+    name.ends_with(".crucible.md")
+        && std::fs::read_to_string(path).is_ok_and(|text| crucible_js::markdown_has_script(&text))
 }
 
 fn relative(root: &Path, path: &Path) -> String {

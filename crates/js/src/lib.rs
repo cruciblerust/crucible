@@ -65,6 +65,53 @@ pub fn is_script(path: &str) -> bool {
     EXTENSIONS.iter().any(|ext| path.ends_with(ext))
 }
 
+/// Whether a Markdown document holds a `js` or `ts` code fence.
+pub fn markdown_has_script(text: &str) -> bool {
+    let mut fence: Option<(char, usize, bool)> = None;
+    for line in text.lines() {
+        if let Some((ch, len, script)) = fence {
+            let trimmed = line.trim_start_matches(' ');
+            let indent = line.len() - trimmed.len();
+            let run = trimmed.chars().take_while(|c| *c == ch).count();
+            if indent <= 3 && run >= len && trimmed[run..].trim().is_empty() {
+                fence = None;
+            } else if script {
+                return true;
+            }
+            continue;
+        }
+        let trimmed = line.trim_start_matches(' ');
+        let indent = line.len() - trimmed.len();
+        if indent > 3 {
+            continue;
+        }
+        let Some(first) = trimmed.chars().next() else {
+            continue;
+        };
+        if first != '`' && first != '~' {
+            continue;
+        }
+        let run = trimmed.chars().take_while(|c| *c == first).count();
+        if run < 3 {
+            continue;
+        }
+        let info = &trimmed[run..];
+        if first == '`' && info.contains('`') {
+            continue;
+        }
+        let language = info
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if language == "js" || language == "ts" {
+            return true;
+        }
+        fence = Some((first, run, false));
+    }
+    false
+}
+
 /// Whether a file is a JavaScript test file by its name: `.test.` or
 /// `.spec.` before a script extension, Vitest's own naming.
 pub fn is_test_file(path: &str) -> bool {
@@ -83,6 +130,7 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "events.mjs",
     "coverage.mjs",
     "load.mjs",
+    "markdown.mjs",
     "vi.mjs",
     ;
     ("rules.json", RULES_JSON),

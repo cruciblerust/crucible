@@ -12,8 +12,10 @@
 // node_modules is evaluated once per process, and the `vitest` import is
 // answered by the runner's own API (./api.mjs).
 import { createRequire, registerHooks } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { compileMarkdown } from './markdown.mjs';
 
 const API = fileURLToPath(new URL('./api.mjs', import.meta.url));
 const API_URL = pathToFileURL(API).href;
@@ -69,6 +71,16 @@ function nodeLoader(root) {
       }
       return resolved;
     },
+    load(url, context, nextLoad) {
+      if (url.startsWith(project)) {
+        const clean = url.split('?')[0];
+        if (clean.endsWith('.crucible.md')) {
+          const path = fileURLToPath(clean);
+          return { format: 'module', source: compileMarkdown(readFileSync(path, 'utf8')), shortCircuit: true };
+        }
+      }
+      return nextLoad(url, context);
+    },
   });
   return {
     via: 'node',
@@ -89,6 +101,16 @@ async function viteLoader(root, vite) {
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
     resolve: { alias: [{ find: /^(?:vitest|crucible)$/, replacement: API }] },
+    plugins: [
+      {
+        name: 'crucible-markdown',
+        enforce: 'pre',
+        load(id) {
+          const clean = id.split('?')[0];
+          if (clean.endsWith('.crucible.md')) return compileMarkdown(readFileSync(clean, 'utf8'));
+        },
+      },
+    ],
   });
   const via = `vite ${vite.version}`;
   if (typeof vite.createServerModuleRunner !== 'function') {
