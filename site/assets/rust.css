@@ -116,6 +116,20 @@
   color: var(--accent);
 }
 
+.btn--support {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  color: var(--accent);
+}
+
+.btn--support .btn-heart {
+  fill: currentColor;
+}
+
+.btn--support:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-subtle));
+}
+
 .support-card {
   display: flex;
   gap: 28px;
