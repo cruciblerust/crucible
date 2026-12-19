@@ -1018,6 +1018,12 @@ together, exclusions always win, and the selection applies per test inside the P
 
 `--capabilities` prints a versioned JSON document of sides, selection criteria, formats, views,
 outcomes and checks for agents and editors, and exits 0.
+`cargo-crucible mcp` starts a Model Context Protocol server on stdio (newline-delimited JSON-RPC
+2.0) for coding agents. It supports `initialize`, `ping`, `tools/list` and `tools/call` with the
+tools `crucible_capabilities`, `crucible_list_tests` (the same selection criteria, returning the
+JSON listing), `crucible_run_tests` (the same criteria plus jobs/cache/lock options, returning the
+JSON report), and `crucible_last_failed` (tests whose last recorded outcome was fail, error or
+risky). `--root DIR` selects the project.
 
 Listing options exit 0 and run no checks or tests: `--list-tests`/`--list-test-ids` print one id
 per line, `--list-test-files` the files, and `--list-tests-json` one document

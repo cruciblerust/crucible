@@ -1950,3 +1950,13 @@ lock under `.crucible.cache/locks/` (pid metadata, 10-minute stale reclaim) with
 (default 300 s); after waiting, a worker reloads the cache and reuses a fresh matching entry or runs
 the file holding the lock, saving the cache before release. `--no-cache` disables reuse and writes
 while keeping locks.
+
+### D-090: MCP server for agents
+
+`cargo-crucible mcp` (PHP side) serves newline-delimited JSON-RPC 2.0 on stdio: initialize, ping,
+tools/list and tools/call for `crucible_capabilities`, `crucible_list_tests`,
+`crucible_run_tests` and `crucible_last_failed`. Tools spawn the same binary with `--root` and the
+existing selection flags, so MCP stays a thin adapter over the CLI contract: listing is
+`--list-tests-json`, running is `--format json`, and last-failed reads
+`.crucible.cache/results.json`. Successful runs return pure JSON stdout as the tool text; exit
+codes >= 2 are marked `isError` and include stderr.

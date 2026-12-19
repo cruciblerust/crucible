@@ -12,7 +12,7 @@ stream, one report.
 Node 22.15 or newer · MIT
 
 Site: [cruciblerust.github.io/crucible](https://cruciblerust.github.io/crucible/) ·
-Docs: [the manual](https://cruciblerust.github.io/crucible/docs.html#/MANUAL) ·
+Agent protocol: `cargo-crucible mcp` (MCP over stdio). Docs: [the manual](https://cruciblerust.github.io/crucible/docs.html#/MANUAL) ·
 [DESIGN.md](DESIGN.md) · [MANUAL.md](MANUAL.md) · [HELP.md](HELP.md)
 
 ```sh

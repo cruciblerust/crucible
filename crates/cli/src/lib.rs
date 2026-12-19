@@ -51,6 +51,7 @@ mod coverage;
 mod declared;
 mod js;
 mod lock;
+mod mcp;
 mod observe;
 pub mod one;
 mod order;
@@ -179,6 +180,9 @@ enum Message {
 /// The PHP side's command: what `crucible` runs in a PHP project.
 pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().skip(1).any(|arg| arg == "mcp") {
+        return ExitCode::from(mcp::serve(root_from_args(&args)));
+    }
     if let Some(sub) = args.get(1).map(String::as_str) {
         match sub {
             "extensions" => {
@@ -695,7 +699,8 @@ fn run() -> Result<u8, String> {
             "memo": true,
             "fixtures": true,
             "cache": true,
-            "locks": true
+            "locks": true,
+            "mcp": true
         });
         println!(
             "{}",
