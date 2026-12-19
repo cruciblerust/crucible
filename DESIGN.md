@@ -1937,3 +1937,16 @@ id, file, name, anchor, dataset, declaration line, groups, tags, refs and skip r
 and sides, skip checks and workers, and exit 0. `CRUCIBLE_LINE` (from `path:line`) runs only the
 test declared on the last test line at or above that Markdown line; a line above the first test is
 refused and the file does not run.
+
+### D-089: per-file result cache and workspace locks
+
+`result_cache::ResultCache` fingerprints each PHP test file by its dependency closure from
+`runner/graph.php` plus `coverage-map.json` edges, scopes, config/bootstrap/environment files,
+runner/PHP version and `declared.ini`. Only all-pass/all-skip entries are stored per file under
+`.crucible.cache/file-results/`, never when a selection/filter/line/coverage/observe/snapshot-update/
+order/browser option could change what runs, and never for frontmatter `cache: false`. Reused tests
+emit `cached` (a rules outcome with severity 0, distinct from `pass`). Workers take an atomic file
+lock under `.crucible.cache/locks/` (pid metadata, 10-minute stale reclaim) with `--lock-timeout`
+(default 300 s); after waiting, a worker reloads the cache and reuses a fresh matching entry or runs
+the file holding the lock, saving the cache before release. `--no-cache` disables reuse and writes
+while keeping locks.

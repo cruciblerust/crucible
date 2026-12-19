@@ -53,6 +53,7 @@ pub fn judge_version(php: &str, said: &str) -> Result<String, String> {
 /// `runner/` under the same path, so a path is written once.
 const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "runner.php",
+    "graph.php",
     "impact.php",
     "duplication.php",
     "functions.php",
@@ -204,6 +205,19 @@ impl Runner {
 }
 
 impl Runner {
+    /// `php` reading each test file's dependency closure: it takes
+    /// `{"tests": [...]}` on stdin and answers `{"closures": {...}}`
+    /// (`runner/graph.php`). Used for result-cache fingerprints.
+    pub fn graph(&self, php: &str, root: &Path, bootstrap: Option<&Path>) -> Command {
+        let mut command = Command::new(php);
+        command
+            .arg(self.0.file("graph.php"))
+            .arg(root)
+            .arg(bootstrap.map(Path::as_os_str).unwrap_or_default())
+            .current_dir(root);
+        command
+    }
+
     /// `php` reading which of the test files reach a changed file: it takes
     /// `{"tests": [...], "changed": [...]}` on stdin and answers
     /// `{"selected": [...]}` (`runner/impact.php`).

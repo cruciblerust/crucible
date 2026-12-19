@@ -903,6 +903,22 @@ it('reads context', function (string $source, int $threshold): void {
 The root `crucible.md` accepts the same frontmatter for its run declarations (`bootstrap`,
 `declare`, `source`, `imports`, `checks`, `js`, `coverage`, …) beside the original `json` fence.
 
+### Result cache and file locks
+
+A full PHP run reuses a file's previous result when every input it depends on is byte-identical:
+the test document, its `crucible.md` scopes, the files its class graph reaches and the files coverage
+saw its tests run, the root/config/bootstrap/environment files, the runner version and PHP version.
+Cached tests are reported as `cached`, not `pass`; only files whose tests all passed or skipped
+(and at least one passed) are stored, and runs with filters, selection criteria, `path:line`,
+coverage, observe-types, snapshots update, ordering or a browser are never cached. Frontmatter
+`cache: false` opts a document out; `--no-cache` reads and writes nothing. The cache lives under
+`.crucible.cache/file-results/`.
+
+Before a test file runs, its worker takes an advisory lock in `.crucible.cache/locks/`. A second
+Crucible run in the same workspace waits up to `--lock-timeout` seconds (default 300); once the
+first finishes, the waiter reuses its fresh cache entry when the fingerprint matches, or runs the
+file itself otherwise. A stale lock older than ten minutes is reclaimed.
+
 ### Shared memo and fixtures
 
 Slow setup repeated by many files (the same database query, seeder or file load) can be computed

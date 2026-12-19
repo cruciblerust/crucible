@@ -32,7 +32,7 @@ struct Node {
 
 impl Node {
     fn add(&mut self, path: &[&str], outcome: &str, duration: f64) {
-        if outcome == "pass" {
+        if outcome == "pass" || outcome == "cached" {
             self.passed += 1;
             self.time += duration;
         } else if outcome != "skip" {
@@ -240,7 +240,7 @@ pub fn verdict(
         || counts.keys().any(|k| {
             !matches!(
                 k.as_str(),
-                "pass" | "skip" | "fail" | "error" | "incomplete" | "risky"
+                "pass" | "cached" | "skip" | "fail" | "error" | "incomplete" | "risky"
             )
         })
     {

@@ -13,7 +13,7 @@
 //! Any other change no graph reaches, a file that is neither PHP nor a test
 //! document, is named and selects nothing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -186,7 +186,7 @@ pub fn select(
         selected.extend(impact(runner, php, root, declared, tests, &graphed)?);
     }
     // What a coverage run saw each test file execute, one hop from it.
-    for (test, files) in observed(cache) {
+    for (test, files) in coverage_edges(cache) {
         if tests.contains(&test) && files.iter().any(|file| change.files.contains(file)) {
             selected.insert(test);
         }
@@ -282,16 +282,16 @@ fn impact(
 
 /// The edges a coverage run recorded (`coverage-map.json`, version 2): test
 /// file ⇒ the source files its tests executed. A file of another version, or
-/// none, is no edges.
-fn observed(cache: &Path) -> Vec<(String, Vec<String>)> {
+/// none, is no edges. Shared by selection and the result cache.
+pub(crate) fn coverage_edges(cache: &Path) -> BTreeMap<String, Vec<String>> {
     let Ok(text) = std::fs::read_to_string(cache.join("coverage-map.json")) else {
-        return Vec::new();
+        return BTreeMap::new();
     };
     let Ok(map) = serde_json::from_str::<Value>(&text) else {
-        return Vec::new();
+        return BTreeMap::new();
     };
     if map["version"] != 2 {
-        return Vec::new();
+        return BTreeMap::new();
     }
     map["edges"]
         .as_object()
@@ -299,13 +299,16 @@ fn observed(cache: &Path) -> Vec<(String, Vec<String>)> {
             edges
                 .iter()
                 .map(|(test, files)| {
-                    let files = files.as_array().map(|list| {
-                        list.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    });
-                    (test.clone(), files.unwrap_or_default())
+                    let files = files
+                        .as_array()
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    (test.clone(), files)
                 })
                 .collect()
         })

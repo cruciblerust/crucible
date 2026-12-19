@@ -1,0 +1,87 @@
+//! Result cache and per-file locks on the PHP side.
+mod common;
+use common::{crucible, said, says};
+
+fn project(test: &str, frontmatter: &str, body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let root = common::root("result-cache", test, &["tests"]);
+    let marker = root.join("marker");
+    let _ = std::fs::write(&marker, "");
+    let path = marker.display().to_string().replace('\\', "/");
+    std::fs::write(
+        root.join("tests/Cached.crucible.md"),
+        format!(
+            "{frontmatter}# Cached\n\n```php\nit('runs the body', function (): void {{\n    {body}\n    file_put_contents('{path}', 'x', FILE_APPEND);\n    expect(1 + 1)->toBe(2);\n}});\n```\n"
+        ),
+    )
+    .unwrap();
+    (root, marker)
+}
+
+#[test]
+fn unchanged_files_are_cached_and_changes_or_no_cache_rerun() {
+    let (root, marker) = project("reuse", "", "");
+    let output = crucible(&root, &["--jobs", "1"]);
+    let first = said(&output);
+    says(&first, &["1 tests in 1 files", "1 pass"]);
+    assert_eq!(Some(0), output.status.code(), "{first}");
+    assert_eq!("x", std::fs::read_to_string(&marker).unwrap());
+
+    let output = crucible(&root, &["--jobs", "1"]);
+    let second = said(&output);
+    says(&second, &["1 tests in 1 files", "1 cached"]);
+    assert!(!second.contains("1 pass"), "{second}");
+    assert_eq!(Some(0), output.status.code(), "{second}");
+    assert_eq!("x", std::fs::read_to_string(&marker).unwrap());
+
+    let output = crucible(&root, &["--jobs", "1", "--no-cache"]);
+    let forced = said(&output);
+    says(&forced, &["1 pass"]);
+    assert_eq!("xx", std::fs::read_to_string(&marker).unwrap());
+
+    let file = root.join("tests/Cached.crucible.md");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("\n<!-- edited -->\n");
+    std::fs::write(&file, text).unwrap();
+    let output = crucible(&root, &["--jobs", "1"]);
+    let changed = said(&output);
+    says(&changed, &["1 pass"]);
+    assert_eq!("xxx", std::fs::read_to_string(&marker).unwrap());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn frontmatter_cache_false_never_reuses_a_result() {
+    let (root, marker) = project("optout", "---\ncache: false\n---\n", "");
+    for expected in ["x", "xx"] {
+        let output = crucible(&root, &["--jobs", "1"]);
+        let said = said(&output);
+        assert_eq!(Some(0), output.status.code(), "{said}");
+        assert_eq!(expected, std::fs::read_to_string(&marker).unwrap());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_lock_prevents_two_concurrent_runs_from_running_the_same_file() {
+    let (root, marker) = project("lock", "", "usleep(300000);");
+    let first_root = root.clone();
+    let second_root = root.clone();
+    let first = std::thread::spawn(move || crucible(&first_root, &["--jobs", "1"]));
+    let second = std::thread::spawn(move || crucible(&second_root, &["--jobs", "1"]));
+    let first = first.join().unwrap();
+    let second = second.join().unwrap();
+    let first_said = said(&first);
+    let second_said = said(&second);
+    let runs = std::fs::read_to_string(&marker).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(Some(0), first.status.code(), "{first_said}");
+    assert_eq!(Some(0), second.status.code(), "{second_said}");
+    assert_eq!(
+        1,
+        runs.len(),
+        "the body ran more than once: {first_said}\n{second_said}"
+    );
+    let output = format!("{first_said}\n{second_said}");
+    assert!(output.contains("1 pass"), "{output}");
+    assert!(output.contains("1 cached"), "{output}");
+}

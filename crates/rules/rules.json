@@ -2,6 +2,7 @@
     "version": 1,
     "outcomes": [
         { "name": "pass",       "severity": 0, "defect": false },
+        { "name": "cached",     "severity": 0, "defect": false },
         { "name": "fail",       "severity": 5, "defect": true },
         { "name": "error",      "severity": 6, "defect": true },
         { "name": "skip",       "severity": 1, "defect": false },

@@ -155,6 +155,8 @@ and "Exit codes").
 | `--list-tests-json` | List the selected tests as one JSON document (id, file, name, anchor, dataset, line, groups, tags, refs, skipped) |
 | `--capabilities` | Print the machine-readable capability document (JSON) and exit |
 | `--no-gate` | Run the tests even when a gating check (PHPStan by default) fails |
+| `--no-cache` | Neither read nor write the per-file result cache |
+| `--lock-timeout SECONDS` | Wait this long for another run's file lock before failing (default 300) |
 | `--view NAME` | The live view: `auto` and `map` (the default on a terminal that redraws) draw the run as a map inline, one cell per test, with the running test, elapsed and remaining time and a progress bar, then leave the passed tree and the verdict; `map-fullscreen` draws it on the alternate screen; `plain`, `console` and `console-fullscreen` keep the report alone; any other name runs that declared progress-view plugin |
 | `--help` | Print the usage |
 

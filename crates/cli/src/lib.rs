@@ -50,12 +50,14 @@ mod checks;
 mod coverage;
 mod declared;
 mod js;
+mod lock;
 mod observe;
 pub mod one;
 mod order;
 mod paths;
 mod plugins;
 mod readers;
+mod result_cache;
 mod run_report;
 mod select;
 mod vitest;
@@ -82,7 +84,7 @@ const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [
                      [--tag TAG]... [--exclude-tag TAG]... [--ref KEY=VALUE]... \
                      [--exclude-ref KEY=VALUE]... [--group G]... [--exclude-group G]... \
                      [--list-tests | --list-test-ids | --list-test-files | --list-tests-json] \
-                     [--capabilities] [PATH ...]";
+                     [--no-cache] [--lock-timeout SECONDS] [--capabilities] [PATH ...]";
 
 /// What crucible keeps between runs, under the root.
 const CACHE: &str = ".crucible.cache";
@@ -130,6 +132,8 @@ struct Options {
     capabilities: bool,
     list: Option<ListKind>,
     line: Option<u64>,
+    no_cache: bool,
+    lock_timeout: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -689,7 +693,9 @@ fn run() -> Result<u8, String> {
             "checks": {"tools": ["command", "phpstan", "phpcpd"], "gate": true},
             "frontmatter": true,
             "memo": true,
-            "fixtures": true
+            "fixtures": true,
+            "cache": true,
+            "locks": true
         });
         println!(
             "{}",
@@ -775,9 +781,11 @@ fn run() -> Result<u8, String> {
             options.only.join(", ")
         ));
     }
-    if !files.is_empty() {
-        crucible_php::php_version(&options.php)?;
-    }
+    let php_version = if !files.is_empty() {
+        crucible_php::php_version(&options.php)?
+    } else {
+        String::new()
+    };
     if !js_files.is_empty() {
         let node = declared
             .js
@@ -1001,6 +1009,31 @@ fn run() -> Result<u8, String> {
         );
     }
 
+    let cache_enabled = !options.no_cache
+        && !options.update_snapshots
+        && !options.coverage
+        && !options.observe
+        && !options.watch
+        && options.filter.is_none()
+        && options.exclude_filter.is_empty()
+        && options.run_ids.is_empty()
+        && options.test_files_file.is_none()
+        && options.line.is_none()
+        && selection.is_none()
+        && options.order.by.is_none()
+        && declared.browser.is_none();
+    let result_cache = Arc::new(result_cache::ResultCache::prepare(
+        &options.root,
+        &cache,
+        &runner,
+        &options.php,
+        bootstrap.as_deref(),
+        options.config.as_deref(),
+        &declared,
+        &files,
+        &php_version,
+        cache_enabled,
+    ));
     let memo_dir = cache.join("memo").join(format!(
         "{}-{}",
         std::process::id(),
@@ -1119,7 +1152,15 @@ fn run() -> Result<u8, String> {
         .map_err(|e| format!("the JavaScript runner: {e}"))?;
     let php_rx = (php_jobs > 0).then(|| {
         start(
-            &options, &runner, bootstrap, &declared, &asks, queued, php_jobs,
+            &options,
+            &runner,
+            bootstrap,
+            &declared,
+            &asks,
+            queued,
+            php_jobs,
+            cache.clone(),
+            Arc::clone(&result_cache),
         )
     });
     let js_rx = js_runner.as_ref().and_then(|js_runner| {
@@ -1509,6 +1550,7 @@ fn brand(php: &[String], js: &[String]) -> String {
 
 /// Starts `jobs` workers on `files`, in their order, and returns what they
 /// say. The channel closes when the last worker ends.
+#[allow(clippy::too_many_arguments)]
 fn start(
     options: &Options,
     runner: &Runner,
@@ -1517,6 +1559,8 @@ fn start(
     asks: &Arc<Asks>,
     files: Vec<String>,
     jobs: usize,
+    cache_dir: PathBuf,
+    result_cache: Arc<result_cache::ResultCache>,
 ) -> mpsc::Receiver<Message> {
     let queue = Arc::new(Mutex::new(VecDeque::from(files)));
     let gate = Arc::new(Gate::default());
@@ -1531,6 +1575,9 @@ fn start(
         let root = options.root.clone();
         let exclude_filter = options.exclude_filter.clone();
         let line = options.line;
+        let lock_timeout = options.lock_timeout;
+        let cache_dir = cache_dir.clone();
+        let result_cache = Arc::clone(&result_cache);
         let update_snapshots = options.update_snapshots;
         let bootstrap = bootstrap.clone();
         let declared = Arc::clone(declared);
@@ -1564,6 +1611,9 @@ fn start(
                 memo: asks.memo.as_path(),
                 selection: asks.selection.as_deref(),
                 line,
+                cache_dir: &cache_dir,
+                result_cache: &result_cache,
+                lock_timeout,
             };
             loop {
                 let Some(file) = queue
@@ -1665,6 +1715,9 @@ struct Worker<'a> {
     selection: Option<&'a str>,
     /// Run only the test at or above this Markdown line.
     line: Option<u64>,
+    cache_dir: &'a Path,
+    result_cache: &'a result_cache::ResultCache,
+    lock_timeout: Duration,
 }
 
 /// Runs one file and sends its events as they come, then how it ended.
@@ -1687,7 +1740,41 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         memo,
         selection,
         line,
+        cache_dir,
+        result_cache,
+        lock_timeout,
     } = worker;
+    let mut _lock = None;
+    match lock::acquire(cache_dir, &format!("file:{file}"), Some(*lock_timeout)) {
+        Ok(Some(held)) => _lock = Some(held),
+        Ok(None) => {
+            let _ = tx.send(Message::Ended {
+                file: file.clone(),
+                code: Some(2),
+                stderr: format!(
+                    "locked: another Crucible run held {} for {} s",
+                    file,
+                    lock_timeout.as_secs_f64()
+                ),
+            });
+            return false;
+        }
+        Err(error) => {
+            let _ = tx.send(Message::Ended {
+                file: file.clone(),
+                code: Some(2),
+                stderr: format!("lock: {error}"),
+            });
+            return false;
+        }
+    }
+    let fingerprint = result_cache.fingerprint(&file);
+    if let Some(fp) = fingerprint.as_deref()
+        && let Some(tests) = result_cache.load_valid(&file, fp)
+    {
+        emit_cached(tx, &file, tests, *lock_timeout);
+        return false;
+    }
     let artifact = coverage.map(|dir| coverage::artifact(dir, &file));
     let observed = observe.map(|dir| coverage::artifact(dir, &file));
     let excluded: Vec<&str> = exclude_filter.iter().map(String::as_str).collect();
@@ -1740,6 +1827,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
     });
 
     let stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
+    let mut finished_for_cache: Vec<result_cache::CachedTest> = Vec::new();
     for line in stdout.split(b'\n') {
         let Ok(line) = line else { break };
         let line = String::from_utf8_lossy(&line).into_owned();
@@ -1754,6 +1842,22 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
                 continue;
             }
             Ok(frame) => {
+                if frame.event == "test:finish"
+                    && let (Some(id), Some(outcome)) = (
+                        frame.payload.get("id").and_then(Value::as_str),
+                        frame.payload.get("outcome").and_then(Value::as_str),
+                    )
+                {
+                    finished_for_cache.push(result_cache::CachedTest {
+                        id: id.to_owned(),
+                        outcome: outcome.to_owned(),
+                        duration: frame
+                            .payload
+                            .get("duration")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0),
+                    });
+                }
                 if let Some(said) = answer(&frame, gate, &mut alone, &mut watch) {
                     say(&stdin, &said);
                 }
@@ -1776,8 +1880,77 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
 
     let code = child.wait().ok().and_then(|status| status.code());
     let stderr = stderr.join().unwrap_or_default();
+    if let Some(fp) = fingerprint.as_deref()
+        && code == Some(0)
+        && stderr.trim().is_empty()
+        && !finished_for_cache.is_empty()
+        && finished_for_cache.iter().any(|test| test.outcome == "pass")
+        && finished_for_cache
+            .iter()
+            .all(|test| matches!(test.outcome.as_str(), "pass" | "skip"))
+        && result_cache.fingerprint(&file).as_deref() == Some(fp)
+    {
+        let _ = result_cache.save(&file, fp, finished_for_cache);
+    }
     let _ = tx.send(Message::Ended { file, code, stderr });
     alone
+}
+
+/// Emit the events of a file whose cached result was reused.
+fn emit_cached(
+    tx: &mpsc::Sender<Message>,
+    file: &str,
+    tests: Vec<result_cache::CachedTest>,
+    _lock_timeout: Duration,
+) {
+    let frame = |event: &str, payload: Map<String, Value>| {
+        Message::Event(Frame {
+            ver: 1,
+            event: event.to_owned(),
+            ts: String::new(),
+            seq: 0,
+            payload,
+        })
+    };
+    let mut start = Map::new();
+    start.insert("file".to_owned(), Value::from(file));
+    let _ = tx.send(frame("suite:start", start));
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    for test in tests {
+        let outcome = if test.outcome == "pass" {
+            "cached"
+        } else {
+            "skip"
+        };
+        let mut test_start = Map::new();
+        test_start.insert("id".to_owned(), Value::from(test.id.clone()));
+        let _ = tx.send(frame("test:start", test_start));
+        let mut finish = Map::new();
+        finish.insert("id".to_owned(), Value::from(test.id));
+        finish.insert("outcome".to_owned(), Value::from(outcome));
+        finish.insert("duration".to_owned(), Value::from(test.duration));
+        finish.insert("cached".to_owned(), Value::from(true));
+        let _ = tx.send(frame("test:finish", finish));
+        *counts.entry(outcome.to_owned()).or_default() += 1;
+    }
+    let mut suite = Map::new();
+    suite.insert("file".to_owned(), Value::from(file));
+    suite.insert(
+        "counts".to_owned(),
+        Value::Object(
+            counts
+                .into_iter()
+                .map(|(k, v)| (k, Value::from(v)))
+                .collect(),
+        ),
+    );
+    suite.insert("left_out".to_owned(), Value::from(0));
+    let _ = tx.send(frame("suite:finish", suite));
+    let _ = tx.send(Message::Ended {
+        file: file.to_owned(),
+        code: Some(0),
+        stderr: String::new(),
+    });
 }
 
 /// One line to the runner, when it still reads.
@@ -2020,7 +2193,7 @@ impl Tally {
 
     fn finished(&mut self, id: String, outcome: String, message: String) {
         *self.counts.entry(outcome.clone()).or_default() += 1;
-        if outcome != "pass" && outcome != "skip" {
+        if !matches!(outcome.as_str(), "pass" | "skip" | "cached") {
             self.noted.push((id, outcome, message));
         }
     }
@@ -2143,6 +2316,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         capabilities: false,
         list: None,
         line: None,
+        no_cache: false,
+        lock_timeout: Duration::from_secs(300),
     };
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -2257,6 +2432,16 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     return Err(format!("--exclude-ref takes KEY=VALUE\n{USAGE}"));
                 }
                 options.exclude_refs.push(pair);
+            }
+            "--no-cache" => options.no_cache = true,
+            "--lock-timeout" => {
+                let seconds: f64 = value("--lock-timeout")?
+                    .parse()
+                    .map_err(|_| format!("--lock-timeout takes seconds\n{USAGE}"))?;
+                if !seconds.is_finite() || seconds < 0.0 {
+                    return Err(format!("--lock-timeout takes seconds >= 0\n{USAGE}"));
+                }
+                options.lock_timeout = Duration::from_secs_f64(seconds);
             }
             "--capabilities" => options.capabilities = true,
             "--only" => {

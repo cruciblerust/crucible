@@ -345,6 +345,7 @@ impl Map {
 pub fn glyph(outcome: &str) -> (&'static str, Color) {
     match outcome {
         "pass" => ("█", Color::Green),
+        "cached" => ("↻", Color::Green),
         "fail" => ("✕", Color::Red),
         "error" => ("✕", Color::Ember),
         "risky" => ("!", Color::Yellow),

@@ -160,6 +160,7 @@ mod tests {
         assert_eq!(
             vec![
                 ("pass", 0, false),
+                ("cached", 0, false),
                 ("fail", 5, true),
                 ("error", 6, true),
                 ("skip", 1, false),
