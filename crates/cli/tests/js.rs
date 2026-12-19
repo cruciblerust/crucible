@@ -47,6 +47,47 @@ fn run_says(root: PathBuf, args: &[&str], code: i32, expected: &[&str]) {
     assert_eq!(Some(code), output.status.code(), "{said}");
 }
 
+/// Runs the binary with `--events <events>` and returns its code, text and stream.
+fn capture(root: &Path, events: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let events = events.to_string_lossy().into_owned();
+    let mut call = args.to_vec();
+    call.push("--events");
+    call.push(&events);
+    let output = crucible(root, &call);
+    let code = output.status.code();
+    let said = said(&output);
+    let stream = std::fs::read_to_string(&events).unwrap_or_default();
+    (code, said, stream)
+}
+
+/// Runs the JavaScript side with `events.jsonl`, then removes the project.
+fn run_js(root: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let events = root.join("events.jsonl");
+    let mut call = vec!["--only", "js"];
+    call.extend_from_slice(args);
+    let result = capture(root, &events, &call);
+    let _ = std::fs::remove_dir_all(root);
+    result
+}
+
+/// A Markdown document whose frontmatter picks a JavaScript runner.
+fn runner_doc(runner: &str, body: &str) -> String {
+    format!("---\ncrucible:\n  js_runner: {runner}\n---\n\n# M\n\n```js\n{body}\n```\n")
+}
+
+/// A project with `package.json` and the default empty `[js]` table.
+fn js_project(test: &str, folders: &[&str]) -> PathBuf {
+    let root = common::root("js", test, folders);
+    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    common::write_config(&root, &serde_json::json!({"js": {}}));
+    root
+}
+
+fn assert_snapshot_update(failed: &std::process::Output, updated: &std::process::Output) {
+    assert_eq!(Some(1), failed.status.code(), "{}", said(failed));
+    assert_eq!(Some(0), updated.status.code(), "{}", said(updated));
+}
+
 #[test]
 fn a_declared_js_side_runs_its_test_files_and_reports_them_with_the_run() {
     let root = project(
@@ -396,26 +437,20 @@ fn related_selection_is_the_same_with_a_named_runner() {
 
 #[test]
 fn frontmatter_js_runner_picks_a_named_runner_for_its_document() {
+    let doc = runner_doc(
+        "alt",
+        "import { expect, it } from 'vitest';\nit('never runs in builtin', () => { expect(1).toBe(2); });",
+    );
     let root = project(
         "js-runner-frontmatter",
         "{\"runners\": {\"alt\": {\"script\": \"tools/runner.mjs\"}}}",
         &[
             ("tools/runner.mjs", EXTERNAL),
-            (
-                "tests/M.crucible.md",
-                "---\ncrucible:\n  js_runner: alt\n---\n\n# M\n\n```js\nimport { expect, it } from 'vitest';\nit('never runs in builtin', () => { expect(1).toBe(2); });\n```\n",
-            ),
+            ("tests/M.crucible.md", &doc),
         ],
     );
-    let events = root.join("events.jsonl");
-    let output = crucible(
-        &root,
-        &["--only", "js", "--events", events.to_str().unwrap()],
-    );
-    let said = said(&output);
-    let stream = std::fs::read_to_string(&events).unwrap_or_default();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(0), output.status.code(), "{said}");
+    let (code, said, stream) = run_js(&root, &[]);
+    assert_eq!(Some(0), code, "{said}");
     says(
         &said,
         &[
@@ -429,26 +464,20 @@ fn frontmatter_js_runner_picks_a_named_runner_for_its_document() {
 
 #[test]
 fn frontmatter_js_runner_can_override_the_project_default_with_builtin() {
+    let doc = runner_doc(
+        "built-in",
+        "import { expect, it } from 'vitest';\nit('built in', () => { expect(1).toBe(1); });",
+    );
     let root = project(
         "js-runner-builtin",
         "{\"runner\": \"alt\", \"runners\": {\"alt\": {\"script\": \"tools/runner.mjs\"}}}",
         &[
             ("tools/runner.mjs", EXTERNAL),
-            (
-                "tests/M.crucible.md",
-                "---\ncrucible:\n  js_runner: built-in\n---\n\n# M\n\n```js\nimport { expect, it } from 'vitest';\nit('built in', () => { expect(1).toBe(1); });\n```\n",
-            ),
+            ("tests/M.crucible.md", &doc),
         ],
     );
-    let events = root.join("events.jsonl");
-    let output = crucible(
-        &root,
-        &["--only", "js", "--events", events.to_str().unwrap()],
-    );
-    let said = said(&output);
-    let stream = std::fs::read_to_string(&events).unwrap_or_default();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(0), output.status.code(), "{said}");
+    let (code, said, stream) = run_js(&root, &[]);
+    assert_eq!(Some(0), code, "{said}");
     says(&said, &["js alt", "1 tests in 1 files", "1 pass"]);
     assert!(stream.contains("tests/M.crucible.md::built in"), "{stream}");
     assert!(!stream.contains("::external"), "{stream}");
@@ -456,14 +485,11 @@ fn frontmatter_js_runner_can_override_the_project_default_with_builtin() {
 
 #[test]
 fn an_unknown_frontmatter_js_runner_refuses_the_run_by_name() {
-    let root = project(
-        "js-runner-unknown",
-        "{}",
-        &[(
-            "tests/M.crucible.md",
-            "---\ncrucible:\n  js_runner: missing\n---\n\n# M\n\n```js\nimport { expect, it } from 'vitest';\nit('x', () => { expect(1).toBe(1); });\n```\n",
-        )],
+    let doc = runner_doc(
+        "missing",
+        "import { expect, it } from 'vitest';\nit('x', () => { expect(1).toBe(1); });",
     );
+    let root = project("js-runner-unknown", "{}", &[("tests/M.crucible.md", &doc)]);
     let output = crucible(&root, &["--only", "js"]);
     let said = said(&output);
     std::fs::remove_dir_all(&root).unwrap();
@@ -652,31 +678,22 @@ it('ts side', () => {
         )],
     );
     let events = root.join("events.jsonl");
-    let output = crucible(&root, &["--events", events.to_str().unwrap()]);
-    let said = said(&output);
-    let stream = std::fs::read_to_string(&events).unwrap();
+    let (code, said, stream) = capture(&root, &events, &[]);
     std::fs::remove_dir_all(&root).unwrap();
     says(&said, &["3 pass"]);
-    assert_eq!(Some(0), output.status.code(), "{said}");
-    assert!(
-        stream.contains("tests/Mixed.crucible.md::it php side"),
-        "{stream}"
-    );
-    assert!(
-        stream.contains("tests/Mixed.crucible.md::js side"),
-        "{stream}"
-    );
-    assert!(
-        stream.contains("tests/Mixed.crucible.md::ts side"),
-        "{stream}"
-    );
+    assert_eq!(Some(0), code, "{said}");
+    for id in [
+        "tests/Mixed.crucible.md::it php side",
+        "tests/Mixed.crucible.md::js side",
+        "tests/Mixed.crucible.md::ts side",
+    ] {
+        assert!(stream.contains(id), "{stream}");
+    }
 }
 
 #[test]
 fn standalone_js_files_are_opt_in_and_markdown_cells_are_the_default() {
-    let root = common::root("js", "default-shape", &["tests"]);
-    std::fs::write(root.join("crucible.toml"), "js = {}\n").unwrap();
-    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+    let root = js_project("default-shape", &["tests"]);
     std::fs::write(root.join("tests/a.test.mjs"), PASSING).unwrap();
     std::fs::write(
         root.join("tests/M.crucible.md"),
@@ -685,13 +702,8 @@ fn standalone_js_files_are_opt_in_and_markdown_cells_are_the_default() {
     .unwrap();
 
     let events = root.join("events.jsonl");
-    let output = crucible(
-        &root,
-        &["--only", "js", "--events", events.to_str().unwrap()],
-    );
-    let default_said = said(&output);
-    let default_stream = std::fs::read_to_string(&events).unwrap_or_default();
-    assert_eq!(Some(0), output.status.code(), "{default_said}");
+    let (code, default_said, default_stream) = capture(&root, &events, &["--only", "js"]);
+    assert_eq!(Some(0), code, "{default_said}");
     says(&default_said, &["1 tests in 1 files", "1 pass"]);
     assert!(
         default_stream.contains("tests/M.crucible.md::md side"),
@@ -705,15 +717,9 @@ fn standalone_js_files_are_opt_in_and_markdown_cells_are_the_default() {
         "js = {}\n\n[scan]\njs = [\"**/*.test.*\", \"**/*.spec.*\"]\n",
     )
     .unwrap();
-    let opted_events = root.join("opted.jsonl");
-    let output = crucible(
-        &root,
-        &["--only", "js", "--events", opted_events.to_str().unwrap()],
-    );
-    let opted_said = said(&output);
-    let opted_stream = std::fs::read_to_string(&opted_events).unwrap_or_default();
+    let (code, opted_said, opted_stream) = capture(&root, &events, &["--only", "js"]);
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(0), output.status.code(), "{opted_said}");
+    assert_eq!(Some(0), code, "{opted_said}");
     says(&opted_said, &["2 tests in 2 files", "2 pass"]);
     assert!(
         opted_stream.contains("tests/a.test.mjs::adds"),
@@ -751,15 +757,8 @@ fn config_include_and_exclude_filter_standalone_files_but_not_markdown() {
         "# M\n\n```js\nimport { expect, it } from 'vitest';\nit('md side', () => { expect(1).toBe(1); });\n```\n",
     )
     .unwrap();
-    let events = root.join("events.jsonl");
-    let output = crucible(
-        &root,
-        &["--only", "js", "--events", events.to_str().unwrap()],
-    );
-    let said = said(&output);
-    let stream = std::fs::read_to_string(&events).unwrap_or_default();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(0), output.status.code(), "{said}");
+    let (code, said, stream) = run_js(&root, &[]);
+    assert_eq!(Some(0), code, "{said}");
     says(&said, &["3 tests in 3 files", "3 pass"]);
     assert!(stream.contains("tests/keep.test.mjs::adds"), "{stream}");
     assert!(stream.contains("tests/extra.check.mjs::adds"), "{stream}");
@@ -783,15 +782,8 @@ fn markdown_js_cells_mock_modules_with_vi_mock() {
             ),
         ],
     );
-    let events = root.join("events.jsonl");
-    let output = crucible(
-        &root,
-        &["--only", "js", "--events", events.to_str().unwrap()],
-    );
-    let said = said(&output);
-    let stream = std::fs::read_to_string(&events).unwrap_or_default();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(0), output.status.code(), "{said}");
+    let (code, said, stream) = run_js(&root, &[]);
+    assert_eq!(Some(0), code, "{said}");
     says(&said, &["1 tests in 1 files", "1 pass"]);
     assert!(
         stream.contains("tests/M.crucible.md::mocks in a markdown cell"),
@@ -867,12 +859,7 @@ fn toml_js_options_are_served_to_the_runner() {
     )
     .unwrap();
     let events = root.join("events.jsonl");
-    let output = crucible(
-        &root,
-        &["--only", "js", "--events", events.to_str().unwrap()],
-    );
-    let said = said(&output);
-    let stream = std::fs::read_to_string(&events).unwrap_or_default();
+    let (code, said, stream) = capture(&root, &events, &["--only", "js"]);
     let leftovers: Vec<String> = std::fs::read_dir(root.join(".crucible.cache/run-config"))
         .map(|entries| {
             entries
@@ -882,7 +869,7 @@ fn toml_js_options_are_served_to_the_runner() {
         })
         .unwrap_or_default();
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(0), output.status.code(), "{said}");
+    assert_eq!(Some(0), code, "{said}");
     says(&said, &["2 tests in 1 files", "2 pass"]);
     assert!(stream.contains("tests/ok.test.mjs::first"), "{stream}");
     assert!(stream.contains("tests/ok.test.mjs::second"), "{stream}");
@@ -926,9 +913,7 @@ fn config_prints_the_normalized_toml_once() {
 
 #[test]
 fn update_snapshots_rewrites_js_file_snapshots() {
-    let root = common::root("js", "snap-update", &["tests/__snapshots__"]);
-    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
-    common::write_config(&root, &serde_json::json!({"js": {}}));
+    let root = js_project("snap-update", &["tests/__snapshots__"]);
     std::fs::write(
         root.join("tests/M.crucible.md"),
         "# M\n\n```js\nimport { expect, it } from 'vitest';\nit('uses snapshot', () => { expect({ a: 1 }).toMatchSnapshot(); });\n```\n",
@@ -944,17 +929,14 @@ fn update_snapshots_rewrites_js_file_snapshots() {
     let updated = crucible(&root, &["--only", "js", "--update-snapshots"]);
     let text = std::fs::read_to_string(&snapshot).unwrap_or_default();
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(1), failed.status.code(), "{}", said(&failed));
-    assert_eq!(Some(0), updated.status.code(), "{}", said(&updated));
+    assert_snapshot_update(&failed, &updated);
     assert!(text.starts_with("// Vitest Snapshot v1"), "{text}");
     assert!(text.contains("\"a\": 1"), "{text}");
 }
 
 #[test]
 fn update_snapshots_rewrites_inline_js_snapshots() {
-    let root = common::root("js", "inline-snap-update", &["tests"]);
-    std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
-    common::write_config(&root, &serde_json::json!({"js": {}}));
+    let root = js_project("inline-snap-update", &["tests"]);
     let document = root.join("tests/M.crucible.md");
     std::fs::write(
         &document,
@@ -966,8 +948,7 @@ fn update_snapshots_rewrites_inline_js_snapshots() {
     let text = std::fs::read_to_string(&document).unwrap_or_default();
     let again = crucible(&root, &["--only", "js"]);
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(1), failed.status.code(), "{}", said(&failed));
-    assert_eq!(Some(0), updated.status.code(), "{}", said(&updated));
+    assert_snapshot_update(&failed, &updated);
     assert_eq!(Some(0), again.status.code(), "{}", said(&again));
     assert!(!text.contains("{ a: 2 }"), "{text}");
     assert!(text.contains("toMatchInlineSnapshot(\"{\\n"), "{text}");

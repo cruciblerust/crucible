@@ -259,30 +259,23 @@ fn selection_args(arguments: &Value, allow_excludes: bool) -> Vec<String> {
 }
 
 fn run_config(root: &Path) -> (i32, String, String) {
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cargo-crucible"));
-    match Command::new(exe)
-        .arg("config")
-        .arg("--root")
-        .arg(root)
-        .output()
-    {
-        Ok(output) => (
-            output.status.code().unwrap_or(2),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ),
-        Err(error) => (2, String::new(), format!("could not start: {error}")),
-    }
+    let mut command = Command::new(binary());
+    command.arg("config").arg("--root").arg(root);
+    captured(&mut command)
 }
 
 fn run_self(root: &Path, args: &[String]) -> (i32, String, String) {
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cargo-crucible"));
-    let output = Command::new(exe)
-        .arg("--root")
-        .arg(root)
-        .args(args)
-        .output();
-    match output {
+    let mut command = Command::new(binary());
+    command.arg("--root").arg(root).args(args);
+    captured(&mut command)
+}
+
+fn binary() -> PathBuf {
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cargo-crucible"))
+}
+
+fn captured(command: &mut Command) -> (i32, String, String) {
+    match command.output() {
         Ok(output) => (
             output.status.code().unwrap_or(2),
             String::from_utf8_lossy(&output.stdout).into_owned(),

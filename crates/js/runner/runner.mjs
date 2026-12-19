@@ -17,7 +17,7 @@
 // `{"worker":"ready"}` once its loader is up, and after each file writes
 // `{"worker":"done","file":...,"code":...,"stderr":...}`, the code the file
 // would have exited with; it exits 0 when stdin ends.
-import { readFileSync, writeSync } from 'node:fs';
+import { readFileSync, realpathSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -37,7 +37,16 @@ if (args.length !== 4) {
   process.stderr.write(`usage: node runner.mjs <rules.json> <root> <file> <filter>\n       node runner.mjs ${WORKER} <rules.json> <root> <filter>\n`);
   process.exit(2);
 }
-const [rulesFile, root, onlyFile, filterText] = worker ? [args[1], args[2], null, args[3]] : args;
+const [rulesFile, rootArg, onlyFile, filterText] = worker ? [args[1], args[2], null, args[3]] : args;
+// Vite and macOS resolve a temp/symlinked root to its real path; one canonical
+// root keeps module ids, aliases and mock registry keys on the same path.
+const root = (() => {
+  try {
+    return realpathSync(rootArg);
+  } catch {
+    return rootArg;
+  }
+})();
 
 const realStderr = process.stderr.write.bind(process.stderr);
 const realExit = process.exit.bind(process);
@@ -84,7 +93,7 @@ let events;
 try {
   rules = JSON.parse(readFileSync(rulesFile, 'utf8'));
   events = new Events(1, rules);
-  process.chdir(root);
+  process.chdir(rootArg);
 } catch (e) {
   realStderr(`crucible runner: ${e.message}\n`);
   realExit(2);

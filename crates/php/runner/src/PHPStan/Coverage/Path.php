@@ -83,7 +83,12 @@ final class Path
     {
         $root = rtrim($root, '/\\');
 
-        if (is_dir($root . '/' . self::CACHE) || is_file($root . '/crucible.md')) {
+        if (
+            is_dir($root . '/' . self::CACHE)
+            || is_file($root . '/crucible.md')
+            || is_file($root . '/crucible.toml')
+            || is_file($root . '/tests/crucible.toml')
+        ) {
             return true;
         }
 

@@ -383,9 +383,27 @@ fn relative_to(root: &Path, path: &Path) -> io::Result<String> {
 }
 
 fn scan_root(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>) -> io::Result<()> {
+    walk_dir(root, dir, scan, true, false, true, found)
+}
+
+fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>) -> io::Result<()> {
+    walk_dir(root, dir, scan, false, true, false, found)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_dir(
+    root: &Path,
+    dir: &Path,
+    scan: &[String],
+    skip_heavy: bool,
+    markdown: bool,
+    ignore_unreadable: bool,
+    found: &mut Vec<PathBuf>,
+) -> io::Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(_) => return Ok(()),
+        Err(_) if ignore_unreadable => return Ok(()),
+        Err(error) => return Err(error),
     };
     for entry in entries {
         let entry = entry?;
@@ -394,49 +412,37 @@ fn scan_root(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>)
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if kind.is_dir() {
-            if name.starts_with('.')
-                || matches!(name.as_ref(), "node_modules" | "vendor" | "target")
+            if skip_heavy
+                && (name.starts_with('.')
+                    || matches!(name.as_ref(), "node_modules" | "vendor" | "target"))
             {
                 continue;
             }
-            scan_root(root, &path, scan, found)?;
-        } else if kind.is_file()
-            && name.ends_with(".php")
-            && scan.iter().any(|pattern| {
-                relative_to(root, &path)
-                    .is_ok_and(|relative| crucible_rules::glob::matches(pattern, &relative))
-            })
-            && inline(&fs::read_to_string(&path).unwrap_or_default())
-        {
+            walk_dir(
+                root,
+                &path,
+                scan,
+                skip_heavy,
+                markdown,
+                ignore_unreadable,
+                found,
+            )?;
+        } else if !kind.is_file() {
+            continue;
+        } else if (markdown && name.ends_with(SUFFIX)) || php_candidate(root, &path, &name, scan) {
             found.push(path);
         }
     }
     Ok(())
 }
 
-fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let kind = entry.file_type()?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if kind.is_dir() {
-            walk(root, &path, scan, found)?;
-        } else if !kind.is_file() {
-            continue;
-        } else if name.ends_with(SUFFIX)
-            || (name.ends_with(".php")
-                && scan.iter().any(|pattern| {
-                    relative_to(root, &path)
-                        .is_ok_and(|relative| crucible_rules::glob::matches(pattern, &relative))
-                })
-                && inline(&fs::read_to_string(&path).unwrap_or_default()))
-        {
-            found.push(path);
-        }
-    }
-    Ok(())
+fn php_candidate(root: &Path, path: &Path, name: &str, scan: &[String]) -> bool {
+    name.ends_with(".php")
+        && scan.iter().any(|pattern| {
+            relative_to(root, path)
+                .is_ok_and(|relative| crucible_rules::glob::matches(pattern, &relative))
+        })
+        && inline(&fs::read_to_string(path).unwrap_or_default())
 }
 
 /// Whether PHP source holds tests in Crucible's inline dialect, as Crucible's

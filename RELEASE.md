@@ -41,6 +41,14 @@ Changed:
 - Vapor-chamber's `docs/vc-test.md` and `crucible-conformance.mjs` pin the namespaced vc-test
   worker configuration, Markdown cells and `crucible.js_runner`.
 
+Fixed:
+
+- PHPStan's `auto` coverage/observed-types data path also recognizes `crucible.toml` and
+  `tests/crucible.toml` as Crucible project files.
+- The Vite loader canonicalizes the project root, so symlinked roots (macOS temp/workspace paths)
+  keep module ids, aliases and module-mock keys on one path.
+- Duplicate code removed from the scan walker, MCP command runner and test helpers (cpd clean).
+
 Breaking:
 
 - The flat `crucible.toml` and flat frontmatter shapes are refused; see `BREAKING-CHANGES.md`

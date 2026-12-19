@@ -34,6 +34,21 @@ fn run(test: &str, root: &Path, file: &str, filter: Option<&str>) -> Output {
         .expect("node runs: the runner needs it on PATH")
 }
 
+/// Runs `file` through `runner`, optionally updating snapshots.
+fn run_file(runner: &Runner, root: &Path, file: &str, update: bool) -> Output {
+    let mut command = runner.command("node", root, file, None);
+    if update {
+        command.env("CRUCIBLE_JS_UPDATE_SNAPSHOTS", "1");
+    }
+    command.output().unwrap()
+}
+
+fn assert_outcomes(output: &Output, expected: &[&str]) {
+    let got = outcomes(&frames(output));
+    let got: Vec<&str> = got.values().map(String::as_str).collect();
+    assert_eq!(got, expected, "{}", String::from_utf8_lossy(&output.stdout));
+}
+
 /// Every line of stdout as an event: a line that is not one fails the test.
 fn frames(output: &Output) -> Vec<Frame> {
     String::from_utf8_lossy(&output.stdout)
@@ -183,59 +198,28 @@ fn a_file_snapshot_is_written_once_then_matched() {
     )
     .unwrap();
     let runner = Runner::install(&base.join("runner")).unwrap();
-    let first = runner
-        .command("node", &root, "tests/snap.test.mjs", None)
-        .output()
-        .unwrap();
-    assert_eq!(
-        outcomes(&frames(&first)).into_values().collect::<Vec<_>>(),
-        ["pass"]
-    );
+    let first = run_file(&runner, &root, "tests/snap.test.mjs", false);
+    assert_outcomes(&first, &["pass"]);
     let snapshot = root.join("tests/__snapshots__/snap.test.mjs.snap");
     let text = std::fs::read_to_string(&snapshot).unwrap();
     assert!(text.starts_with("// Vitest Snapshot v1"), "{text}");
     assert!(text.contains("exports[`stores 1`]"), "{text}");
     assert!(text.contains("\"a\": 1"), "{text}");
-    let second = runner
-        .command("node", &root, "tests/snap.test.mjs", None)
-        .output()
-        .unwrap();
-    assert_eq!(
-        outcomes(&frames(&second)).into_values().collect::<Vec<_>>(),
-        ["pass"]
-    );
+    let second = run_file(&runner, &root, "tests/snap.test.mjs", false);
+    assert_outcomes(&second, &["pass"]);
     std::fs::write(
         &snapshot,
         "// Crucible Snapshot v1\n\nexports[\"stores 1\"] = \"{ b: 2 }\";\n",
     )
     .unwrap();
-    let third = runner
-        .command("node", &root, "tests/snap.test.mjs", None)
-        .output()
-        .unwrap();
-    assert_eq!(
-        outcomes(&frames(&third)).into_values().collect::<Vec<_>>(),
-        ["fail"]
-    );
-    let fourth = runner
-        .command("node", &root, "tests/snap.test.mjs", None)
-        .env("CRUCIBLE_JS_UPDATE_SNAPSHOTS", "1")
-        .output()
-        .unwrap();
-    assert_eq!(
-        outcomes(&frames(&fourth)).into_values().collect::<Vec<_>>(),
-        ["pass"]
-    );
+    let third = run_file(&runner, &root, "tests/snap.test.mjs", false);
+    assert_outcomes(&third, &["fail"]);
+    let fourth = run_file(&runner, &root, "tests/snap.test.mjs", true);
+    assert_outcomes(&fourth, &["pass"]);
     let updated = std::fs::read_to_string(&snapshot).unwrap();
     assert!(updated.contains("\"a\": 1"), "{updated}");
-    let fifth = runner
-        .command("node", &root, "tests/snap.test.mjs", None)
-        .output()
-        .unwrap();
-    assert_eq!(
-        outcomes(&frames(&fifth)).into_values().collect::<Vec<_>>(),
-        ["pass"]
-    );
+    let fifth = run_file(&runner, &root, "tests/snap.test.mjs", false);
+    assert_outcomes(&fifth, &["pass"]);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -257,10 +241,7 @@ fn a_foreign_snapshot_file_is_refused_until_update_snapshots() {
     )
     .unwrap();
     let runner = Runner::install(&scratch("foreign-snapshot-runner")).unwrap();
-    let refused = runner
-        .command("node", &root, "tests/snap.test.mjs", None)
-        .output()
-        .unwrap();
+    let refused = run_file(&runner, &root, "tests/snap.test.mjs", false);
     let failed = frames(&refused);
     let message = failed
         .iter()
@@ -271,21 +252,9 @@ fn a_foreign_snapshot_file_is_refused_until_update_snapshots() {
         message.contains("not a snapshot format Crucible reads"),
         "{message}"
     );
-    assert_eq!(
-        outcomes(&failed).into_values().collect::<Vec<_>>(),
-        ["fail"]
-    );
-    let updated = runner
-        .command("node", &root, "tests/snap.test.mjs", None)
-        .env("CRUCIBLE_JS_UPDATE_SNAPSHOTS", "1")
-        .output()
-        .unwrap();
-    assert_eq!(
-        outcomes(&frames(&updated))
-            .into_values()
-            .collect::<Vec<_>>(),
-        ["pass"]
-    );
+    assert_outcomes(&refused, &["fail"]);
+    let updated = run_file(&runner, &root, "tests/snap.test.mjs", true);
+    assert_outcomes(&updated, &["pass"]);
     let text = std::fs::read_to_string(&snapshot).unwrap();
     assert!(text.starts_with("// Vitest Snapshot v1"), "{text}");
     let _ = std::fs::remove_dir_all(&base);

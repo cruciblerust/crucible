@@ -177,7 +177,7 @@ fn oracle(test: &str, checks: &str) -> PathBuf {
     std::fs::write(root.join("app/Wrong.php"), "<?php\n\ndeclare(strict_types=1);\n\nfunction wrong(): int\n{\n    return intdiv('9', 2);\n}\n").unwrap();
     std::fs::write(
         root.join("phpstan.neon"),
-        "parameters:\n    level: max\n    paths:\n        - app\n",
+        "parameters:\n    level: max\n    paths:\n        - app\n    crucibleCoverage:\n        path: null\n    crucibleObservedTypes:\n        path: null\n",
     )
     .unwrap();
     root
