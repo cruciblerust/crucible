@@ -250,7 +250,7 @@ fn config_hash(
     // any PHP source change invalidates cached files instead of risking a
     // false green. (The finer symbol graph is future work.)
     bytes.extend_from_slice(
-        cache::sha256::hex(&project_php(&root, &declared.source).as_bytes()).as_bytes(),
+        cache::sha256::hex(project_php(root, &declared.source).as_bytes()).as_bytes(),
     );
     bytes.push(0);
     cache::sha256::hex(&bytes)
