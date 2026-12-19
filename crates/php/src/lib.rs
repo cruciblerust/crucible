@@ -78,6 +78,8 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
     "src/Double/MethodStub.php",
     "src/Double/MockApi.php",
     "src/Double/MockBuilder.php",
+    "src/Double/MockInterface.php",
+    "src/Double/Mockery.php",
     "src/Double/Runtime.php",
     "src/Each.php",
     "src/Events.php",

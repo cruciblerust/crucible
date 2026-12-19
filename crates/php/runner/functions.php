@@ -143,11 +143,30 @@ if (!class_exists('Gen', false)) {
     class_alias(\Crucible2\Runner\Gen::class, 'Gen');
 }
 
-/** A standalone boolean assertion, as Kaly Tests names it. */
-function check(bool $condition, string $message = ''): void
+/** Thrown inside a Kaly-style `check($description, $callback)` to report a failure. */
+class CheckFailure extends \RuntimeException {}
+
+/**
+ * A standalone assertion: either `check(bool $condition, string $message = '')`
+ * or Kaly Tests' `check(string $description, Closure $callback)`, where the
+ * callback throws CheckFailure when the check does not hold.
+ */
+function check(mixed $condition, mixed $detail = ''): void
 {
+    if (is_string($condition) && $detail instanceof Closure) {
+        \Crucible2\Runner\Assertions::$count++;
+        try {
+            $detail();
+        } catch (CheckFailure $failure) {
+            throw new \Crucible2\Runner\AssertionFailed($condition . ($failure->getMessage() === '' ? '' : ': ' . $failure->getMessage()));
+        }
+        return;
+    }
+    if (!is_bool($condition)) {
+        throw new \Crucible2\Runner\AssertionFailed('check expects a boolean condition or a description and a closure.');
+    }
     if (!$condition) {
-        throw new \Crucible2\Runner\AssertionFailed($message === '' ? 'The check did not hold.' : $message);
+        throw new \Crucible2\Runner\AssertionFailed(is_string($detail) && $detail !== '' ? $detail : 'The check did not hold.');
     }
     \Crucible2\Runner\Assertions::$count++;
 }

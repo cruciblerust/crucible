@@ -37,6 +37,10 @@ final class Names
             'SebastianBergmann\Comparator\ComparisonFailure' => ComparisonFailure::class,
             'SebastianBergmann\Exporter\Exporter'            => Exporter::class,
         ],
+        'mockery' => [
+            'Mockery'               => \Crucible2\Runner\Double\Mockery::class,
+            'Mockery\MockInterface' => \Crucible2\Runner\Double\MockInterface::class,
+        ],
     ];
 
     /** @var list<string> */

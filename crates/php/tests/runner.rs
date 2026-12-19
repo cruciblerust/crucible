@@ -193,6 +193,27 @@ it('snapshots values', function (): void {
     expect('inline')->toMatchInlineSnapshot('inline');
     $this->assertMatchesSnapshot('asserted', 'asserted');
 });
+
+it('harvests kaly helpers', function (): void {
+    check(true);
+    check('a callback check', function (): void { expect(2 + 2)->toBe(4); });
+    expect('abc')->notToBe('xyz')->notToEqual('mno')->notToBeNull();
+    expect(['a' => 1])->notToHaveKey('b');
+    $value = expect('kept')->value();
+    expect($value)->toBe('kept');
+});
+
+it('fails a callback check', function (): void {
+    check('this fails', function (): void { throw new CheckFailure('not true'); });
+});
+
+it('rethrows a skipped control signal through toThrow', function (): void {
+    expect(function (): void { throw new \Crucible2\Runner\Skipped('gone'); })->toThrow(Throwable::class);
+});
+
+it('refuses toContain on an int even negated', function (): void {
+    expect(1)->not->toContain(1);
+});
 ```
 "#,
     )
@@ -217,7 +238,78 @@ it('snapshots values', function (): void {
             run.get("it snapshots values").map(String::as_str),
             Some("pass")
         );
+        assert_eq!(
+            run.get("it harvests kaly helpers").map(String::as_str),
+            Some("pass")
+        );
+        assert_eq!(
+            run.get("it fails a callback check").map(String::as_str),
+            Some("fail")
+        );
+        assert_eq!(
+            run.get("it rethrows a skipped control signal through toThrow")
+                .map(String::as_str),
+            Some("skip")
+        );
+        assert_eq!(
+            run.get("it refuses toContain on an int even negated")
+                .map(String::as_str),
+            Some("fail")
+        );
     }
+}
+
+#[test]
+fn mockery_facade_uses_the_double_runtime() {
+    let root = scratch("mockery");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(
+        root.join("tests/Mockery.crucible.md"),
+        r#"# Mockery
+
+```php
+interface Gateway
+{
+    public function charge(int $amount): bool;
+}
+
+it('uses shouldReceive', function (): void {
+    $mock = Mockery::mock(Gateway::class);
+    $mock->shouldReceive('charge')->once()->with(50)->andReturn(true);
+    expect($mock->charge(50))->toBeTrue();
+});
+
+it('fails an unmet mockery expectation', function (): void {
+    $mock = Mockery::mock(Gateway::class);
+    $mock->shouldReceive('charge')->once()->andReturn(true);
+    expect(1)->toBe(1);
+});
+```
+"#,
+    )
+    .unwrap();
+    let output = output(
+        "mockery-runner",
+        &root,
+        &["mockery"],
+        &[],
+        "tests/Mockery.crucible.md",
+    );
+    let outcomes = finished(&frames(&output), "tests/Mockery.crucible.md", "outcome")
+        .into_iter()
+        .map(|(id, outcome)| (id.to_owned(), outcome.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        outcomes.get("it uses shouldReceive").map(String::as_str),
+        Some("pass")
+    );
+    assert_eq!(
+        outcomes
+            .get("it fails an unmet mockery expectation")
+            .map(String::as_str),
+        Some("fail")
+    );
 }
 
 #[test]
@@ -808,13 +900,13 @@ fn an_undeclared_name_is_never_aliased_and_its_miss_says_so() {
 
 #[test]
 fn an_unknown_declaration_refuses_the_run() {
-    let output = case("unknown", PLAIN, &["phpunit", "mockery"], &[]);
+    let output = case("unknown", PLAIN, &["phpunit", "pest"], &[]);
 
     assert_eq!(Some(crucible_php::NOT_LOADED), output.status.code());
     assert!(output.stdout.is_empty());
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("no foreign names are declared as mockery; crucible knows phpunit")
+            .contains("no foreign names are declared as pest; crucible knows phpunit, mockery")
     );
 }
 

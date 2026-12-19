@@ -1814,8 +1814,10 @@ copying its package structure:
   expectations after `tearDown()`. PHPUnit's `createMock`/`createStub`/partial/configured/builders
   and `any`/`never`/`once`/`exactly`/`atLeast`/`atMost` are the spellings.
 - **Assertions**: `MoreAssertions` and `MoreMatchers` add the common PHPUnit/Pest surface;
-  `check()` and `notTo*`/`value()` are a mild harvest from lekoala/kaly-tests (its explicit
-  negated spellings and value accessor are useful without adopting its resource planner).
+  `check()` (boolean and callback forms, with `CheckFailure`) and `notTo*`/`value()` are a
+  mild harvest from lekoala/kaly-tests; its control-signal rule that `toThrow()` never swallows
+  an `AssertionFailed`/`Skipped`, and its refusal of unsupported `toContain()` subjects even
+  under `not`, were fixed here too. Its resource planner/proof engine was not adopted.
 - **Snapshots**: `Snapshot` uses the same `__snapshots__/<file>.snap` `exports[...] = ...;` shape
   as the JavaScript runner, written when absent and matched when present; `--update-snapshots`
   replaces them. This is the shared cross-side snapshot design.

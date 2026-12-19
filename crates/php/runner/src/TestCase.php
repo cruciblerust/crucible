@@ -133,6 +133,7 @@ class TestCase extends PhpUnit\Assert
     {
         $this->doubles?->verify();
         $this->doubles = null;
+        Double\Mockery::close();
     }
 
     /** The test's name, as its id writes it after the file. */

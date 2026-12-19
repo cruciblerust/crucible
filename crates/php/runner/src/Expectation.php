@@ -234,10 +234,15 @@ final class Expectation
     {
         foreach ($needles as $needle) {
             if (is_string($this->value)) {
+                if (!is_string($needle) && !is_int($needle) && !is_float($needle)) {
+                    throw new AssertionFailed('toContain requires a string needle for a string value, got ' . get_debug_type($needle) . '.');
+                }
                 $this->holds(str_contains($this->value, (string) $needle), 'to contain ' . Export::value($needle));
-            } else {
+            } elseif (is_array($this->value) || is_iterable($this->value)) {
                 $items = is_array($this->value) ? $this->value : iterator_to_array($this->value);
                 $this->holds(in_array($needle, $items, true), 'to contain ' . Export::value($needle));
+            } else {
+                throw new AssertionFailed('toContain expects a string, an array or an iterable, got ' . get_debug_type($this->value) . '.');
             }
         }
 
@@ -335,8 +340,13 @@ final class Expectation
         $wanted  = $isClass ? $exception : Throwable::class;
         $part    = $isClass ? $message : $exception;
 
+        if (!is_callable($this->value)) {
+            throw new AssertionFailed('toThrow expects a callable, got ' . get_debug_type($this->value) . '.');
+        }
         try {
             ($this->value)();
+        } catch (AssertionFailed|Skipped $signal) {
+            throw $signal;
         } catch (Throwable $thrown) {
             if (!$thrown instanceof $wanted) {
                 return $this->holds(false, "to throw {$wanted}, it threw " . $thrown::class . ': ' . $thrown->getMessage());

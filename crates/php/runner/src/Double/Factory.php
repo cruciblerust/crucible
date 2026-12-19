@@ -78,6 +78,7 @@ final class Factory
         if ($parents !== []) {
             $code .= ' extends ' . $parents[0];
         }
+        $interfaces[] = '\\Crucible2\\Runner\\Double\\MockInterface';
         if ($interfaces !== []) {
             $code .= ' implements ' . implode(', ', $interfaces);
         }
