@@ -1859,3 +1859,27 @@ it prints the passed tree, then the problems and counts, then the verdict last f
 a pipe, CI, `TERM=dumb` or a narrow terminal keeps the plain report. This supersedes D-028's
 Rust-only placement while keeping its POSIX-first, dependency-free terminal and D-029's stream-fed
 map; the map now also covers the PHP, JavaScript and Vitest tiers of a run.
+
+### D-084: Markdown documents, matcher v2 and the double harvest
+
+- **Markdown documents (D-208, D-211, D-213).** `Markdown::toPhp()` compiles CommonMark `php`
+  fences (backticks or tildes, up to three spaces of indent, info word `php`) into line-preserving
+  PHP, blanking a block's own leading `<?php`. `Markdown::cells()` finds the test files a document
+  holds: a heading with its own code is one, a fence led by `@file Name` opens another under the
+  same heading, anchors are id-safe slugs (`top` for the root, `-2`/`-3` on repeats). A document
+  with one cell keeps its old ids; several carry `#<anchor>` in ids and snapshot names. Each cell
+  compiles and loads with its own `uses()` and prologue while definitions are shared in document
+  order; a cell that cannot compile becomes one errored `compile error` test while the others
+  still run. `depends()` is refused by name across test files or against a duplicate declaration.
+  A document with a `Step` heading stays one cell because its headings are Crucible steps.
+- **Matchers (D-220, D-221).** A negated matcher added with `expect()->extend()` runs its positive
+  form and passes only when that fails; `toThrow()` takes Pest's `$exceptionMessage` then
+  `$message`, shown above the failure.
+- **Double engine harvest.** From jasonmccreary/double, into our own embedded PHP double runtime
+  (no dependency, no Mockery clone): `Argument` matchers (`any`, `type`, `same`, `pattern`,
+  `contains`, `capture`, `satisfies`, `all`, `remaining`, `none`, `not`); specificity ordering
+  (most specific expectation wins, then most recent); sequential returns holding the last value;
+  capture after the match is chosen; did-you-mean method-name checking and received-call details
+  on unmet expectations; safe defaults for self/static/enum/union returns; and verified
+  expectations counting as assertions so expectation-only tests are not risky. The declared
+  `mockery` alias remains a small compatibility facade over the same runtime.

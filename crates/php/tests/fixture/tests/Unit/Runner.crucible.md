@@ -184,7 +184,7 @@ it('fails as the added matcher fails', function (): void {
     expect(3)->toBeEven();
 });
 
-it('refuses to turn an added matcher around', function (): void {
+it('turns an added matcher around', function (): void {
     expect(3)->not->toBeEven();
 });
 

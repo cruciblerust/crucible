@@ -849,9 +849,24 @@ as every scope's is.
 
 ### Test files
 
-A test file is Markdown, `*.crucible.md`. Its code is the lines inside ```` ```php ```` fences,
-each fence alone on its line at column 0; every other line is prose and runs as a blank line, so a
-line number in an error is the Markdown's. `__FILE__` and `__DIR__` are the Markdown file's.
+A test file is Markdown, `*.crucible.md`. Its code is the lines inside `php` fences (D-208):
+CommonMark fences of three or more backticks or tildes, up to three spaces of indent, whose info
+string's first word is `php`; every other line is prose and runs as a blank line, so a line number
+in an error is the Markdown's. A block's own leading `<?php` is blanked; `__FILE__` and `__DIR__`
+are the Markdown file's.
+
+A document may hold several test files (D-211). A heading with its own code is one; a fence whose
+first non-blank line is `/** @file Name */` opens another under the same heading, and a fence
+without one continues the open file. Anchors are lowercased slugs of the `@file` name, else the
+heading, else `top`, with `-2`, `-3` on a repeat. Each test file compiles on its own, so its
+`uses()` and prologue are its own, while functions and classes are shared in document order; its
+top-level variables do not cross. The document runs as one group: its `beforeAll` hooks run in
+document order at the start, its `afterAll` hooks after the last test, and a cell that cannot
+compile is one errored `compile error` test while the other cells still run. A one-file document
+keeps the ids it always had; with several, the id carries the anchor —
+`tests/Cart.crucible.md#totals::adds` — and so does the snapshot name. `depends()` stays inside one
+test file: a dependency on a duplicate name or in another test file is refused by name. A
+document with a `Step` heading stays one cell, since its headings are steps, not file boundaries.
 
 A folder's `crucible.md` is its scope: read before every test file beneath it, outermost first.
 `uses()` there with `->in(...)` gives the folders named a test case class, traits, or both;
@@ -861,16 +876,18 @@ beats a scope's.
 The API: `it`, `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, `afterAll`, `uses`,
 `pest`, `dataset`, `expect`, `arch`, `alone`; after a test, `->with()`, `->throws()`, `->skip()`,
 `->group()`, `->depends()`. `expect()` holds the matchers, each one assertion, and `->not` turns
-the next one around; `->json()` is Pest's: the value is a JSON string, and what it decodes to is
-expected next. `expect()->extend(name, fn)` adds a matcher (D-074). `arch()` judges
+the next one around, including a matcher added with `expect()->extend()`: its negated form runs the
+positive one and passes only when that fails. `->json()` is Pest's: the value is a JSON string, and
+what it decodes to is expected next. `expect()->extend(name, fn)` adds a matcher (D-074). `arch()` judges
 `toOnlyBeUsedIn`, `toUseStrictTypes` and `toBeFinal` over the declared source; any other arch rule
 errors with its name.
 
 A `.php` file under a declared `source` folder that carries `#[Check` or a `@crucible` line is a
 test file too: each documented function or method is one test (D-073).
 
-A test's id is `<file>::<describe > ... > name>`, where `it('x')` is named `it x`; a dataset row
-adds `#<key>`, or `#<index>` when the dataset has no keys. A test ends as:
+A test's id is `<file>::<describe > ... > name>`, where `it('x')` is named `it x`; a multi-file
+document adds `#<anchor>` after the file, and a dataset row adds `#<key>`, or `#<index>` when the
+dataset has no keys. A test ends as:
 
 | Outcome | When |
 |---|---|
@@ -1123,7 +1140,8 @@ Not yet:
   section 4 select tests); the PHP side selects test files by its class graph (section 9);
 - PHP's bundled PHPStan extension covers the assertion and expectation narrowing surface; the
   dataset/table closure typing and Pest `$this` hook-property extensions of PHP Crucible are not
-  ported yet, and `mutate` is a small comparison-operator mutation proof over covered lines.
+  ported yet, `mutate` is a small comparison-operator mutation proof over covered lines, and
+  Markdown documents do not yet carry JS/TS cells.
 - the built-in JavaScript runner's Vitest API is `describe`, `test`/`it`, hooks,
   `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` and
   fake timers (`vi.useFakeTimers` with advance/run and `vi.setSystemTime`), `expect.extend`,

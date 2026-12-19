@@ -60,7 +60,19 @@ final class Expectation
     {
         if (isset(self::$added[$name])) {
             if ($this->negated) {
-                throw new Error("`not` cannot turn the added matcher `{$name}` around: add its opposite as a matcher of its own");
+                // A negated added matcher runs its positive form and passes
+                // only when that fails (D-220, harvested from PHP Crucible v2).
+                $positive = new self($this->value, false, $this->message);
+                try {
+                    Closure::bind(self::$added[$name], $positive, self::class)(...$arguments);
+                } catch (AssertionFailed) {
+                    return $this->again();
+                }
+                Assertions::$count++;
+                throw new AssertionFailed(
+                    ($this->message === '' ? '' : $this->message . "\n")
+                    . 'Expected ' . Export::value($this->value) . " not to pass the added matcher `{$name}`.",
+                );
             }
             Closure::bind(self::$added[$name], $this, self::class)(...$arguments);
 
@@ -328,7 +340,7 @@ final class Expectation
      * what was thrown), or else a part of the message. `$message` is a part
      * of the message.
      */
-    public function toThrow(string|Closure $exception, ?string $message = null): self
+    public function toThrow(string|Closure $exception, ?string $exceptionMessage = null, ?string $message = null): self
     {
         $check = null;
         if ($exception instanceof Closure) {
@@ -338,10 +350,12 @@ final class Expectation
         }
         $isClass = class_exists($exception) || interface_exists($exception);
         $wanted  = $isClass ? $exception : Throwable::class;
-        $part    = $isClass ? $message : $exception;
+        $part    = $isClass ? $exceptionMessage : $exception;
 
         if (!is_callable($this->value)) {
-            throw new AssertionFailed('toThrow expects a callable, got ' . get_debug_type($this->value) . '.');
+            $shown = $message ?? $this->message;
+            throw new AssertionFailed(($shown === '' ? '' : $shown . "\n")
+                . 'toThrow expects a callable, got ' . get_debug_type($this->value) . '.');
         }
         try {
             ($this->value)();
@@ -349,12 +363,12 @@ final class Expectation
             throw $signal;
         } catch (Throwable $thrown) {
             if (!$thrown instanceof $wanted) {
-                return $this->holds(false, "to throw {$wanted}, it threw " . $thrown::class . ': ' . $thrown->getMessage());
+                return $this->holds(false, "to throw {$wanted}, it threw " . $thrown::class . ': ' . $thrown->getMessage(), $message);
             }
             if ($part !== null) {
-                $this->holds(str_contains($thrown->getMessage(), $part), 'to throw a message containing ' . Export::value($part) . ', it said ' . Export::value($thrown->getMessage()));
+                $this->holds(str_contains($thrown->getMessage(), $part), 'to throw a message containing ' . Export::value($part) . ', it said ' . Export::value($thrown->getMessage()), $message);
             } else {
-                $this->holds(true, "to throw {$wanted}");
+                $this->holds(true, "to throw {$wanted}", $message);
             }
             if ($check !== null) {
                 $check($thrown);
@@ -363,7 +377,7 @@ final class Expectation
             return $this->again();
         }
 
-        return $this->holds(false, "to throw {$wanted}" . ($part === null ? '' : ' with ' . Export::value($part)));
+        return $this->holds(false, "to throw {$wanted}" . ($part === null ? '' : ' with ' . Export::value($part)), $message);
     }
 
     /**
@@ -408,12 +422,13 @@ final class Expectation
     }
 
     /** Counts the assertion and fails the test when it does not hold. */
-    private function holds(bool $holds, string $what): self
+    private function holds(bool $holds, string $what, ?string $message = null): self
     {
         Assertions::$count++;
         if ($holds === $this->negated) {
+            $shown = $message ?? $this->message;
             throw new AssertionFailed(
-                ($this->message === '' ? '' : $this->message . "\n")
+                ($shown === '' ? '' : $shown . "\n")
                 . 'Expected ' . Export::value($this->value) . ($this->negated ? ' not ' : ' ') . $what . '.',
             );
         }

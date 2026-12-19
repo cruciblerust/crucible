@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Crucible2\Runner\Double;
 
 use Closure;
+use Crucible2\Runner\Assertions;
 
 /**
  * A small Mockery-compatible facade over the same generated doubles:
@@ -40,30 +41,90 @@ final class Mockery
         return $mock;
     }
 
-    /** A loose argument matcher. */
-    public static function any(): Closure
+    /** A loose argument matcher, or one of the given alternatives. */
+    public static function any(mixed ...$alternatives): Argument
     {
-        return static fn (): bool => true;
+        return Argument::any(...$alternatives);
     }
 
-    public static function on(Closure $matcher): Closure
+    public static function anyOf(mixed ...$alternatives): Argument
     {
-        return $matcher;
+        return Argument::any(...$alternatives);
     }
 
-    public static function type(string $type): Closure
+    public static function notAnyOf(mixed ...$alternatives): Argument
     {
-        return static fn (mixed $value): bool => $value instanceof $type;
+        return Argument::not(Argument::any(...$alternatives));
     }
 
-    public static function isType(string $type): Closure
+    public static function on(Closure $matcher): Argument
+    {
+        return Argument::satisfies($matcher);
+    }
+
+    public static function satisfies(Closure $matcher): Argument
+    {
+        return Argument::satisfies($matcher);
+    }
+
+    public static function all(Closure $matcher): Argument
+    {
+        return Argument::all($matcher);
+    }
+
+    public static function type(string $type): Argument
+    {
+        return Argument::type($type);
+    }
+
+    public static function isType(string $type): Argument
     {
         return self::type($type);
     }
 
-    public static function contains(mixed $value): Closure
+    public static function contains(mixed $value): Argument
     {
-        return static fn (mixed $actual): bool => is_array($actual) ? in_array($value, $actual, true) : str_contains((string) $actual, (string) $value);
+        return Argument::contains($value);
+    }
+
+    public static function same(mixed $value): Argument
+    {
+        return Argument::same($value);
+    }
+
+    public static function isSame(mixed $value): Argument
+    {
+        return Argument::same($value);
+    }
+
+    public static function not(mixed $value): Argument
+    {
+        return Argument::not($value);
+    }
+
+    public static function pattern(string $pattern): Argument
+    {
+        return Argument::pattern($pattern);
+    }
+
+    public static function matches(string $pattern): Argument
+    {
+        return Argument::pattern($pattern);
+    }
+
+    public static function capture(mixed &$reference): Argument
+    {
+        return Argument::capture($reference);
+    }
+
+    public static function remaining(): Argument
+    {
+        return Argument::remaining();
+    }
+
+    public static function none(): Argument
+    {
+        return Argument::none();
     }
 
     public static function resetContainer(): void
@@ -75,7 +136,11 @@ final class Mockery
     public static function close(): void
     {
         $factory = self::$factory;
+        $count   = $factory?->expectationCount() ?? 0;
         self::$factory = null;
         $factory?->verify();
+        if ($count > 0) {
+            Assertions::$count += $count;
+        }
     }
 }

@@ -39,7 +39,9 @@ final class Runner
 
     /**
      * A `.php` file is the project's source, read for the tests written inside it (Inline):
-     * no scope file reaches it and it has no steps.
+     * no scope file reaches it and it has no steps. A Markdown document may hold several test
+     * files (D-211): each cell compiles on its own, while functions and classes are shared in
+     * document order, and every test still gets its own uses() instance and hooks.
      *
      * @return int 0 when every test reported, 2 when the file could not be read or loaded
      */
@@ -52,115 +54,245 @@ final class Runner
             foreach ($inline ? [] : $this->scopes($path) as $scope) {
                 $scopes[$scope] = $this->load($scope);
             }
-            $own = $inline ? Inline::registry($path) : $this->load($path);
+            $markdown = '';
+            $cells    = [];
+            if ($inline) {
+                $groups = [['anchor' => '', 'registry' => Inline::registry($path), 'error' => null]];
+            } else {
+                $markdown = @file_get_contents($path);
+                if ($markdown === false) {
+                    throw new LogicException("cannot read {$path}");
+                }
+                $cells = Markdown::cells($markdown);
+                $multi = count($cells) > 1;
+                $groups = [];
+                if ($cells === []) {
+                    $groups[] = ['anchor' => '', 'registry' => new Registry(), 'error' => null];
+                } else {
+                    foreach ($cells as $cell) {
+                        try {
+                            $code     = substr(Markdown::located(Markdown::compileCell($markdown, $cell), $path), strlen('<?php'));
+                            $registry = new Registry();
+                            $registry->reading(static function () use ($code): void {
+                                eval($code);
+                            });
+                            $groups[] = ['anchor' => $cell['anchor'], 'registry' => $registry, 'error' => null];
+                        } catch (Throwable $e) {
+                            if (!$multi) {
+                                throw $e;
+                            }
+                            $groups[] = ['anchor' => $cell['anchor'], 'registry' => new Registry(), 'error' => $e];
+                        }
+                    }
+                }
+            }
         } catch (Throwable $e) {
             fwrite(STDERR, "crucible runner: {$file} did not load: " . self::describe($e) . "\n");
 
             return 2;
         }
+        $multi = count($cells) > 1;
 
-        // A file that runs alone says so and waits for crucible's answer,
-        // sent once no other file runs. No answer is a run with no other file.
-        if ($own->alone) {
-            Binary::ask('suite:alone', ['file' => $file]);
+        // A file (or any of its cells) that runs alone says so and waits for
+        // crucible's answer, sent once no other file runs.
+        foreach ($groups as $group) {
+            if ($group['error'] === null && $group['registry']->alone) {
+                Binary::ask('suite:alone', ['file' => $file]);
+                break;
+            }
         }
 
         Snapshot::begin($path);
         $this->events->emit('suite:start', ['file' => $file]);
         $counts  = [];
         $leftOut = 0;
-        /** @var array<string, array{passed: bool, value: mixed, rows: bool}> $done each test that ran, by its id in the file */
-        $done = [];
-        // The file's steps, in the order their tests run, and whether every test of each passed.
-        $steps = $inline ? [] : Markdown::steps((string) file_get_contents($path));
-        /** @var list<string> $order */
-        $order = [];
-        /** @var array<string, bool> $stepPassed */
-        $stepPassed = [];
+        $steps   = $inline ? [] : Markdown::steps($markdown);
 
-        // The class hooks and then the file's run once, before its tests; one
-        // that throws is every test's error.
-        try {
-            $case    = $this->caseClass($path, $own, $scopes);
-            $caseErr = null;
-            if (method_exists($case, 'setUpBeforeClass')) {
-                $case::setUpBeforeClass();
-            }
-            foreach ($own->fileHooks['first'] as $hook) {
-                self::fileHook($hook, $case)();
-            }
-        } catch (Throwable $e) {
-            $case    = self::BASE;
-            $caseErr = $e;
-        }
-
-        foreach ($own->tests as $call) {
-            $after = [];
-            try {
-                $rows  = $this->rows($call, $own);
-                $after = $this->after($call, $done);
-            } catch (Throwable $e) {
-                $rows = ['' => $e];
-            }
-            // A test under a Step heading runs once every test of the step above passed.
-            $step    = $call->line === null ? null : ($steps[$call->line] ?? null);
-            $stopped = null;
-            if ($step !== null) {
-                if (!in_array($step, $order, true)) {
-                    $order[] = $step;
-                }
-                $above = $order[(int) array_search($step, $order, true) - 1] ?? null;
-                // A step the filter left out whole stops nothing.
-                if ($above !== null && !($stepPassed[$above] ?? true)) {
-                    $stopped = "the step above, `{$above}`, did not pass";
-                }
-            }
-            $unmet = is_string($after) ? $after : $stopped;
-
-            $passed = true;
-            $value  = null;
-            $ran    = false;
-            foreach ($rows as $key => $args) {
-                $id = $file . '::' . $call->id() . ($key === '' ? '' : '#' . $key);
-                if ($this->filter !== null && !$this->filter->matches($id)) {
-                    $leftOut++;
-                    continue;
-                }
-                $ran = true;
-                if (is_array($args) && is_array($after)) {
-                    $args = [...$args, ...$after];
-                }
-                [$outcome, $value] = $this->test($id, $call, $args, $unmet, $case, $caseErr, $own->hooks);
-                $counts[$outcome] = ($counts[$outcome] ?? 0) + 1;
-                $passed = $passed && $outcome === 'pass';
-            }
-            if (!$ran) {
+        // Each cell's case class, from its own uses() and the scopes above it.
+        foreach ($groups as &$group) {
+            $group['caseErr'] = null;
+            $group['hookErr'] = null;
+            if ($group['error'] !== null) {
+                $group['case'] = self::BASE;
                 continue;
             }
-            $done[$call->id()] = ['passed' => $passed, 'value' => $value, 'rows' => array_key_first($rows) !== ''];
-            if ($step !== null) {
-                $stepPassed[$step] = ($stepPassed[$step] ?? true) && $passed;
+            try {
+                $group['case'] = $this->caseClass($path, $group['registry'], $scopes);
+            } catch (Throwable $e) {
+                $group['case']    = self::BASE;
+                $group['caseErr'] = $e;
+            }
+        }
+        unset($group);
+
+        // setUpBeforeClass runs once per case class the document uses.
+        $setUp = [];
+        foreach ($groups as $group) {
+            if ($group['error'] !== null || $group['caseErr'] !== null) {
+                continue;
+            }
+            $case = $group['case'];
+            if (array_key_exists($case, $setUp)) {
+                continue;
+            }
+            try {
+                if (method_exists($case, 'setUpBeforeClass')) {
+                    $case::setUpBeforeClass();
+                }
+                $setUp[$case] = null;
+            } catch (Throwable $e) {
+                $setUp[$case] = $e;
+                foreach ($groups as &$other) {
+                    if ($other['error'] === null && $other['case'] === $case) {
+                        $other['caseErr'] = $e;
+                        $other['case']    = self::BASE;
+                    }
+                }
+                unset($other);
+            }
+        }
+
+        // The document's beforeAll hooks run at the start of its group, in
+        // document order, once per cell that has its own.
+        foreach ($groups as &$group) {
+            if ($group['error'] !== null || $group['caseErr'] !== null) {
+                continue;
+            }
+            foreach ($group['registry']->fileHooks['first'] as $hook) {
+                try {
+                    self::fileHook($hook, $group['case'])();
+                } catch (Throwable $e) {
+                    $group['hookErr'] = $e;
+                    break;
+                }
+            }
+        }
+        unset($group);
+
+        // Names declared across the document, so a depends() that crosses a
+        // test file boundary or names a duplicate is refused by name (D-213).
+        $allNames = [];
+        foreach ($groups as $group) {
+            foreach ($group['registry']->tests as $declared) {
+                $entry = ['anchor' => $group['anchor'], 'id' => $declared->id()];
+                $allNames[$declared->id()][] = $entry;
+                if ($declared->name !== $declared->id()) {
+                    $allNames[$declared->name][] = $entry;
+                }
+            }
+        }
+        foreach ($allNames as $key => &$entries) {
+            $unique = [];
+            foreach ($entries as $entry) {
+                $unique[$entry['anchor'] . "\0" . $entry['id']] = $entry;
+            }
+            $entries = array_values($unique);
+        }
+        unset($entries);
+
+        foreach ($groups as $group) {
+            $anchor  = $group['anchor'];
+            $prefix  = $file . ($multi ? '#' . $anchor : '') . '::';
+            $own     = $group['registry'];
+            $case    = $group['case'];
+            $caseErr = $group['hookErr'] ?? $group['caseErr'];
+            $calls   = $own->tests;
+            if ($group['error'] !== null) {
+                $error   = $group['error'];
+                $calls   = [new TestCall('compile error', static function () use ($error): void {
+                    throw $error;
+                }, [])];
+                $case    = self::BASE;
+                $caseErr = null;
+            }
+            /** @var array<string, array{passed: bool, value: mixed, rows: bool}> $done each test that ran, by its id in the cell */
+            $done       = [];
+            /** @var list<string> $order */
+            $order      = [];
+            /** @var array<string, bool> $stepPassed */
+            $stepPassed = [];
+
+            foreach ($calls as $call) {
+                $after = [];
+                try {
+                    $rows  = $this->rows($call, $own);
+                    $after = $this->after($call, $done, $allNames, $anchor);
+                } catch (Throwable $e) {
+                    $rows = ['' => $e];
+                }
+                // A test under a Step heading runs once every test of the step above passed.
+                $step    = $call->line === null ? null : ($steps[$call->line] ?? null);
+                $stopped = null;
+                if ($step !== null) {
+                    if (!in_array($step, $order, true)) {
+                        $order[] = $step;
+                    }
+                    $above = $order[(int) array_search($step, $order, true) - 1] ?? null;
+                    // A step the filter left out whole stops nothing.
+                    if ($above !== null && !($stepPassed[$above] ?? true)) {
+                        $stopped = "the step above, `{$above}`, did not pass";
+                    }
+                }
+                $unmet = is_string($after) ? $after : $stopped;
+
+                $passed = true;
+                $value  = null;
+                $ran    = false;
+                foreach ($rows as $key => $args) {
+                    $id = $prefix . $call->id() . ($key === '' ? '' : '#' . $key);
+                    if ($this->filter !== null && !$this->filter->matches($id)) {
+                        $leftOut++;
+                        continue;
+                    }
+                    $ran = true;
+                    if (is_array($args) && is_array($after)) {
+                        $args = [...$args, ...$after];
+                    }
+                    $snapshotTest = $multi ? $anchor . '::' . $call->id() : $call->id();
+                    [$outcome, $value] = $this->test($id, $call, $args, $unmet, $case, $caseErr, $own->hooks, $snapshotTest);
+                    $counts[$outcome] = ($counts[$outcome] ?? 0) + 1;
+                    $passed = $passed && $outcome === 'pass';
+                }
+                if (!$ran) {
+                    continue;
+                }
+                $done[$call->id()] = ['passed' => $passed, 'value' => $value, 'rows' => array_key_first($rows) !== ''];
+                if ($step !== null) {
+                    $stepPassed[$step] = ($stepPassed[$step] ?? true) && $passed;
+                }
             }
         }
 
         Snapshot::finish();
         $this->events->emit('suite:finish', ['file' => $file, 'counts' => $counts === [] ? (object) [] : $counts, 'left_out' => $leftOut]);
 
-        // After the last test no test is left to carry an error, so a file or
-        // class teardown that throws breaks the file. The file's own runs
-        // first, the class's after, the way in reversed.
-        if ($caseErr === null) {
-            $where = 'afterAll';
+        // After the last test no test is left to carry an error, so a teardown
+        // that throws breaks the file. afterAll hooks run in document order,
+        // then tearDownAfterClass for each case whose setup succeeded.
+        foreach ($groups as $group) {
+            if ($group['error'] !== null || $group['caseErr'] !== null || $group['hookErr'] !== null) {
+                continue;
+            }
             try {
-                foreach ($own->fileHooks['last'] as $hook) {
-                    self::fileHook($hook, $case)();
+                foreach ($group['registry']->fileHooks['last'] as $hook) {
+                    self::fileHook($hook, $group['case'])();
                 }
-                $where = 'tearDownAfterClass';
+            } catch (Throwable $e) {
+                fwrite(STDERR, "crucible runner: {$file}: afterAll: " . self::describe($e) . "\n");
+
+                return 2;
+            }
+        }
+        foreach ($setUp as $case => $error) {
+            if ($error !== null) {
+                continue;
+            }
+            try {
                 if (method_exists($case, 'tearDownAfterClass')) {
                     $case::tearDownAfterClass();
                 }
             } catch (Throwable $e) {
-                fwrite(STDERR, "crucible runner: {$file}: {$where}: " . self::describe($e) . "\n");
+                fwrite(STDERR, "crucible runner: {$file}: tearDownAfterClass: " . self::describe($e) . "\n");
 
                 return 2;
             }
@@ -178,7 +310,7 @@ final class Runner
      *
      * @return list<mixed>|string
      */
-    private function after(TestCall $call, array $done): array|string
+    private function after(TestCall $call, array $done, array $allNames = [], string $anchor = ''): array|string
     {
         $values = [];
         foreach ($call->depends as $name) {
@@ -189,10 +321,23 @@ final class Runner
                     break;
                 }
             }
-            if ($id === null && $this->filter !== null) {
-                return "it depends on `{$name}`, which the filter left out";
-            }
             if ($id === null) {
+                $matches = [];
+                foreach ([implode(' > ', [...$call->describe, $name]), $name] as $candidate) {
+                    foreach ($allNames[$candidate] ?? [] as $entry) {
+                        $matches[$entry['anchor'] . "\0" . $entry['id']] = $entry;
+                    }
+                }
+                $matches = array_values($matches);
+                if (count($matches) > 1) {
+                    throw new LogicException("{$call->name} depends on `{$name}`, which is declared more than once in the document");
+                }
+                if ($matches !== [] && $matches[0]['anchor'] !== $anchor) {
+                    throw new LogicException("{$call->name} depends on `{$name}`, which is declared in another test file");
+                }
+                if ($this->filter !== null) {
+                    return "it depends on `{$name}`, which the filter left out";
+                }
                 throw new LogicException("{$call->name} depends on `{$name}`, and no test above it has that name");
             }
             if ($done[$id]['rows']) {
@@ -223,10 +368,10 @@ final class Runner
      *
      * @return array{string, mixed}
      */
-    private function test(string $id, TestCall $call, array|Throwable $args, ?string $unmet, string $case, ?Throwable $caseErr, array $hooks): array
+    private function test(string $id, TestCall $call, array|Throwable $args, ?string $unmet, string $case, ?Throwable $caseErr, array $hooks, ?string $snapshotTest = null): array
     {
         $this->events->emit('test:start', ['id' => $id]);
-        Snapshot::test($call->id());
+        Snapshot::test($snapshotTest ?? $call->id());
         Assertions::$count = 0;
         $started = hrtime(true);
         $level   = ob_get_level();
@@ -515,7 +660,7 @@ final class Runner
         if ($markdown === false) {
             throw new LogicException("cannot read {$path}");
         }
-        $code     = substr(Markdown::located(Markdown::toPhp($markdown), $path), strlen('<?php '));
+        $code     = substr(Markdown::located(Markdown::toPhp($markdown), $path), strlen('<?php'));
         $registry = new Registry();
         $registry->reading(static function () use ($code): void {
             eval($code);

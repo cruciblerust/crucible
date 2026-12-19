@@ -198,7 +198,8 @@ On the JavaScript side:
 
 On the PHP side:
 
-- **`.crucible.md`** — the test file; its code is the `php` fences, its prose says why.
+- **`.crucible.md`** — the test file; its `php` fences are the code and its prose says why. A
+  document may hold several test files by heading or `/@file name/`, with anchored ids.
 - **Crucible's API, Pest's meanings** — `it`, `describe`, `expect`, datasets, hooks; a test
   written for Pest is read as Pest means it, with no Pest installed.
 - **The PHPUnit names** — answered only when the run declares them, for the Laravel and vendor

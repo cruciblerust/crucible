@@ -170,6 +170,16 @@ final class Factory
         return 'mixed';
     }
 
+    public function expectationCount(): int
+    {
+        $count = 0;
+        foreach ($this->states as $state) {
+            $count += $state->expectationCount();
+        }
+
+        return $count;
+    }
+
     public function verify(): void
     {
         foreach ($this->states as $state) {

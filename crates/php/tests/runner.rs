@@ -523,7 +523,7 @@ fn each_test_ends_as_its_kind_says() {
         ),
         ("it takes a matcher a file adds", "pass"),
         ("it fails as the added matcher fails", "fail"),
-        ("it refuses to turn an added matcher around", "error"),
+        ("it turns an added matcher around", "pass"),
         (
             "it reaches a method the value answers through __call",
             "pass",
@@ -1103,4 +1103,395 @@ fn a_doctest_that_does_not_parse_stops_the_file_and_names_it() {
         "{stderr}"
     );
     assert!(stderr.contains("in `expect(1)->toBe(`"), "{stderr}");
+}
+
+/// Writes `markdown` to `file` under a fresh root and returns that root.
+fn write_case(test: &str, file: &str, markdown: &str) -> PathBuf {
+    let root = scratch(test);
+    let path = root.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, markdown).unwrap();
+    root
+}
+
+/// Outcome and message of every test: finish, keyed by the full test id.
+fn by_id(frames: &[Frame]) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let mut outcomes = BTreeMap::new();
+    let mut messages = BTreeMap::new();
+    for frame in frames.iter().filter(|frame| frame.event == "test:finish") {
+        let id = frame.payload["id"].as_str().unwrap().to_owned();
+        outcomes.insert(
+            id.clone(),
+            frame.payload["outcome"].as_str().unwrap().to_owned(),
+        );
+        messages.insert(
+            id,
+            frame
+                .payload
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    (outcomes, messages)
+}
+
+/// Writes and runs one Markdown document, returning its output and per-test maps.
+fn run_markdown(
+    test: &str,
+    file: &str,
+    markdown: &str,
+) -> (Output, BTreeMap<String, String>, BTreeMap<String, String>) {
+    let root = write_case(&format!("{test}-root"), file, markdown);
+    let output = output(test, &root, &[], &[], file);
+    let (outcomes, messages) = by_id(&frames(&output));
+    let _ = std::fs::remove_dir_all(&root);
+    (output, outcomes, messages)
+}
+
+#[test]
+fn markdown_workbooks_split_cells_share_definitions_and_carry_anchors() {
+    let root = write_case(
+        "workbook",
+        "tests/Workbook.crucible.md",
+        r#"# Cart
+
+Documentation only.
+
+## Totals
+
+```php
+trait WorkbookTrait
+{
+    public function helper(): string
+    {
+        return 'cell';
+    }
+}
+
+function workbook_double(int $n): int
+{
+    return $n * 2;
+}
+
+it('adds the lines', function (): void {
+    expect(workbook_double(2))->toBe(4);
+});
+```
+
+## Discounts
+
+```php
+uses(WorkbookTrait::class);
+
+it('applies the code', function (): void {
+    expect(workbook_double(3))->toBe(6);
+    expect($this->helper())->toBe('cell');
+});
+```
+
+## Snapshots
+
+```php
+it('snapshots the same name', function (): void {
+    expect('value')->toMatchSnapshot();
+});
+```
+
+## Broken
+
+```php
+function broken( {
+```
+
+## After
+
+```php
+it('runs after a broken cell', function (): void {
+    expect(workbook_double(4))->toBe(8);
+});
+```
+"#,
+    );
+    let output = output(
+        "workbook-runner",
+        &root,
+        &[],
+        &[],
+        "tests/Workbook.crucible.md",
+    );
+    let (outcomes, _) = by_id(&frames(&output));
+    let snap = std::fs::read_to_string(root.join("tests/__snapshots__/Workbook.crucible.md.snap"))
+        .unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    let base = "tests/Workbook.crucible.md";
+    assert_eq!(
+        outcomes,
+        table(&[
+            (
+                "tests/Workbook.crucible.md#totals::it adds the lines",
+                "pass"
+            ),
+            (
+                "tests/Workbook.crucible.md#discounts::it applies the code",
+                "pass"
+            ),
+            (
+                "tests/Workbook.crucible.md#snapshots::it snapshots the same name",
+                "pass"
+            ),
+            ("tests/Workbook.crucible.md#broken::compile error", "error"),
+            (
+                "tests/Workbook.crucible.md#after::it runs after a broken cell",
+                "pass"
+            ),
+        ]),
+        "outcomes: {outcomes:?}\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        snap.contains("snapshots::it snapshots the same name 1"),
+        "snapshot: {snap}"
+    );
+    assert_eq!(Some(0), output.status.code());
+}
+
+#[test]
+fn markdown_workbook_at_file_marker_splits_a_heading() {
+    let (output, outcomes, _) = run_markdown(
+        "at-file",
+        "tests/Split.crucible.md",
+        r#"# Split
+
+## Extra
+
+```php
+it('one', function (): void { expect(1)->toBe(1); });
+```
+
+```php
+/** @file Second */
+it('two', function (): void { expect(2)->toBe(2); });
+```
+"#,
+    );
+    assert_eq!(
+        outcomes.keys().cloned().collect::<Vec<_>>(),
+        vec![
+            "tests/Split.crucible.md#extra::it one".to_owned(),
+            "tests/Split.crucible.md#second::it two".to_owned(),
+        ],
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn markdown_workbook_refuses_a_dependency_across_cells() {
+    let (_, outcomes, messages) = run_markdown(
+        "workbook-depends",
+        "tests/Depends.crucible.md",
+        r#"# Depends
+
+## One
+
+```php
+it('a', function (): void { expect(1)->toBe(1); })->depends('it b');
+```
+
+## Two
+
+```php
+it('b', function (): void { expect(2)->toBe(2); });
+```
+"#,
+    );
+    assert_eq!(
+        outcomes,
+        table(&[
+            ("tests/Depends.crucible.md#one::it a", "error"),
+            ("tests/Depends.crucible.md#two::it b", "pass"),
+        ]),
+        "{outcomes:?}"
+    );
+    assert!(
+        messages["tests/Depends.crucible.md#one::it a"].contains("declared in another test file"),
+        "{}",
+        messages["tests/Depends.crucible.md#one::it a"]
+    );
+}
+
+#[test]
+fn markdown_commonmark_fences_and_block_open_tags_compile() {
+    let (output, outcomes, _) = run_markdown(
+        "commonmark",
+        "tests/Common.crucible.md",
+        r#"# CommonMark
+
+~~~php title="one"
+<?php
+it('runs a tilde fence', function (): void {
+    expect(true)->toBeTrue();
+});
+~~~
+
+   ```php extra
+it('runs an indented fence', function (): void {
+    expect(2)->toBe(2);
+});
+   ```
+
+```text
+it('is not code', function (): void { expect(false)->toBeTrue(); });
+```
+"#,
+    );
+    assert_eq!(
+        outcomes,
+        table(&[
+            ("tests/Common.crucible.md::it runs a tilde fence", "pass"),
+            (
+                "tests/Common.crucible.md::it runs an indented fence",
+                "pass"
+            ),
+        ]),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn double_engine_harvests_matchers_specificity_returns_defaults_and_assertion_counts() {
+    let root = write_case(
+        "double-harvest",
+        "tests/Harvest.crucible.md",
+        r#"# Harvest
+
+```php
+use Crucible2\Runner\Double\Argument;
+
+interface Ledger
+{
+    public function add(string $key, int $amount = 0): bool;
+    public function name(): string;
+    public function total(): int;
+    public function status(): Status;
+    public function itself(): self;
+}
+
+enum Status: string
+{
+    case Open = 'open';
+    case Closed = 'closed';
+}
+
+it('matches arguments with matcher objects', function (): void {
+    $mock = $this->createMock(Ledger::class);
+    $mock->method('add')->with(Argument::type('string'), Argument::any())->willReturn(true);
+    expect($mock->add('a', 1))->toBeTrue();
+    expect($mock->add('b', 0))->toBeTrue();
+});
+
+it('captures and accepts remaining arguments', function (): void {
+    $mock = $this->createMock(Ledger::class);
+    $captured = null;
+    $mock->method('add')->with(Argument::capture($captured), Argument::remaining())->willReturn(true);
+    expect($mock->add('key', 7))->toBeTrue();
+    expect($captured)->toBe('key');
+});
+
+it('prefers specific expectations and returns sequentially', function (): void {
+    $mock = $this->createMock(Ledger::class);
+    $mock->method('add')->with(Argument::any(), Argument::any())->willReturn(false);
+    $mock->method('add')->with('x', 1)->willReturn(true);
+    $mock->method('total')->willReturn(1, 2);
+    expect($mock->add('x', 1))->toBeTrue();
+    expect($mock->add('y', 2))->toBeFalse();
+    expect($mock->total())->toBe(1);
+    expect($mock->total())->toBe(2);
+    expect($mock->total())->toBe(2);
+});
+
+it('returns safe defaults by type', function (): void {
+    $mock = $this->createMock(Ledger::class);
+    expect($mock->name())->toBe('');
+    expect($mock->total())->toBe(0);
+    expect($mock->status())->toBe(Status::Open);
+    expect($mock->itself())->toBe($mock);
+});
+
+it('counts verified expectations as assertions', function (): void {
+    $mock = $this->createMock(Ledger::class);
+    $mock->expects($this->once())->method('add')->with('x')->willReturn(true);
+    $mock->add('x');
+});
+
+expect()->extend('toBeSeven', function (): void {
+    expect($this->value)->toBe(7);
+});
+
+it('negates an added matcher when its positive form fails', function (): void {
+    expect(8)->not->toBeSeven();
+});
+
+it('fails a negated added matcher when its positive form holds', function (): void {
+    expect(7)->not->toBeSeven();
+});
+
+it('shows a toThrow failure message', function (): void {
+    expect(function (): void {
+        throw new RuntimeException('nope');
+    })->toThrow(RuntimeException::class, 'boom', 'the top message');
+});
+```
+"#,
+    );
+    let output = output(
+        "double-harvest-runner",
+        &root,
+        &[],
+        &[],
+        "tests/Harvest.crucible.md",
+    );
+    let (outcomes, messages) = by_id(&frames(&output));
+    let _ = std::fs::remove_dir_all(&root);
+    let base = "tests/Harvest.crucible.md::";
+    let renamed = |rows: &[(&str, &str)]| -> BTreeMap<String, String> {
+        rows.iter()
+            .map(|(id, value)| ((*id).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        outcomes
+            .iter()
+            .map(|(id, value)| (id.strip_prefix(base).unwrap().to_owned(), value.clone()))
+            .collect::<BTreeMap<_, _>>(),
+        renamed(&[
+            ("it matches arguments with matcher objects", "pass"),
+            ("it captures and accepts remaining arguments", "pass"),
+            (
+                "it prefers specific expectations and returns sequentially",
+                "pass"
+            ),
+            ("it returns safe defaults by type", "pass"),
+            ("it counts verified expectations as assertions", "pass"),
+            (
+                "it negates an added matcher when its positive form fails",
+                "pass"
+            ),
+            (
+                "it fails a negated added matcher when its positive form holds",
+                "fail"
+            ),
+            ("it shows a toThrow failure message", "fail"),
+        ]),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let message = &messages["tests/Harvest.crucible.md::it shows a toThrow failure message"];
+    assert!(
+        message.starts_with("the top message\nExpected"),
+        "{message}"
+    );
 }

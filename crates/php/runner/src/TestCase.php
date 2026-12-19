@@ -131,9 +131,13 @@ class TestCase extends PhpUnit\Assert
     /** Called by the runner after tearDown; unmet expectations fail the test. */
     final public function verifyTestDoubles(): void
     {
+        $count = $this->doubles?->expectationCount() ?? 0;
         $this->doubles?->verify();
         $this->doubles = null;
         Double\Mockery::close();
+        if ($count > 0) {
+            Assertions::$count += $count;
+        }
     }
 
     /** The test's name, as its id writes it after the file. */
