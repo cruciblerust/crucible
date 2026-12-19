@@ -1833,9 +1833,15 @@ copying its package structure:
 - **Developer loop**: `--parallel`, `--shard M/N`, `--dirty`, `--exclude-filter`,
   `--run-test-id`, `--test-id-filter-file`, `--test-files-file`, `--watch`,
   `--update-snapshots`, `--phpstan-init`; helper subcommands `extensions`, `migrate-config`
-  (phpunit.xml to a starter crucible.md), `mutation-index` (covered lines to tests) and `mutate`
-  (comparison-operator mutation proof using the coverage index). A full Kaly-style resource
-  planner/proof engine is not ported.
+  (phpunit.xml to a starter crucible.md, detecting Vite/Vue tests and vc-test workers too),
+  `mutation-index` (covered lines to tests) and `mutate` (comparison-operator mutation proof
+  with `file:line` targeting, `--require-detected`, `--json=proof.json`, restoration
+  verification and per-mutant verdicts). A full Kaly-style resource planner/proof engine is not
+  ported.
+- **Cross-side fixture**: `crates/js/tests/fixture-vue` pairs a PHP test with Vue SFC tests; the
+  CLI test `php_and_vue_sfc_tests_run_together_with_coverage` runs both concurrently through the
+  built-in JS runner and project Vite, asserting one report and coverage-lines containing both
+  PHP and Vue source entries.
 
 ### D-082: one terminal UI for every side
 

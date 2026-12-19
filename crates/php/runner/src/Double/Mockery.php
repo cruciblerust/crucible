@@ -26,6 +26,20 @@ final class Mockery
         return self::factory()->create($abstract);
     }
 
+    /** A spy over a class or an existing object (the object's public state is copied). */
+    public static function spy(object|string $subject): object
+    {
+        $class = is_object($subject) ? $subject::class : $subject;
+        $mock = self::factory()->create($class);
+        if (is_object($subject)) {
+            foreach (get_object_vars($subject) as $key => $value) {
+                $mock->{$key} = $value;
+            }
+        }
+
+        return $mock;
+    }
+
     /** A loose argument matcher. */
     public static function any(): Closure
     {

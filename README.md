@@ -140,7 +140,9 @@ assertion surface, `Gen::of()`/`property()` tests, expanded
 arch rules, file and inline snapshots, and a bundled PHPStan extension whose narrowing is used
 by the `phpstan` check or installed with `--phpstan-init`. `--exclude-filter`, `--shard`,
 `--run-test-id`, `--test-files-file`, `--watch`, `--update-snapshots`, `extensions`,
-`migrate-config`, `mutation-index` and `mutate` cover the PHP developer loop. See the
+`migrate-config` (which also detects Vite/Vue tests and vc-test), `mutation-index` and
+`mutate` (`file:line`, `--require-detected`, `--json=proof.json`, restoration verification)
+cover the PHP developer loop. See the
 [manual](MANUAL.md), section 9.
 
 ## The JavaScript side

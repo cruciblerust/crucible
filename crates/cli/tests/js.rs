@@ -129,6 +129,50 @@ fn php_and_js_files_share_one_run() {
 }
 
 #[test]
+fn php_and_vue_sfc_tests_run_together_with_coverage() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../js/tests/fixture-vue");
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let config_path = dir.path().join("crucible.md");
+    let config = serde_json::json!({
+        "js": {},
+        "source": ["src"],
+        "cacheDirectory": cache.to_string_lossy(),
+    });
+    std::fs::write(&config_path, format!("```json\n{config}\n```\n")).unwrap();
+    let output = crucible(
+        &root,
+        &[
+            "--config",
+            config_path.to_str().unwrap(),
+            "--filter",
+            "/renders its props|meets the php side/",
+            "--coverage",
+            "--format",
+            "agent",
+        ],
+    );
+    let text = said(&output);
+    assert_eq!(Some(0), output.status.code(), "{text}");
+    says(&text, &["2 tests in 2 files", "2 pass"]);
+    let coverage = std::fs::read_to_string(cache.join("coverage-lines.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&coverage).unwrap();
+    let tests = value["tests"].as_object().expect("coverage tests");
+    assert!(
+        tests
+            .keys()
+            .any(|id| id.starts_with("tests/Counter.test.ts::")),
+        "no Vue test in {coverage}"
+    );
+    assert!(
+        tests
+            .keys()
+            .any(|id| id.starts_with("tests/Mixed.crucible.md::")),
+        "no PHP test in {coverage}"
+    );
+}
+
+#[test]
 fn php_and_js_files_run_at_the_same_time() {
     let root = project(
         "together",

@@ -269,6 +269,40 @@ fn tree_stamp(root: &Path) -> Option<u64> {
     Some(hash)
 }
 
+fn has_js_tests(root: &Path) -> bool {
+    fn walk(dir: &Path) -> bool {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if matches!(
+                name.as_str(),
+                "node_modules" | "vendor" | "target" | ".git" | ".crucible.cache"
+            ) {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                if walk(&path) {
+                    return true;
+                }
+            } else if name.ends_with(".test.ts")
+                || name.ends_with(".test.tsx")
+                || name.ends_with(".test.js")
+                || name.ends_with(".test.mjs")
+                || name.ends_with(".spec.ts")
+                || name.ends_with(".spec.js")
+                || name.ends_with(".spec.mjs")
+            {
+                return true;
+            }
+        }
+        false
+    }
+    walk(root)
+}
+
 fn migrate_config(args: &[String]) -> ExitCode {
     let root = root_from_args(args);
     let source = ["phpunit.xml", "phpunit.xml.dist"]
@@ -308,6 +342,37 @@ fn migrate_config(args: &[String]) -> ExitCode {
     }
     if !directories.is_empty() {
         fields.insert("tests".to_owned(), Value::from(directories));
+    }
+    if root.join("composer.json").is_file() {
+        fields.insert("declare".to_owned(), serde_json::json!(["phpunit"]));
+    }
+    let mut source_dirs = Vec::new();
+    for folder in ["app", "src"] {
+        if root.join(folder).is_dir() {
+            source_dirs.push(folder);
+        }
+    }
+    if !source_dirs.is_empty() {
+        fields.insert("source".to_owned(), serde_json::json!(source_dirs));
+    }
+    let vc_test = root.join("scripts/vc-test/cli.mjs");
+    if vc_test.is_file() {
+        fields.insert(
+            "js".to_owned(),
+            serde_json::json!({"runner": "scripts/vc-test/cli.mjs"}),
+        );
+    } else if [
+        "vite.config.ts",
+        "vite.config.js",
+        "vite.config.mjs",
+        "vitest.config.ts",
+        "vitest.config.js",
+    ]
+    .iter()
+    .any(|name| root.join(name).is_file())
+        || has_js_tests(&root)
+    {
+        fields.insert("js".to_owned(), serde_json::json!({}));
     }
     let path = root.join("crucible.md");
     if path.exists() {
@@ -378,6 +443,32 @@ fn mutate(args: &[String]) -> ExitCode {
         }
     }
     let root = root_from_args(args);
+    let mut target: Option<(String, u64)> = None;
+    let mut require_detected = false;
+    let mut json_path: Option<PathBuf> = None;
+    let mut at = 2;
+    while at < args.len() {
+        let arg = &args[at];
+        if arg == "--require-detected" {
+            require_detected = true;
+        } else if let Some(path) = arg.strip_prefix("--json=") {
+            json_path = Some(PathBuf::from(path));
+        } else if arg == "--json" {
+            if let Some(path) = args.get(at + 1) {
+                json_path = Some(PathBuf::from(path));
+                at += 1;
+            }
+        } else if matches!(arg.as_str(), "--root" | "--format" | "--jobs") {
+            at += 1;
+        } else if arg == "mutate" || arg.starts_with("--") {
+            // the subcommand and other flags
+        } else if let Some((file, line)) = arg.rsplit_once(':')
+            && let Ok(line) = line.parse::<u64>()
+        {
+            target = Some((file.replace('\\', "/"), line));
+        }
+        at += 1;
+    }
     let by_file = match coverage_by_line(&root) {
         Ok(by_file) => by_file,
         Err(why) => {
@@ -388,14 +479,27 @@ fn mutate(args: &[String]) -> ExitCode {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cargo-crucible"));
     let mut killed = 0usize;
     let mut survived = 0usize;
+    let mut restored = 0usize;
+    let mut restored_ok = 0usize;
+    let mut proved: Vec<Value> = Vec::new();
     let pairs = [("===", "!=="), ("!==", "==="), ("==", "!="), ("!=", "==")];
     for (file, lines) in by_file {
+        if let Some((wanted, _)) = &target
+            && wanted != &file
+        {
+            continue;
+        }
         let path = root.join(&file);
         let Ok(original) = fs::read_to_string(&path) else {
             continue;
         };
         let source_lines: Vec<&str> = original.lines().collect();
         for (line, tests) in lines {
+            if let Some((_, wanted)) = &target
+                && *wanted != line
+            {
+                continue;
+            }
             let Some(source) = source_lines.get((line as usize).saturating_sub(1)) else {
                 continue;
             };
@@ -410,7 +514,7 @@ fn mutate(args: &[String]) -> ExitCode {
                     mutated.push_str(part);
                 }
             }
-            let _guard = Restore {
+            let guard = Restore {
                 path: path.clone(),
                 text: original.clone(),
             };
@@ -433,23 +537,57 @@ fn mutate(args: &[String]) -> ExitCode {
                 Ok(output) => !output.status.success(),
                 Err(_) => false,
             };
-            drop(_guard);
+            drop(guard);
+            restored += 1;
+            if fs::read_to_string(&path).is_ok_and(|text| text == original) {
+                restored_ok += 1;
+            }
             if is_killed {
                 killed += 1;
                 println!("MUTANT {file}:{line} {from} -> {to} killed");
+                proved.push(serde_json::json!({"file": file, "line": line, "from": from, "to": to, "status": "killed"}));
             } else {
                 survived += 1;
                 println!("MUTANT {file}:{line} {from} -> {to} SURVIVED");
+                proved.push(serde_json::json!({"file": file, "line": line, "from": from, "to": to, "status": "survived"}));
             }
         }
     }
     let total = killed + survived;
-    println!("mutations: {killed}/{total} killed");
+    let restoration = if restored == restored_ok {
+        "verified"
+    } else {
+        "failed"
+    };
+    println!("mutations: {killed}/{total} killed; source restoration {restoration}");
+    if let Some(path) = json_path {
+        let report = serde_json::json!({
+            "kind": "mutation-proof",
+            "mutants": proved,
+            "summary": {"total": total, "killed": killed, "survived": survived},
+            "restoration": restoration,
+            "successful": survived == 0 && restored == restored_ok,
+        });
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(why) = fs::write(
+            &path,
+            serde_json::to_string_pretty(&report).unwrap_or_default(),
+        ) {
+            eprintln!("mutate: {}: {why}", path.display());
+            return ExitCode::from(2);
+        }
+    }
     if total == 0 {
         eprintln!("mutate: no mutable lines with coverage were found");
         return ExitCode::from(2);
     }
-    if survived == 0 {
+    if require_detected && survived > 0 {
+        eprintln!("mutate: detection requirement NOT SATISFIED ({survived} survived)");
+        return ExitCode::from(1);
+    }
+    if survived == 0 && restored == restored_ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

@@ -52,6 +52,11 @@ final class MethodStub
         return $this->expects(InvocationCount::never());
     }
 
+    public function zeroOrMoreTimes(): self
+    {
+        return $this->expects(InvocationCount::any());
+    }
+
     public function times(int $count): self
     {
         return $this->expects(InvocationCount::exactly($count));
@@ -96,6 +101,20 @@ final class MethodStub
     public function andReturn(mixed ...$values): self
     {
         return $this->willReturn(...$values);
+    }
+
+    public function andReturns(array $values): self
+    {
+        foreach ($values as $value) {
+            $this->willReturn($value);
+        }
+
+        return $this;
+    }
+
+    public function andReturnSelf(): self
+    {
+        return $this->willReturnSelf();
     }
 
     public function willReturnSelf(): self

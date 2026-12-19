@@ -939,7 +939,8 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
   automatic verification after `tearDown()`. Final, readonly classes and enums are refused by name.
   A run that declares `"declare": ["mockery"]` also aliases `Mockery` and `Mockery\MockInterface` to
   a small facade over the same doubles: `Mockery::mock(Foo::class)->shouldReceive('bar')->once()->
-  with(1)->andReturn(2)`, verified at test end by `Mockery::close()`.
+  with(1)->andReturn(2)`, verified at test end by `Mockery::close()`; `Mockery::spy()` and the
+  common `zeroOrMoreTimes`/`andReturns` spellings are included.
 - **Assertions and matchers**: the common PHPUnit `assert*` surface (types, strings, arrays,
   files and directories, JSON, XML, snapshots, shapes) and Pest-style expectation matchers,
   including Kaly-style `notTo*` aliases, `value()`, and an external `check()` helper.
