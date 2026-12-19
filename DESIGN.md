@@ -1970,3 +1970,11 @@ runner sets the context before loading each file; `api.mjs` exports `meta(key, f
 `globalThis.crucibleMeta`) and aliases `crucible` beside `vitest` in both Node and Vite loaders, and
 test/hook bodies receive the context object as their first argument. Root declaration frontmatter
 accepts `vars`, `tags`, `refs` and `fixtures` as context keys without changing run configuration.
+
+### D-092: frontmatter context on the Rust side
+
+The shared frontmatter parser moved to `crucible-rules::frontmatter` so the CLI and Rust side read
+one implementation. At startup the Rust side merges root `crucible.md` frontmatter, promotes
+`vars`, writes `meta.json` under the configured cache directory, and exports each top-level value
+as `CRUCIBLE_META_<UPPER_SNAKE>` (lists/maps as JSON) plus `CRUCIBLE_META_FILE`. Every cargo,
+nextest and rustdoc child inherits them. Per-Markdown-file merge remains future work.

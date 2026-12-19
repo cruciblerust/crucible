@@ -616,6 +616,7 @@ fn run() -> Result<()> {
     }
 
     let config = Config::load(&root, cli.config.as_deref(), cli.no_config)?;
+    expose_meta(&root, &config);
 
     if cli.list {
         return run_list(&root, format, cli.reproducible, &config);
@@ -1977,6 +1978,36 @@ fn run_report(cli: &Cli, root: &Path, config: &Config, progress: &Progress) -> R
     }
 
     Ok(report)
+}
+
+/// Expose root `crucible.md` frontmatter to Rust test processes as
+/// `CRUCIBLE_META_<KEY>` environment variables and a JSON file at
+/// `CRUCIBLE_META_FILE` under the cache directory.
+fn expose_meta(root: &Path, config: &Config) {
+    let Ok(context) = crucible_rules::frontmatter::context_for(root, "") else {
+        return;
+    };
+    if context.is_empty() {
+        return;
+    }
+    let cache = config.cache_directory();
+    if std::fs::create_dir_all(cache).is_err() {
+        return;
+    }
+    let file = cache.join("meta.json");
+    let Ok(text) = serde_json::to_string_pretty(&serde_json::Value::Object(context.clone())) else {
+        return;
+    };
+    if std::fs::write(&file, text).is_err() {
+        return;
+    }
+    // SAFETY: called once at startup before worker threads are spawned.
+    unsafe {
+        for (key, value) in crucible_rules::frontmatter::meta_env(&context) {
+            std::env::set_var(key, value);
+        }
+        std::env::set_var("CRUCIBLE_META_FILE", &file);
+    }
 }
 
 fn record(report: &mut Report, progress: &Progress, step: Step) {

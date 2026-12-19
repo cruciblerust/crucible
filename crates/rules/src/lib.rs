@@ -9,6 +9,7 @@
 use std::sync::LazyLock;
 
 pub mod embed;
+pub mod frontmatter;
 pub mod history;
 pub mod order;
 

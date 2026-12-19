@@ -874,7 +874,11 @@ numbers stay the Markdown's. The runner reads `uses` (test case classes/traits),
 `group`, `skip` (true or a reason), `alone`, `vars`, `tags`, `refs`, and per-anchor overrides
 under `cells`; unknown keys stay available as context. Frontmatter merges root `crucible.md` →
 ancestor directory `crucible.md` scopes → document → `cells.<anchor>`; maps merge, lists and
-scalars replace. Tests read the merged context with `meta('key', $default)` (dotted keys read
+scalars replace. JavaScript tests read it through `meta()`/the test context object (D-091); Rust tests read the root
+`crucible.md` frontmatter as `CRUCIBLE_META_<UPPER_SNAKE>` environment variables and as JSON at
+`CRUCIBLE_META_FILE` under the cache directory.
+
+Tests read the merged context with `meta('key', $default)` (dotted keys read
 nested maps), `$this->meta(...)`, or by naming a closure parameter after a `vars` key:
 
 ```yaml
@@ -1253,7 +1257,7 @@ Not yet:
   dataset/table closure typing and Pest `$this` hook-property extensions of PHP Crucible are not
   ported yet, `mutate` is a small comparison-operator mutation proof over covered lines, and
   Markdown documents do not yet carry JS/TS cells.
-- the Rust side does not yet expose the frontmatter context; JS exposes it as `meta()` from `vitest`/`crucible` and a context object on test/hook bodies;
+- the Rust side exposes root frontmatter as environment variables (`CRUCIBLE_META_<KEY>`) and `CRUCIBLE_META_FILE` (JSON under the cache directory), not per-Markdown-file context yet;
 - the built-in JavaScript runner's Vitest API is `describe`, `test`/`it`, hooks,
   `only`/`skip`/`todo`/`skipIf`/`runIf`, `it.each`, `expect`'s matchers, `vi.fn`/`vi.spyOn` and
   fake timers (`vi.useFakeTimers` with advance/run and `vi.setSystemTime`), `expect.extend`,

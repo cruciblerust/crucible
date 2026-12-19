@@ -108,7 +108,7 @@ pub struct Start<'a> {
 pub fn write_meta(root: &Path, cache: &Path, files: &[String]) -> Result<Option<PathBuf>, String> {
     let mut map = serde_json::Map::new();
     for file in files {
-        let context = crate::declared::context_for(root, file)?;
+        let context = crucible_rules::frontmatter::context_for(root, file)?;
         if !context.is_empty() {
             map.insert(file.clone(), serde_json::Value::Object(context));
         }
