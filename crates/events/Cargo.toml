@@ -10,5 +10,5 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-crucible-rules = { path = "../rules", version = "1.3.0" }
+crucible-rules = { path = "../rules", version = "1.4.0" }
 serde_json.workspace = true

@@ -175,6 +175,35 @@ fn toml_path(path: &Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
 
+/// The project's PHPStan, in the one argument shape checks and type tests share.
+pub(crate) fn phpstan_command(
+    php: &str,
+    root: &Path,
+    configuration: &Path,
+    memory_limit: Option<&str>,
+    runner: &Runner,
+) -> Command {
+    let mut command = Command::new(php);
+    command.arg(root.join("vendor/bin/phpstan")).args([
+        "analyse",
+        "--error-format=json",
+        "--no-progress",
+        "--no-interaction",
+    ]);
+    if let Some(limit) = memory_limit {
+        command.arg(format!("--memory-limit={limit}"));
+    }
+    command
+        .arg(format!("--configuration={}", configuration.display()))
+        .arg(format!(
+            "--autoload-file={}",
+            runner.dir().join("phpstan/autoload.php").display()
+        ))
+        .current_dir(root)
+        .stdin(Stdio::null());
+    command
+}
+
 /// How many findings PHPStan reports, against none.
 fn phpstan(
     php: &str,
@@ -221,25 +250,7 @@ fn phpstan(
         }
         _ => user,
     };
-    let mut command = Command::new(php);
-    command.arg(&binary).args([
-        "analyse",
-        "--error-format=json",
-        "--no-progress",
-        "--no-interaction",
-    ]);
-    if let Some(limit) = memory_limit {
-        command.arg(format!("--memory-limit={limit}"));
-    }
-    let output = command
-        .arg(format!("--configuration={}", config.display()))
-        .arg(format!(
-            "--autoload-file={}",
-            runner.dir().join("phpstan/autoload.php").display()
-        ))
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output();
+    let output = phpstan_command(php, root, &config, memory_limit, runner).output();
     let output = match output {
         Ok(output) => output,
         Err(why) => return ("error", format!("{php} did not start PHPStan: {why}")),

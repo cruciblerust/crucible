@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use crucible_php::Runner;
 use serde_json::Value;
@@ -151,25 +150,8 @@ pub fn run(
             type_files,
         );
     }
-    let mut command = Command::new(php);
-    command.arg(&binary).args([
-        "analyse",
-        "--error-format=json",
-        "--no-progress",
-        "--no-interaction",
-    ]);
-    if let Some(limit) = memory_limit {
-        command.arg(format!("--memory-limit={limit}"));
-    }
-    let output = command
-        .arg(format!("--configuration={}", wrapper.display()))
-        .arg(format!(
-            "--autoload-file={}",
-            runner.dir().join("phpstan/autoload.php").display()
-        ))
+    let output = crate::checks::phpstan_command(php, root, &wrapper, memory_limit, runner)
         .args(&compiled_args)
-        .current_dir(root)
-        .stdin(Stdio::null())
         .output();
     let output = match output {
         Ok(output) => output,

@@ -1,6 +1,9 @@
 # Crucible — Released
 
-## 2026-12-20
+## v1.4.0 — 2026-12-20
+
+`cargo-crucible` 1.4.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-ui`, `crucible-php`, `crucible-js` and `crucible-rust`, all 1.4.0.
 
 Added:
 

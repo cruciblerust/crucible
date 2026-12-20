@@ -11,6 +11,6 @@ homepage.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-crucible-events = { path = "../events", version = "1.3.0" }
+crucible-events = { path = "../events", version = "1.4.0" }
 serde.workspace = true
 serde_json.workspace = true

@@ -1,6 +1,6 @@
 # Crucible — Manual
 
-**Status:** `1.3.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
+**Status:** `1.4.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
 crates.io. This manual describes what the binary does today, and marks the next decisions
 separately. It is the document the website renders. Sections 3 to 8 are the Rust side, section 9
 the PHP and JavaScript sides, section 10 what every side shares.
@@ -877,7 +877,7 @@ Shared keys and the side tables:
 | `cacheDirectory` | the cache folder, relative to the root unless absolute (shared) |
 | `tests` | the default test paths when the command line names none, e.g. `["tests"]` (shared) |
 | `scan` | explicit legacy discovery globs (shared): `php = ["app/**/*.php"]` scans matching `.php` files for `#[Check]`/`@crucible` inline tests; `js = ["**/*.test.*", "**/*.spec.*"]` discovers matching standalone JavaScript files. Absent means Markdown `*.crucible.md` documents only |
-| `checks` | what every run checks before its tests, by name (D-071) (shared); `[checks.name]` names one tool: `command` with an argv, `phpstan` with its configuration, or `phpcpd` with its paths, `clones` and optional settings. The Rust side's `[checks.name]` uses `argv` and `format` from the same table; each side reads its own entries |
+| `checks` | what every run checks before its tests, by name (D-071) (shared); `[checks.name]` names one tool: `command` with an argv, `phpstan` with its configuration and optional `memoryLimit` (for example `"1G"`, passed to PHPStan as `--memory-limit`), or `phpcpd` with its paths, `clones` and optional settings. The Rust side's `[checks.name]` uses `argv` and `format` from the same table; each side reads its own entries |
 | `plugins` | the report-format, subscriber and progress-view plugins, as section 6 describes them: `[plugins.name]` with `kind` and `argv` (shared) |
 | `[php] bootstrap` | the PHP file loaded before each test file; one not there refuses the run |
 | `[php] declare` | the foreign names the runner answers (`phpunit`, D-065) |

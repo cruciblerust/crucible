@@ -8,7 +8,7 @@
 Laravel, Laravel for Rust and Vitest-style JavaScript: one binary, one set of rules, one event
 stream, one report.
 
-**Version 1.3.0** · `cargo-crucible` on crates.io · Rust 1.99 or newer · PHP 8.4, 8.5 and 8.6 ·
+**Version 1.4.0** · `cargo-crucible` on crates.io · Rust 1.99 or newer · PHP 8.4, 8.5 and 8.6 ·
 Node 22.15 or newer · MIT
 
 Site: [cruciblerust.github.io/crucible](https://cruciblerust.github.io/crucible/) ·
@@ -293,7 +293,7 @@ See [`DESIGN.md`](DESIGN.md) for the decisions and the rejected alternatives.
 
 ## Status
 
-Version 1.3.0. `cargo-crucible` and its seven libs, requiring Rust 1.99; the PHP side runs on
+Version 1.4.0. `cargo-crucible` and its seven libs, requiring Rust 1.99; the PHP side runs on
 PHP 8.4, 8.5 and 8.6, and the JavaScript side on Node 22.15 or newer. The Laravel pass is the
 default for a Laravel for Rust project; nextest, configured checks and structured findings are in
 place. More framework rules are next.
