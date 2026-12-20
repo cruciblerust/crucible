@@ -1,6 +1,6 @@
 # Crucible — Released
 
-## v1.3.1 — 2026-12-20
+## 2026-12-20
 
 Added:
 
