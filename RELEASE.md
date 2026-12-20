@@ -1,5 +1,12 @@
 # Crucible — Released
 
+## Unreleased
+
+Added:
+
+- PHPStan checks accept an optional `memoryLimit` (for example `"1G"`), passed to PHPStan as
+  `--memory-limit`; PHPStan type tests also use it when the check declares one.
+
 ## v1.3.0 — 2026-12-19
 
 `cargo-crucible` 1.3.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
