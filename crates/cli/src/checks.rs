@@ -53,9 +53,11 @@ pub fn run<'a>(
                     let started = Instant::now();
                     let (outcome, reason) = match check {
                         Check::Command { argv, timeout, .. } => command(argv, *timeout, root),
-                        Check::Phpstan { configuration, .. } => {
-                            phpstan(php, root, configuration, runner)
-                        }
+                        Check::Phpstan {
+                            configuration,
+                            memory_limit,
+                            ..
+                        } => phpstan(php, root, configuration, memory_limit.as_deref(), runner),
                         Check::Phpcpd {
                             settings, clones, ..
                         } => phpcpd(runner, php, root, bootstrap, settings, *clones),
@@ -174,7 +176,13 @@ fn toml_path(path: &Path) -> String {
 }
 
 /// How many findings PHPStan reports, against none.
-fn phpstan(php: &str, root: &Path, configuration: &str, runner: &Runner) -> (&'static str, String) {
+fn phpstan(
+    php: &str,
+    root: &Path,
+    configuration: &str,
+    memory_limit: Option<&str>,
+    runner: &Runner,
+) -> (&'static str, String) {
     let binary = root.join("vendor/bin/phpstan");
     if !binary.is_file() {
         return (
@@ -213,14 +221,17 @@ fn phpstan(php: &str, root: &Path, configuration: &str, runner: &Runner) -> (&'s
         }
         _ => user,
     };
-    let output = Command::new(php)
-        .arg(&binary)
-        .args([
-            "analyse",
-            "--error-format=json",
-            "--no-progress",
-            "--no-interaction",
-        ])
+    let mut command = Command::new(php);
+    command.arg(&binary).args([
+        "analyse",
+        "--error-format=json",
+        "--no-progress",
+        "--no-interaction",
+    ]);
+    if let Some(limit) = memory_limit {
+        command.arg(format!("--memory-limit={limit}"));
+    }
+    let output = command
         .arg(format!("--configuration={}", config.display()))
         .arg(format!(
             "--autoload-file={}",

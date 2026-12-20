@@ -240,6 +240,32 @@ fn a_gating_check_stops_before_the_tests() {
 }
 
 #[test]
+fn a_phpstan_check_passes_its_memory_limit_to_phpstan() {
+    let root = project(
+        "phpstan-memory",
+        r#"{"stan": {"phpstan": "phpstan.neon", "memoryLimit": "1G"}}"#,
+    );
+    std::fs::write(root.join("phpstan.neon"), "parameters:\n    level: max\n").unwrap();
+    std::fs::create_dir_all(root.join("vendor/bin")).unwrap();
+    std::fs::write(
+        root.join("vendor/bin/phpstan"),
+        r#"<?php
+file_put_contents(__DIR__.'/../../args.txt', implode(' ', array_slice($argv, 1))."\n");
+echo json_encode(['totals' => ['errors' => 0, 'file_errors' => 0], 'files' => new stdClass(), 'errors' => []]);
+"#,
+    )
+    .unwrap();
+    let output = crucible(&root, &[]);
+    let said = said(&output);
+    let args = std::fs::read_to_string(root.join("args.txt")).unwrap_or_default();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    assert!(said.contains("check stan: pass"), "{said}");
+    assert!(args.contains("--memory-limit=1G"), "{args}");
+    assert_eq!(Some(0), output.status.code(), "{said}");
+}
+
+#[test]
 fn phpstan_is_a_gate_by_default_and_no_gate_lets_the_tests_run() {
     let root = project("gate-default", r#"{"types": {"phpstan": "phpstan.neon"}}"#);
     let output = crucible(&root, &[]);

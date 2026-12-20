@@ -158,7 +158,11 @@ pub enum Check {
     },
     /// The project's `vendor/bin/phpstan` with this configuration: it passes
     /// when PHPStan reports nothing. A gate by default.
-    Phpstan { configuration: String, gate: bool },
+    Phpstan {
+        configuration: String,
+        memory_limit: Option<String>,
+        gate: bool,
+    },
     /// The project's phpcpd-next over `settings` (`paths`, `preset`,
     /// `minTokens`, `minLines`, `exclude`): it passes when it finds exactly
     /// `clones`.
@@ -617,6 +621,22 @@ fn parse_js(value: &Value) -> Result<Js, String> {
     Ok(js)
 }
 
+/// PHPStan's own accepted form for `--memory-limit`: an integer with an optional K/M/G suffix.
+fn memory_limit_is_valid(limit: &str) -> bool {
+    let bytes = limit.as_bytes();
+    let end = match bytes.last() {
+        Some(b'k' | b'K' | b'm' | b'M' | b'g' | b'G') => bytes.len() - 1,
+        _ => bytes.len(),
+    };
+    let digits = &bytes[..end];
+    let digits = match digits.first() {
+        Some(b'-') => &digits[1..],
+        _ => digits,
+    };
+
+    !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
+}
+
 impl Check {
     const TOOLS: &str = "command, phpstan or phpcpd";
 
@@ -665,8 +685,18 @@ impl Check {
                         "crucible.toml declares the check `{name}` with phpstan as no configuration file"
                     ));
                 };
+                let memory_limit = match fields.remove("memoryLimit") {
+                    None => None,
+                    Some(Value::String(limit)) if memory_limit_is_valid(&limit) => Some(limit),
+                    Some(_) => {
+                        return Err(format!(
+                            "crucible.toml declares the check `{name}` with `memoryLimit` that is not a PHP memory limit such as 1G"
+                        ));
+                    }
+                };
                 Self::Phpstan {
                     configuration,
+                    memory_limit,
                     gate,
                 }
             }
@@ -874,6 +904,34 @@ min = 90
             Some(Check::Command { gate: false, .. })
         ));
         assert_eq!(90.0, config.coverage["App"].min);
+    }
+
+    #[test]
+    fn a_phpstan_check_takes_an_optional_memory_limit() {
+        let parsed = config(
+            r#"[checks.stan]
+phpstan = "phpstan.neon"
+memoryLimit = "1G"
+"#,
+        )
+        .expect("memoryLimit");
+        assert!(matches!(
+            parsed.checks.get("stan"),
+            Some(Check::Phpstan {
+                configuration,
+                memory_limit: Some(limit),
+                ..
+            }) if configuration == "phpstan.neon" && limit == "1G"
+        ));
+
+        let err = config(
+            r#"[checks.stan]
+phpstan = "phpstan.neon"
+memoryLimit = "lots"
+"#,
+        )
+        .expect_err("bad memoryLimit");
+        assert!(err.contains("`memoryLimit`"), "{err}");
     }
 
     #[test]

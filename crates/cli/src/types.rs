@@ -35,6 +35,7 @@ pub fn run(
     root: &Path,
     paths: &[String],
     phpstan: Option<&str>,
+    memory_limit: Option<&str>,
 ) -> (Vec<TypeResult>, usize) {
     let mut docs = Vec::new();
     if let Err(why) = collect(root, paths, &mut docs) {
@@ -150,14 +151,17 @@ pub fn run(
             type_files,
         );
     }
-    let output = Command::new(php)
-        .arg(&binary)
-        .args([
-            "analyse",
-            "--error-format=json",
-            "--no-progress",
-            "--no-interaction",
-        ])
+    let mut command = Command::new(php);
+    command.arg(&binary).args([
+        "analyse",
+        "--error-format=json",
+        "--no-progress",
+        "--no-interaction",
+    ]);
+    if let Some(limit) = memory_limit {
+        command.arg(format!("--memory-limit={limit}"));
+    }
+    let output = command
         .arg(format!("--configuration={}", wrapper.display()))
         .arg(format!(
             "--autoload-file={}",

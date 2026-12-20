@@ -1367,11 +1367,21 @@ fn run() -> Result<u8, String> {
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
         let phpstan = declared.checks.values().find_map(|check| match check {
-            crate::declared::Check::Phpstan { configuration, .. } => Some(configuration.as_str()),
+            crate::declared::Check::Phpstan {
+                configuration,
+                memory_limit,
+                ..
+            } => Some((configuration.as_str(), memory_limit.as_deref())),
             _ => None,
         });
-        let (results, counted) =
-            types::run(&runner, &options.php, &options.root, &type_paths, phpstan);
+        let (results, counted) = types::run(
+            &runner,
+            &options.php,
+            &options.root,
+            &type_paths,
+            phpstan.map(|(configuration, _)| configuration),
+            phpstan.and_then(|(_, memory_limit)| memory_limit),
+        );
         if counted > 0 || !results.is_empty() {
             type_files = counted;
             let mut type_counts: BTreeMap<&str, u64> = BTreeMap::new();
