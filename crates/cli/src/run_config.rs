@@ -50,6 +50,7 @@ pub fn value(declared: &Declared) -> Value {
             "resetMocks": test.reset_mocks,
             "restoreMocks": test.restore_mocks,
             "unstubGlobals": test.unstub_globals,
+            "viteConfig": test.vite_config,
         }
     })
 }

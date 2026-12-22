@@ -381,7 +381,8 @@ mod tests {
                 "clearMocks": true,
                 "resetMocks": false,
                 "restoreMocks": true,
-                "unstubGlobals": false
+                "unstubGlobals": false,
+                "viteConfig": "tests/vite.config.js"
             },
             "rust": {
                 "laravel": {"ignore": ["view-missing"]},

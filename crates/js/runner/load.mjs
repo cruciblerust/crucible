@@ -181,6 +181,43 @@ async function viteLoader(root, vite, config = {}) {
   let generation = 0;
   let mockedBare = new Set();
   const rootPrefix = `${root.replaceAll('\\', '/').replace(/\/$/, '')}/`;
+  // The mock rewrite of one module's imports: its file path (no query, `/` separated) and code.
+  const rewrite = (code, clean) => {
+    const result = transformModule(
+      code,
+      pathToFileURL(clean).href,
+      `v${generation}`,
+      aliases,
+      defines,
+      mockedBare,
+    );
+    for (const specifier of result.mockedBare ?? []) mockedBare.add(specifier);
+    if (result.setupId && result.setupSource) {
+      virtual.set(
+        result.setupId,
+        /\.(?:ts|mts|cts|tsx)$/.test(clean) ? stripTypes(result.setupSource) : result.setupSource,
+      );
+    }
+    return result.code === code ? null : { code: result.code, map: null };
+  };
+  // A project file's path, or null for crucible's own ids, files outside the root, node_modules.
+  const projectFile = (id) => {
+    if (id.startsWith('crucible-')) return null;
+    const clean = id.split('?')[0].replaceAll('\\', '/');
+    return clean.startsWith(rootPrefix) && !clean.includes('/node_modules/') ? clean : null;
+  };
+  // What the mocks rewrite before any plugin: test documents and JavaScript or TypeScript sources.
+  const early = (clean) => clean.endsWith('.crucible.md') || /\.(?:js|mjs|cjs|jsx|ts|mts|cts)$/.test(clean);
+  // Every other project module (a .vue, .svelte or any file a project's plugin compiles) is
+  // rewritten after the project's plugins: by then Vite has made it JavaScript.
+  const compiledMocks = {
+    name: 'crucible-mocks-compiled',
+    enforce: 'post',
+    transform(code, id) {
+      const clean = projectFile(id);
+      return clean === null || early(clean) ? null : rewrite(code, clean);
+    },
+  };
   const mocks = {
     name: 'crucible-mocks',
     enforce: 'pre',
@@ -199,30 +236,28 @@ async function viteLoader(root, vite, config = {}) {
       return null;
     },
     transform(code, id) {
-      if (id.startsWith('crucible-')) return null;
-      const clean = id.split('?')[0].replaceAll('\\', '/');
-      if (!clean.startsWith(rootPrefix) || clean.includes('/node_modules/')) return null;
-      if (!clean.endsWith('.crucible.md') && !/\.(?:js|mjs|cjs|jsx|ts|mts|cts)$/.test(clean)) return null;
-      const result = transformModule(
-        code,
-        pathToFileURL(clean).href,
-        `v${generation}`,
-        aliases,
-        defines,
-        mockedBare,
-      );
-      for (const specifier of result.mockedBare ?? []) mockedBare.add(specifier);
-      if (result.setupId && result.setupSource) {
-        virtual.set(
-          result.setupId,
-          /\.(?:ts|mts|cts|tsx)$/.test(clean) ? stripTypes(result.setupSource) : result.setupSource,
-        );
-      }
-      return result.code === code ? null : { code: result.code, map: null };
+      const clean = projectFile(id);
+      return clean === null || !early(clean) ? null : rewrite(code, clean);
     },
   };
+  // The Vite config, found as crucible.toml is: `js.viteConfig` names it (from the root; "",
+  // none is read); absent, the one beside the crucible.toml read, found by Vite's own names;
+  // none there, Vite's own search in the root, as before.
+  let configFile;
+  if (config.viteConfig === '') configFile = false;
+  else if (config.viteConfig) configFile = resolve(root, config.viteConfig);
+  else if (config.configDir && resolve(config.configDir) !== resolve(root)) {
+    const found = await vite.loadConfigFromFile(
+      { command: 'serve', mode: 'development' },
+      undefined,
+      config.configDir,
+      'silent',
+    );
+    configFile = found?.path;
+  }
   const server = await vite.createServer({
     root,
+    configFile,
     appType: 'custom',
     logLevel: 'error',
     clearScreen: false,
@@ -237,6 +272,7 @@ async function viteLoader(root, vite, config = {}) {
     },
     plugins: [
       mocks,
+      compiledMocks,
       {
         name: 'crucible-markdown',
         enforce: 'pre',

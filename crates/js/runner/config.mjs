@@ -4,7 +4,7 @@
 // file before starting workers and passes an explicit `--config` path through
 // CRUCIBLE_CONFIG_FILE.
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { parseToml } from './toml.mjs';
 
 export function defaultConfig() {
@@ -22,6 +22,8 @@ export function defaultConfig() {
     resetMocks: false,
     restoreMocks: false,
     unstubGlobals: false,
+    viteConfig: null,
+    configDir: null,
   };
 }
 
@@ -73,6 +75,8 @@ export function readConfig(root = process.cwd(), explicit = process.env.CRUCIBLE
     }
   }
   if (path === null) return config;
+  // The folder of the crucible.toml read: where a Vite config beside it is looked for.
+  config.configDir = dirname(resolve(root, path));
   let data;
   try {
     data = parseToml(readFileSync(path, 'utf8'));
@@ -85,6 +89,7 @@ export function readConfig(root = process.cwd(), explicit = process.env.CRUCIBLE
     throw new Error(`${path}: js must be a table`);
   }
   return {
+    configDir: config.configDir,
     setupFiles: js.setupFiles === undefined ? [] : list(js.setupFiles, 'setupFiles', path),
     globals: js.globals === undefined ? false : bool(js.globals, 'globals', path),
     testTimeout: js.testTimeout === undefined ? 5000 : timeout(js.testTimeout, 'testTimeout', path),
@@ -106,5 +111,13 @@ export function readConfig(root = process.cwd(), explicit = process.env.CRUCIBLE
     resetMocks: js.resetMocks === undefined ? false : bool(js.resetMocks, 'resetMocks', path),
     restoreMocks: js.restoreMocks === undefined ? false : bool(js.restoreMocks, 'restoreMocks', path),
     unstubGlobals: js.unstubGlobals === undefined ? false : bool(js.unstubGlobals, 'unstubGlobals', path),
+    viteConfig:
+      js.viteConfig === undefined
+        ? null
+        : typeof js.viteConfig === 'string'
+          ? js.viteConfig
+          : (() => {
+              throw new Error(`${path}: js.viteConfig must be a path, or "" for none`);
+            })(),
   };
 }

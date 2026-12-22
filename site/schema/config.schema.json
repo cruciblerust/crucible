@@ -170,7 +170,11 @@
         "clearMocks": { "type": "boolean" },
         "resetMocks": { "type": "boolean" },
         "restoreMocks": { "type": "boolean" },
-        "unstubGlobals": { "type": "boolean" }
+        "unstubGlobals": { "type": "boolean" },
+        "viteConfig": {
+          "type": "string",
+          "description": "The Vite config file the built-in runner reads, relative to the root; empty: none is read. Absent: the one beside the crucible.toml read, else Vite finds one in the root."
+        }
       }
     },
     "jsRunner": {

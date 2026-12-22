@@ -122,6 +122,9 @@ pub struct JsTest {
     pub reset_mocks: bool,
     pub restore_mocks: bool,
     pub unstub_globals: bool,
+    /// The Vite config file the built-in runner reads: none given, Vite finds one in the
+    /// root; `""`, none is read; else a path from the root.
+    pub vite_config: Option<String>,
 }
 
 pub const JS_DEFAULT_TIMEOUT: u64 = 5000;
@@ -142,6 +145,7 @@ impl Default for JsTest {
             reset_mocks: false,
             restore_mocks: false,
             unstub_globals: false,
+            vite_config: None,
         }
     }
 }
@@ -565,6 +569,12 @@ fn parse_js(value: &Value) -> Result<Js, String> {
             "resetMocks" => js.test.reset_mocks = js_bool(field, given)?,
             "restoreMocks" => js.test.restore_mocks = js_bool(field, given)?,
             "unstubGlobals" => js.test.unstub_globals = js_bool(field, given)?,
+            "viteConfig" => {
+                let path = given.as_str().ok_or_else(|| {
+                    "crucible.toml declares `js.viteConfig` as a path, or \"\" for none".to_owned()
+                })?;
+                js.test.vite_config = Some(path.to_owned());
+            }
             "testTimeout" => js.test.test_timeout = js_timeout(field, given)?,
             "hookTimeout" => js.test.hook_timeout = js_timeout(field, given)?,
             "environment" => {
@@ -604,7 +614,7 @@ fn parse_js(value: &Value) -> Result<Js, String> {
             }
             unknown => {
                 return Err(format!(
-                    "crucible.toml declares `js.{unknown}`, which crucible does not know: it knows runner, runners, node, setupFiles, globals, testTimeout, hookTimeout, environment, include, exclude, alias, define, clearMocks, resetMocks, restoreMocks, unstubGlobals"
+                    "crucible.toml declares `js.{unknown}`, which crucible does not know: it knows runner, runners, node, setupFiles, globals, testTimeout, hookTimeout, environment, include, exclude, alias, define, clearMocks, resetMocks, restoreMocks, unstubGlobals, viteConfig"
                 ));
             }
         }
@@ -1005,6 +1015,7 @@ clearMocks = true
 resetMocks = true
 restoreMocks = true
 unstubGlobals = true
+viteConfig = "tests/vite.config.js"
 alias = { "@" = "./src" }
 define = { __PROBE__ = "\"defined\"" }
 
@@ -1033,8 +1044,19 @@ script = "scripts/runner.mjs"
         assert_eq!("\"defined\"", js.test.define["__PROBE__"]);
         assert!(js.test.clear_mocks && js.test.reset_mocks);
         assert!(js.test.restore_mocks && js.test.unstub_globals);
+        assert_eq!(Some("tests/vite.config.js".to_owned()), js.test.vite_config);
 
         assert!(declared("[js]\nunknown = true\n").is_err());
+        assert!(declared("[js]\nviteConfig = 1\n").is_err());
+        assert_eq!(
+            Some(String::new()),
+            declared("[js]\nviteConfig = \"\"\n")
+                .expect("none")
+                .js
+                .expect("js")
+                .test
+                .vite_config
+        );
         assert!(declared("[js]\nglobals = \"yes\"\n").is_err());
         assert!(declared("[js]\ntestTimeout = 0\n").is_err());
         assert!(declared("[js]\nenvironment = \"browser\"\n").is_err());
