@@ -1,5 +1,27 @@
 # Crucible — Released
 
+## Unreleased
+
+These changes are on the repository's main branch, not yet in a crates.io release.
+
+Added:
+
+- PHP and built-in JavaScript tests support last-failed selection, retries, repeats, stable
+  test-ID sharding, per-file stop-on-failure, flaky and skipped failure policies, and a
+  slowest-test profile. External JavaScript workers cannot use the execution controls.
+- MCP exposes last-failed selection and the run controls, including profiling.
+- JavaScript result caching reuses clean per-file outcomes; runs with retries, repeats,
+  sharding or stop-on-failure do not use it.
+- `[js] viteConfig` chooses a Vite configuration relative to the project root; `""` disables
+  it. By default Crucible looks beside the active `crucible.toml`, then lets Vite search the
+  root. Module mocks also reach compiled project modules such as Vue components.
+
+Fixed:
+
+- Browser tests no longer subscribe to an unsupported Playwright page-error event; uncaught
+  exceptions and unhandled rejections continue to be reported.
+- Workspace Clippy and duplicate-code gates pass with the merged changes.
+
 ## v1.4.0 — 2026-12-20
 
 `cargo-crucible` 1.4.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
