@@ -35,6 +35,7 @@ final class Handler implements RequestHandler
             '/' => HttpResponse::html('<main data-test="page"><h1>Hello</h1></main><script>setTimeout(() => fetch("/data").then((r) => r.text()).then((t) => { const p = document.createElement("p"); p.id = "said"; p.textContent = t; document.body.append(p) }), 50)</script>'),
             '/data' => new HttpResponse(self::$said, 200, 'text/plain'),
             '/broken' => HttpResponse::html('<script>throw new Error("the page broke")</script>'),
+            '/rejected' => HttpResponse::html('<script>Promise.reject(new Error("the promise broke"))</script>'),
             '/fails' => throw new \RuntimeException('the handler failed'),
             default => HttpResponse::notFound(),
         };
@@ -61,6 +62,10 @@ it('fails on an element the page lacks', function (): void {
 
 it('reads the errors the page did not catch', function (): void {
     Browsing::visit('/broken')->assertNoJavaScriptErrors();
+});
+
+it('reads unhandled promise rejections', function (): void {
+    Browsing::visit('/rejected')->assertNoJavaScriptErrors();
 });
 
 it('errors with what the handler threw', function (): void {
@@ -144,10 +149,11 @@ fn pages_load_from_the_test_s_own_process_and_their_assertions_hold() {
         &said,
         &[
             "browser App\\Handler",
-            "5 tests in 2 files",
-            ": 2 pass, 2 fail, 1 error",
+            "6 tests in 2 files",
+            ": 2 pass, 3 fail, 1 error",
             "FAIL  tests/Pages.crucible.md::it fails on an element the page lacks\n      Expected the page to hold @absent, and nothing in it matches.\n",
             "      Expected no error from the page's scripts, and it had:\n      the page broke\n",
+            "      Expected no error from the page's scripts, and it had:\n      the promise broke\n",
         ],
     );
     // What the handler threw is the test's error, not a page the test reads on.

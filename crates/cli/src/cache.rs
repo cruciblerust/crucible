@@ -9,6 +9,7 @@
 //! foreign manifest lists are removed with it, and the run says so. Files
 //! the manifest does not list are not touched.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -16,6 +17,25 @@ use serde_json::{Map, Value, json};
 
 /// The writer, as the manifest names it.
 pub const WRITER: &str = concat!("cargo-crucible ", env!("CARGO_PKG_VERSION"));
+
+pub(crate) fn append_dependency_hashes(
+    root: &Path,
+    deps: &[String],
+    hashes: &mut BTreeMap<String, String>,
+    bytes: &mut Vec<u8>,
+) -> Option<()> {
+    for dep in deps {
+        if !hashes.contains_key(dep) {
+            let content = fs::read(root.join(dep)).ok()?;
+            hashes.insert(dep.clone(), sha256::hex(&content));
+        }
+        bytes.extend_from_slice(dep.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(hashes[dep].as_bytes());
+        bytes.push(0);
+    }
+    Some(())
+}
 
 /// Each artifact crucible writes, with its format's version.
 const ARTIFACTS: &[(&str, u64)] = &[

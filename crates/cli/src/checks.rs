@@ -459,12 +459,7 @@ fn hash_tree(dir: &Path, bytes: &mut Vec<u8>) {
 }
 
 fn hash_neon(root: &Path, dir: &Path, bytes: &mut Vec<u8>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-    entries.sort();
-    for path in entries {
+    for path in crate::paths::sorted_entries(dir) {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())

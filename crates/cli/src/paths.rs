@@ -9,6 +9,17 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub(crate) fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+    paths
+}
+
 /// `path` made absolute with every link resolved, without Windows' verbatim prefix.
 pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     let resolved = path.canonicalize()?;

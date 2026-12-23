@@ -166,11 +166,8 @@ it('flaky', () => {
     let (code, said, events) = run_js(&root, &["--retries", "1", "--fail-on-flaky"]);
     assert_eq!(Some(1), code, "{said}");
     assert!(said.contains("tests passed after a retry"), "{said}");
-    let finish = events
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .find(|event| event["event"] == "test:finish")
-        .expect("test finish event");
+    let finishes = common::finished_events(&events);
+    let finish = finishes.first().expect("test finish event");
     assert_eq!("pass", finish["outcome"]);
     assert_eq!(true, finish["flaky"]);
 }
@@ -186,11 +183,8 @@ it('repeats', () => {
     let root = project("repeat", "{}", &[("tests/repeat.test.mjs", test)]);
     let (code, said, events) = run_js(&root, &["--repeat", "2"]);
     assert_eq!(Some(0), code, "{said}");
-    let finish = events
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .find(|event| event["event"] == "test:finish")
-        .expect("test finish event");
+    let finishes = common::finished_events(&events);
+    let finish = finishes.first().expect("test finish event");
     assert_eq!("pass", finish["outcome"]);
     assert_eq!(2, finish["assertions"]);
 }
@@ -205,11 +199,7 @@ it('later', () => { expect(true).toBe(true); });
     let root = project("stop", "{}", &[("tests/stop.test.mjs", test)]);
     let (code, said, events) = run_js(&root, &["--stop-on-failure"]);
     assert_eq!(Some(1), code, "{said}");
-    let finishes: Vec<serde_json::Value> = events
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|event: &serde_json::Value| event["event"] == "test:finish")
-        .collect();
+    let finishes = common::finished_events(&events);
     assert_eq!(1, finishes.len());
     assert!(finishes[0]["id"].as_str().unwrap().ends_with("fails"));
 }

@@ -1245,14 +1245,12 @@ fn run() -> Result<u8, String> {
     // The JavaScript result cache reuses clean per-file outcomes. A single
     // side-wide lock keeps two concurrent runs from executing the same
     // JavaScript files; after waiting, this run reads what the first saved.
-    let mut js_cache_lock = None;
     let js_cache_enabled = cache_enabled && !js_files.is_empty();
-    if js_cache_enabled {
-        match lock::acquire(&cache, "js-side", Some(options.lock_timeout))? {
-            Some(held) => js_cache_lock = Some(held),
-            None => {}
-        }
-    }
+    let mut js_cache_lock = if js_cache_enabled {
+        lock::acquire(&cache, "js-side", Some(options.lock_timeout))?
+    } else {
+        None
+    };
     let js_cache: Option<Arc<js_cache::JsResultCache>> = if js_cache_lock.is_some() {
         Some(Arc::new(js_cache::JsResultCache::prepare(
             &options.root,
@@ -1574,19 +1572,17 @@ fn run() -> Result<u8, String> {
         .map_err(|e| e.to_string())?;
     let mut code = tally.exit_code().max(checks_failed);
     let mut tests_failed = tally.exit_code() == 1;
-    if options.fail_on_skipped || options.fail_on_all_issues {
-        if tally.counts.get("skip").copied().unwrap_or(0) > 0 {
-            code = code.max(1);
-            tests_failed = true;
-            writeln!(said, "selected tests were skipped").map_err(|e| e.to_string())?;
-        }
+    if (options.fail_on_skipped || options.fail_on_all_issues)
+        && tally.counts.get("skip").copied().unwrap_or(0) > 0
+    {
+        code = code.max(1);
+        tests_failed = true;
+        writeln!(said, "selected tests were skipped").map_err(|e| e.to_string())?;
     }
-    if options.fail_on_flaky || options.fail_on_all_issues {
-        if flaky_seen {
-            code = code.max(1);
-            tests_failed = true;
-            writeln!(said, "tests passed after a retry").map_err(|e| e.to_string())?;
-        }
+    if (options.fail_on_flaky || options.fail_on_all_issues) && flaky_seen {
+        code = code.max(1);
+        tests_failed = true;
+        writeln!(said, "tests passed after a retry").map_err(|e| e.to_string())?;
     }
     if !options.no_fail_on_empty && tally.counts.is_empty() {
         code = code.max(1);

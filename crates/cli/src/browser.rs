@@ -455,14 +455,9 @@ impl Inner {
             .ok_or("newPage returned no page")?
             .to_owned();
         let frame = connection.referenced(&page, "mainFrame")?;
-        // Before the first request, so none goes uncounted.
-        for event in [
-            "console",
-            "pageError",
-            "request",
-            "requestFinished",
-            "requestFailed",
-        ] {
+        // Page errors arrive on the context without a subscription.
+        // Subscribe before the first request, so none goes uncounted.
+        for event in ["console", "request", "requestFinished", "requestFailed"] {
             connection.call(
                 &page,
                 "updateSubscription",

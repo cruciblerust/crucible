@@ -40,6 +40,18 @@ fn started(root: &std::path::Path, args: &[&str]) -> (Vec<String>, String) {
     (files, said(&output))
 }
 
+fn run_document_with_events(name: &str, document: &str, args: &[&str]) -> (String, String, i32) {
+    let root = common::root("order", name, &["tests"]);
+    std::fs::write(root.join(format!("tests/{name}.crucible.md")), document).unwrap();
+    let events = root.join("events.jsonl");
+    let mut options = vec!["--events", events.to_str().unwrap()];
+    options.extend_from_slice(args);
+    let output = crucible(&root, &options);
+    let stream = std::fs::read_to_string(&events).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    (said(&output), stream, output.status.code().unwrap())
+}
+
 #[test]
 fn a_run_keeps_php_crucibles_result_cache() {
     let root = project("cache");
@@ -187,27 +199,13 @@ fn php_retry_coverage_keeps_lines_from_each_attempt() {
 
 #[test]
 fn php_repeat_runs_each_test_once_per_requested_iteration() {
-    let root = common::root("order", "repeat", &["tests"]);
-    std::fs::write(
-        root.join("tests/repeat.crucible.md"),
+    let (said, stream, code) = run_document_with_events(
+        "repeat",
         "# Repeat\n\n```php\n$GLOBALS['repeatCount'] = 0;\nit('repeats', function (): void {\n    $GLOBALS['repeatCount']++;\n    expect(true)->toBe(true);\n});\n```\n",
-    )
-    .unwrap();
-    let events = root.join("events.jsonl");
-    let output = crucible(
-        &root,
-        &["--events", events.to_str().unwrap(), "--repeat", "2"],
+        &["--repeat", "2"],
     );
-    let said = said(&output);
-    let stream = std::fs::read_to_string(&events).unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
-
-    assert_eq!(Some(0), output.status.code(), "{said}");
-    let finishes: Vec<serde_json::Value> = stream
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .filter(|event: &serde_json::Value| event["event"] == "test:finish")
-        .collect();
+    assert_eq!(0, code, "{said}");
+    let finishes = common::finished_events(&stream);
     assert_eq!(1, finishes.len());
     assert_eq!("pass", finishes[0]["outcome"]);
     assert_eq!(2, finishes[0]["assertions"]);
@@ -215,27 +213,13 @@ fn php_repeat_runs_each_test_once_per_requested_iteration() {
 
 #[test]
 fn php_stop_on_failure_does_not_run_later_tests_in_the_file() {
-    let root = common::root("order", "stop", &["tests"]);
-    std::fs::write(
-        root.join("tests/stop.crucible.md"),
+    let (said, stream, code) = run_document_with_events(
+        "stop",
         "# Stop\n\n```php\nit('fails', function (): void { expect(1)->toBe(2); });\nit('later', function (): void { expect(true)->toBe(true); });\n```\n",
-    )
-    .unwrap();
-    let events = root.join("events.jsonl");
-    let output = crucible(
-        &root,
-        &["--events", events.to_str().unwrap(), "--stop-on-failure"],
+        &["--stop-on-failure"],
     );
-    let said = said(&output);
-    let stream = std::fs::read_to_string(&events).unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
-
-    assert_eq!(Some(1), output.status.code(), "{said}");
-    let finishes: Vec<serde_json::Value> = stream
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .filter(|event: &serde_json::Value| event["event"] == "test:finish")
-        .collect();
+    assert_eq!(1, code, "{said}");
+    let finishes = common::finished_events(&stream);
     assert_eq!(1, finishes.len());
     assert!(finishes[0]["id"].as_str().unwrap().ends_with("it fails"));
 }

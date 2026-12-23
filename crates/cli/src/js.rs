@@ -110,12 +110,7 @@ pub fn scan(root: &Path, scan: &[String], found: &mut Vec<String>) {
 }
 
 fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    entries.sort();
-    for entry in entries {
+    for entry in crate::paths::sorted_entries(dir) {
         let name = entry
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())

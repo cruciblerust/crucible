@@ -42,6 +42,14 @@ pub fn says(said: &str, lines: &[&str]) {
     }
 }
 
+pub fn finished_events(stream: &str) -> Vec<serde_json::Value> {
+    stream
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["event"] == "test:finish")
+        .collect()
+}
+
 /// Composer, as each system names it: `composer.bat` on Windows, where the
 /// command is a batch file `Command` does not find under its bare name.
 #[allow(dead_code)]

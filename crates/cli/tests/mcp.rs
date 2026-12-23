@@ -4,6 +4,12 @@ use std::process::{Command, Stdio};
 
 mod common;
 
+fn content(responses: &[serde_json::Value], index: usize) -> &str {
+    responses[index]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+}
+
 #[test]
 fn mcp_serves_capabilities_listing_runs_and_last_failed() {
     let root = common::root("mcp", "serve", &["tests"]);
@@ -83,50 +89,30 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
     assert!(tools.contains(&"crucible_run_last_failed"), "{tools:?}");
     assert!(tools.contains(&"crucible_config"), "{tools:?}");
     assert!(tools.contains(&"crucible_schema"), "{tools:?}");
-    let listed = responses[2]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap();
+    let listed = content(&responses, 2);
     assert!(
         listed.contains("tests/A.crucible.md::it passes"),
         "{listed}"
     );
-    let run = responses[3]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap();
+    let run = content(&responses, 3);
     assert!(run.contains("tests/B.crucible.md::it fails"), "{run}");
     assert!(run.contains("\"outcome\": \"failed\""), "{run}");
-    let config: serde_json::Value = serde_json::from_str(
-        responses[4]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
+    let config: serde_json::Value = serde_json::from_str(content(&responses, 4)).unwrap();
     assert_eq!(2, config["schema"]);
     assert_eq!(5000, config["js"]["testTimeout"]);
-    let failed: serde_json::Value = serde_json::from_str(
-        responses[5]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
+    let failed: serde_json::Value = serde_json::from_str(content(&responses, 5)).unwrap();
     assert_eq!(1, failed["tests"].as_array().unwrap().len());
     assert_eq!("tests/B.crucible.md::it fails", failed["tests"][0]["id"]);
-    let rerun = responses[6]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap();
+    let rerun = content(&responses, 6);
     assert!(rerun.contains("\"outcome\": \"failed\""), "{rerun}");
     assert!(rerun.contains("tests/B.crucible.md::it fails"), "{rerun}");
-    let config_schema = responses[7]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap();
+    let config_schema = content(&responses, 7);
     assert!(config_schema.contains("\"php\""), "{config_schema}");
     assert!(
         config_schema.contains("additionalProperties"),
         "{config_schema}"
     );
-    let frontmatter_schema = responses[8]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap();
+    let frontmatter_schema = content(&responses, 8);
     assert!(
         frontmatter_schema.contains("\"crucible\""),
         "{frontmatter_schema}"
@@ -135,9 +121,7 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         frontmatter_schema.contains("\"meta\""),
         "{frontmatter_schema}"
     );
-    let rerun_option = responses[9]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap();
+    let rerun_option = content(&responses, 9);
     assert!(
         rerun_option.contains("tests/B.crucible.md::it fails"),
         "{rerun_option}"

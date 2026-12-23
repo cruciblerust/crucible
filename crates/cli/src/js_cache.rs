@@ -185,16 +185,7 @@ fn fingerprint_for(
 ) -> Option<String> {
     let mut bytes = prefix.as_bytes().to_vec();
     bytes.push(0);
-    for dep in deps {
-        if !hashes.contains_key(dep) {
-            let content = fs::read(root.join(dep)).ok()?;
-            hashes.insert(dep.clone(), cache::sha256::hex(&content));
-        }
-        bytes.extend_from_slice(dep.as_bytes());
-        bytes.push(0);
-        bytes.extend_from_slice(hashes[dep].as_bytes());
-        bytes.push(0);
-    }
+    cache::append_dependency_hashes(root, deps, hashes, &mut bytes)?;
     Some(cache::sha256::hex(&bytes))
 }
 
@@ -270,12 +261,7 @@ fn config_string(
 /// The project files that configure JavaScript tests: package manifests,
 /// lockfiles, Vite/Vitest/TypeScript configs and env files.
 fn collect_config_files(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    entries.sort();
-    for path in entries {
+    for path in crate::paths::sorted_entries(dir) {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())

@@ -105,7 +105,7 @@ impl ResultCache {
             deps.dedup();
             let files_ok = deps.iter().all(|dep| root.join(dep).is_file());
             let entry = files_ok
-                .then(|| fingerprint_for(&root, &config, file, &deps, &mut hashes))
+                .then(|| fingerprint_for(root, &config, file, &deps, &mut hashes))
                 .flatten()
                 .map(|fingerprint| FileDeps { deps, fingerprint });
             planned.insert(file.clone(), entry);
@@ -430,16 +430,7 @@ fn fingerprint_for(
     bytes.push(0);
     bytes.extend_from_slice(file.as_bytes());
     bytes.push(0);
-    for dep in deps {
-        if !hashes.contains_key(dep) {
-            let content = fs::read(root.join(dep)).ok()?;
-            hashes.insert(dep.clone(), cache::sha256::hex(&content));
-        }
-        bytes.extend_from_slice(dep.as_bytes());
-        bytes.push(0);
-        bytes.extend_from_slice(hashes[dep].as_bytes());
-        bytes.push(0);
-    }
+    cache::append_dependency_hashes(root, deps, hashes, &mut bytes)?;
     Some(cache::sha256::hex(&bytes))
 }
 

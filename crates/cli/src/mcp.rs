@@ -343,6 +343,41 @@ fn captured(command: &mut Command) -> (i32, String, String) {
     }
 }
 
+fn last_failed(root: &Path) -> (i32, String, String) {
+    let path = root.join(".crucible.cache/results.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return (
+            0,
+            "{\"version\":1,\"tests\":[]}\n".to_owned(),
+            String::new(),
+        );
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return (2, String::new(), format!("{} is not JSON", path.display()));
+    };
+    let tests: Vec<Value> = value["tests"]
+        .as_object()
+        .map(|tests| {
+            tests
+                .iter()
+                .filter(|(_, entry)| {
+                    matches!(
+                        entry["outcomes"][0].as_str(),
+                        Some("fail" | "error" | "risky")
+                    )
+                })
+                .map(|(id, _)| json!({"id": id}))
+                .collect()
+        })
+        .unwrap_or_default();
+    (
+        0,
+        serde_json::to_string_pretty(&json!({"version": 1, "tests": tests})).unwrap_or_default()
+            + "\n",
+        String::new(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,39 +414,4 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "--stop-on-failure"));
         assert!(args.windows(2).any(|pair| pair == ["--shard", "1/2"]));
     }
-}
-
-fn last_failed(root: &Path) -> (i32, String, String) {
-    let path = root.join(".crucible.cache/results.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return (
-            0,
-            "{\"version\":1,\"tests\":[]}\n".to_owned(),
-            String::new(),
-        );
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        return (2, String::new(), format!("{} is not JSON", path.display()));
-    };
-    let tests: Vec<Value> = value["tests"]
-        .as_object()
-        .map(|tests| {
-            tests
-                .iter()
-                .filter(|(_, entry)| {
-                    matches!(
-                        entry["outcomes"][0].as_str(),
-                        Some("fail" | "error" | "risky")
-                    )
-                })
-                .map(|(id, _)| json!({"id": id}))
-                .collect()
-        })
-        .unwrap_or_default();
-    (
-        0,
-        serde_json::to_string_pretty(&json!({"version": 1, "tests": tests})).unwrap_or_default()
-            + "\n",
-        String::new(),
-    )
 }
