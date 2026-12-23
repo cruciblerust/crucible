@@ -1,6 +1,6 @@
 # Crucible — Released
 
-## Unreleased
+## v1.5.0 — Unreleased
 
 These changes are on the repository's main branch, not yet in a crates.io release.
 
