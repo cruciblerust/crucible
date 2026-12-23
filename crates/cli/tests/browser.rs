@@ -36,6 +36,7 @@ final class Handler implements RequestHandler
             '/data' => new HttpResponse(self::$said, 200, 'text/plain'),
             '/broken' => HttpResponse::html('<script>throw new Error("the page broke")</script>'),
             '/rejected' => HttpResponse::html('<script>Promise.reject(new Error("the promise broke"))</script>'),
+            '/interact' => HttpResponse::html('<input name="name" onclick="window.clickedInput = true" onkeydown="window.lastKey = event.key + event.altKey"><select name="choice"><option value="a">Alpha</option><option value="b">Beta</option></select><button data-test="save" onclick="document.querySelector(\'#result\').textContent = document.querySelector(\'input\').value + document.querySelector(\'select\').value">Save</button><p id="result"></p>'),
             '/fails' => throw new \RuntimeException('the handler failed'),
             default => HttpResponse::notFound(),
         };
@@ -138,6 +139,55 @@ fn pages_load_from_the_test_s_own_process_and_their_assertions_hold() {
     );
     let root = project("oracle", true);
     std::os::unix::fs::symlink(oracle.join("node_modules"), root.join("node_modules")).unwrap();
+    assert_browser_oracle(root);
+}
+
+#[test]
+#[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
+fn native_cdp_pages_have_the_same_oracle_outcomes() {
+    let root = project("cdp-oracle", true);
+    common::write_config(
+        &root,
+        &serde_json::json!({"php": {"bootstrap":"boot.php", "browser": {"requestHandler":"App\\Handler", "backend":"cdp"}}}),
+    );
+    assert_browser_oracle(root);
+}
+
+#[test]
+#[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
+fn native_cdp_interactions_run_in_a_php_document() {
+    let root = project("cdp-actions", true);
+    common::write_config(
+        &root,
+        &serde_json::json!({"php": {"bootstrap":"boot.php", "browser": {"requestHandler":"App\\Handler", "backend":"cdp"}}}),
+    );
+    std::fs::write(root.join("tests/Actions.crucible.md"), r##"# Actions
+
+```php
+use LucianoPereira\Crucible\Browser\Browsing;
+it('uses browser actions', function (): void {
+    $page = Browsing::visit('/interact')->fill('name', 'Hello')->select('choice', 'Beta')->click('@save')->waitFor('#result');
+    expect($page->script('document.querySelector("#result").textContent'))->toBe('Hellob');
+    $page->keys('name', 'Alt+KeyF');
+    expect($page->script('window.lastKey'))->toBe('ftrue')
+        ->and($page->script('window.clickedInput ?? false'))->toBe(false);
+    $page->script('console.debug = () => { throw new Error("page console used"); }');
+    $page->assertNoJavaScriptErrors();
+    $page->navigate($page->url() . '#section');
+    expect($page->url())->toEndWith('#section');
+    $page->script('localStorage.setItem("probe", "first")');
+    $other = Browsing::visit('/interact');
+    expect($other->script('localStorage.getItem("probe")'))->toBe(null);
+});
+```
+"##).unwrap();
+    let output = crucible(&root, &["--filter", "uses browser actions"]);
+    let text = said(&output);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{text}");
+}
+
+fn assert_browser_oracle(root: PathBuf) {
     let output = crucible(&root, &["--jobs", "2"]);
     let screenshot =
         root.join("tests/Browser/Screenshots/it_fails_on_an_element_the_page_lacks.png");

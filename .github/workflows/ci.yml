@@ -215,6 +215,10 @@ jobs:
       - name: Test
         run: cargo test --workspace --no-fail-fast
 
+      - name: Native Chromium browser oracle
+        if: matrix.os == 'macos-latest'
+        run: cargo test -p cargo-crucible --test browser native_cdp_ -- --ignored
+
   msrv:
     name: MSRV (1.99)
     runs-on: ubuntu-latest
@@ -310,11 +314,13 @@ jobs:
           composer install --no-interaction --no-progress
           npm install --no-audit --no-fund --legacy-peer-deps --ignore-scripts
           npx playwright install --with-deps chromium
+          echo "CRUCIBLE_CHROME=$(node -p "require('playwright').chromium.executablePath()")" >> "$GITHUB_ENV"
 
       - name: The ignored tests, against the oracle
         run: cargo test --workspace -- --ignored
         env:
           CRUCIBLE_ORACLE: ${{ github.workspace }}/.github/oracle
+          CRUCIBLE_CHROME_NO_SANDBOX: '1'
 
   package:
     name: every crate packages

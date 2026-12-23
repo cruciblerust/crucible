@@ -58,10 +58,19 @@ pub struct Declared {
     pub js: Option<Js>,
     /// The class that answers a page's requests, when the run drives a browser.
     pub browser: Option<String>,
+    /// The browser transport: Playwright by default, or native CDP.
+    pub browser_backend: BrowserBackend,
     /// The process plugins, by name (the lib's, `crucible_report::plugins`).
     pub plugins: BTreeMap<String, crucible_report::plugins::Plugin>,
     /// Explicit legacy discovery patterns (`[scan]`).
     pub scan: Scan,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserBackend {
+    #[default]
+    Playwright,
+    Cdp,
 }
 
 /// Explicit legacy discovery patterns (`[scan]` in `crucible.toml`).
@@ -461,7 +470,11 @@ fn parse_php(declared: &mut Declared, value: &Value) -> Result<(), String> {
             }
             "browser" => {
                 let handler = match value {
-                    Value::Object(fields) if fields.len() == 1 => {
+                    Value::Object(fields)
+                        if fields
+                            .keys()
+                            .all(|key| matches!(key.as_str(), "requestHandler" | "backend")) =>
+                    {
                         fields.get("requestHandler").and_then(Value::as_str)
                     }
                     _ => None,
@@ -470,6 +483,13 @@ fn parse_php(declared: &mut Declared, value: &Value) -> Result<(), String> {
                     return Err("crucible.toml declares `php.browser` as {\"requestHandler\": the class that answers a page's requests}".to_owned());
                 };
                 declared.browser = Some(handler.to_owned());
+                if let Some(backend) = value.get("backend") {
+                    declared.browser_backend = match backend.as_str() {
+                        Some("playwright") => BrowserBackend::Playwright,
+                        Some("cdp") => BrowserBackend::Cdp,
+                        _ => return Err("crucible.toml declares `php.browser.backend` as \"playwright\" or \"cdp\"".to_owned()),
+                    };
+                }
             }
             unknown => {
                 return Err(format!(
@@ -879,6 +899,17 @@ mod tests {
 
     fn declared(toml: &str) -> Result<Declared, String> {
         config(toml)
+    }
+
+    #[test]
+    fn browser_backend_defaults_to_playwright_and_accepts_cdp() {
+        let default = declared("[php.browser]\nrequestHandler = 'Handler'\n").unwrap();
+        assert_eq!(default.browser_backend, BrowserBackend::Playwright);
+        let cdp = declared("[php.browser]\nrequestHandler = 'Handler'\nbackend = 'cdp'\n").unwrap();
+        assert_eq!(cdp.browser_backend, BrowserBackend::Cdp);
+        assert!(
+            declared("[php.browser]\nrequestHandler = 'Handler'\nbackend = 'unknown'\n").is_err()
+        );
     }
 
     #[test]

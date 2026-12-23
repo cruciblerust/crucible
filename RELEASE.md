@@ -15,6 +15,9 @@ Added:
 - `[js] viteConfig` chooses a Vite configuration relative to the project root; `""` disables
   it. By default Crucible looks beside the active `crucible.toml`, then lets Vite search the
   root. Module mocks also reach compiled project modules such as Vue components.
+- PHP browser tests can opt into an experimental Rust-native Chromium backend with
+  `[php.browser] backend = "cdp"`. Playwright remains the default; the native backend
+  does not yet match all Playwright selectors and interactions.
 
 Fixed:
 

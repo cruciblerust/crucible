@@ -29,7 +29,7 @@ PASS doctests (passed, <t>, exit 0)
 result: status=failed steps=2 failed=1 errored=0 missing=0
 ## stderr
 ## subscriber
-{"ver":1,"event":"run:start","ts":"<ts>","seq":1,"crucible":"1.4.0"}
+{"ver":1,"event":"run:start","ts":"<ts>","seq":1,"crucible":"1.5.0"}
 {"ver":1,"event":"test:finish","ts":"<ts>","seq":2,"id":"tests::adds","outcome":"pass"}
 {"ver":1,"event":"test:finish","ts":"<ts>","seq":3,"id":"tests::fails","outcome":"fail"}
 {"ver":1,"event":"step:finish","ts":"<ts>","seq":4,"name":"tests","outcome":"fail","duration":<t>,"reason":"\n    failures:\n\n    failures:\n        tests::fails\n\n    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>\n\n  stderr ───\n\n    thread 'tests::fails' (<tid>) panicked at src/lib.rs:17:9:\n    assertion `left == right` failed\n      left: 2\n     right: 3\n    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n────────────\n     Summary [<t>] 2 tests run: 1 passed, 1 failed, 1 skipped\n        FAIL [<t>] (2/2) probe tests::fails\nerror: test run failed"}

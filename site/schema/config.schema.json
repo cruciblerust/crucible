@@ -115,7 +115,8 @@
           "additionalProperties": false,
           "required": ["requestHandler"],
           "properties": {
-            "requestHandler": { "type": "string", "minLength": 1 }
+            "requestHandler": { "type": "string", "minLength": 1 },
+            "backend": { "type": "string", "enum": ["playwright", "cdp"], "description": "Browser controller: Playwright (default) or native Chromium CDP." }
           }
         }
       }

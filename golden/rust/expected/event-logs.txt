@@ -29,7 +29,7 @@ PASS doctests (passed, <t>, exit 0)
 result: status=failed steps=2 failed=1 errored=0 missing=0
 ## stderr
 ## file ./e-verbose.txt
-1 run:start crucible=1.4.0
+1 run:start crucible=1.5.0
 2 test:finish id=tests::adds outcome=pass
 3 test:finish id=tests::fails outcome=fail
 4 step:finish name=tests outcome=fail duration=<t> reason=
@@ -54,7 +54,7 @@ error: test run failed
 5 step:finish name=doctests outcome=pass duration=<t>
 6 run:finish duration=<t> counts=[3]
 ## file ./e.ndjson
-{"ver":1,"event":"run:start","ts":"<ts>","seq":1,"crucible":"1.4.0"}
+{"ver":1,"event":"run:start","ts":"<ts>","seq":1,"crucible":"1.5.0"}
 {"ver":1,"event":"test:finish","ts":"<ts>","seq":2,"id":"tests::adds","outcome":"pass"}
 {"ver":1,"event":"test:finish","ts":"<ts>","seq":3,"id":"tests::fails","outcome":"fail"}
 {"ver":1,"event":"step:finish","ts":"<ts>","seq":4,"name":"tests","outcome":"fail","duration":<t>,"reason":"\n    failures:\n\n    failures:\n        tests::fails\n\n    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in <t>\n\n  stderr ───\n\n    thread 'tests::fails' (<tid>) panicked at src/lib.rs:17:9:\n    assertion `left == right` failed\n      left: 2\n     right: 3\n    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n────────────\n     Summary [<t>] 2 tests run: 1 passed, 1 failed, 1 skipped\n        FAIL [<t>] (2/2) probe tests::fails\nerror: test run failed"}
@@ -74,7 +74,7 @@ error: test run failed
     <hostName><host></hostName>
     <operatingSystem>Linux</operatingSystem>
   </infrastructure>
-  <!-- crucible 1.4.0, run started <ts> -->
+  <!-- crucible 1.5.0, run started <ts> -->
   <e:started id="1" name="tests::adds" time="<ts>"/>
   <e:finished id="1" time="<ts>">
     <result status="SUCCESSFUL"></result>

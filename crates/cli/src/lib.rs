@@ -46,6 +46,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod browser;
+mod browser_cdp;
 mod cache;
 mod checks;
 mod coverage;
@@ -1208,10 +1209,12 @@ fn run() -> Result<u8, String> {
         } else {
             Vec::new()
         },
-        browsers: declared
-            .browser
-            .as_ref()
-            .map(|_| Arc::new(browser::Browsers::new(&options.root))),
+        browsers: declared.browser.as_ref().map(|_| {
+            Arc::new(browser::Browsers::new(
+                &options.root,
+                declared.browser_backend,
+            ))
+        }),
         memo: memo_dir.clone(),
         selection,
         repeat: options.repeat,

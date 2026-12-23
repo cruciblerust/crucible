@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use crate::browser_cdp;
+use crate::declared::BrowserBackend;
 /// How long the driver may take to answer one call.
 const REPLY: Duration = Duration::from_secs(120);
 /// How long a page's request waits for its runner.
@@ -38,7 +40,7 @@ const LAUNCH_MS: u64 = 180_000;
 
 type Reply = Result<Value, String>;
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -277,13 +279,17 @@ impl Drop for Driver {
 pub struct Browsers {
     root: PathBuf,
     driver: Mutex<Option<Result<Arc<Driver>, String>>>,
+    backend: BrowserBackend,
+    cdp: Mutex<Option<Result<Arc<browser_cdp::Driver>, String>>>,
 }
 
 impl Browsers {
-    pub fn new(root: &Path) -> Self {
+    pub fn new(root: &Path, backend: BrowserBackend) -> Self {
         Self {
             root: root.to_owned(),
             driver: Mutex::new(None),
+            backend,
+            cdp: Mutex::new(None),
         }
     }
 
@@ -295,6 +301,13 @@ impl Browsers {
 
     pub fn close(&self) {
         lock(&self.driver).take();
+        lock(&self.cdp).take();
+    }
+
+    fn cdp(&self) -> Result<Arc<browser_cdp::Driver>, String> {
+        lock(&self.cdp)
+            .get_or_insert_with(|| browser_cdp::Driver::start().map(Arc::new))
+            .clone()
     }
 }
 
@@ -316,6 +329,7 @@ struct Inner {
     runner: Arc<Mutex<Option<ChildStdin>>>,
     server: Mutex<Option<Server>>,
     pages: Mutex<HashMap<String, Page>>,
+    cdp_pages: Mutex<HashMap<String, Arc<browser_cdp::Page>>>,
     contexts: Mutex<Vec<String>>,
     /// Requests waiting for the runner's `browser:response`, by id.
     serving: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
@@ -337,6 +351,7 @@ impl Session {
                 runner,
                 server: Mutex::new(None),
                 pages: Mutex::new(HashMap::new()),
+                cdp_pages: Mutex::new(HashMap::new()),
                 contexts: Mutex::new(Vec::new()),
                 serving: Mutex::new(HashMap::new()),
                 next: AtomicU64::new(0),
@@ -397,6 +412,9 @@ impl Inner {
                 .unwrap_or_default()
                 .to_owned()
         };
+        if self.browsers.backend == BrowserBackend::Cdp {
+            return self.answer_cdp(payload);
+        }
         match text("op").as_str() {
             "visit" => self.visit(&text("url")),
             "call" => {
@@ -430,6 +448,70 @@ impl Inner {
             }
             "end" => self.end(),
             other => Err(format!("crucible drives no browser call named {other:?}")),
+        }
+    }
+
+    fn answer_cdp(self: &Arc<Self>, payload: &Map<String, Value>) -> Reply {
+        let op = payload
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if op == "end" {
+            return self.end();
+        }
+        let driver = self.browsers.cdp()?;
+        if op == "visit" {
+            let base = self.serve()?;
+            let url = payload
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let address = if url.contains("://") {
+                url.to_owned()
+            } else {
+                format!("{base}/{}", url.trim_start_matches('/'))
+            };
+            let page = Arc::new(driver.open()?);
+            let id = format!("cdp-{}", self.next.fetch_add(1, Ordering::Relaxed));
+            if let Err(error) = driver.navigate(&page, &address) {
+                return match driver.close_page(&page) {
+                    Ok(()) => Err(error),
+                    Err(close) => Err(format!(
+                        "{error}; closing the browser context failed: {close}"
+                    )),
+                };
+            }
+            lock(&self.cdp_pages).insert(id.clone(), page);
+            return Ok(json!({"page": id}));
+        }
+        let id = payload
+            .get("page")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let page = lock(&self.cdp_pages)
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("the page {id} is closed: its test ended"))?;
+        match op {
+            "call" => {
+                let method = payload
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
+                Ok(json!({"result": driver.call_page(&page, method, &params)?}))
+            }
+            "errors" => Ok(json!({"errors": driver.errors(&page)?})),
+            "idle" => {
+                let quiet = payload.get("quiet").and_then(Value::as_f64).unwrap_or(0.25);
+                let timeout = payload
+                    .get("timeout")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(5.0);
+                driver.idle(&page, quiet, timeout)?;
+                Ok(json!({}))
+            }
+            _ => Err(format!("crucible drives no browser call named {op:?}")),
         }
     }
 
@@ -514,6 +596,22 @@ impl Inner {
 
     /// Closes every context the session opened.
     fn end(&self) -> Reply {
+        if self.browsers.backend == BrowserBackend::Cdp {
+            let pages = std::mem::take(&mut *lock(&self.cdp_pages));
+            if !pages.is_empty() {
+                let driver = self.browsers.cdp()?;
+                let mut errors = Vec::new();
+                for page in pages.values() {
+                    if let Err(error) = driver.close_page(page) {
+                        errors.push(error);
+                    }
+                }
+                if !errors.is_empty() {
+                    return Err(errors.join("; "));
+                }
+            }
+            return Ok(json!({}));
+        }
         let contexts: Vec<String> = lock(&self.contexts).drain(..).collect();
         lock(&self.pages).clear();
         if contexts.is_empty() {
