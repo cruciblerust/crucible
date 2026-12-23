@@ -12,6 +12,11 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         "# A\n\n```php\nit('passes', function (): void { expect(1)->toBe(1); });\n```\n",
     )
     .unwrap();
+    std::fs::write(
+        root.join("tests/B.crucible.md"),
+        "# B\n\n```php\nit('fails', function (): void { expect(1)->toBe(2); });\n```\n",
+    )
+    .unwrap();
     let request = |id: u64, method: &str, params: serde_json::Value| {
         serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
             .to_string()
@@ -28,8 +33,10 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         request(4, "tools/call", serde_json::json!({"name": "crucible_run_tests", "arguments": {}})),
         request(5, "tools/call", serde_json::json!({"name": "crucible_config", "arguments": {}})),
         request(6, "tools/call", serde_json::json!({"name": "crucible_last_failed", "arguments": {}})),
-        request(7, "tools/call", serde_json::json!({"name": "crucible_schema", "arguments": {"kind": "config"}})),
-        request(8, "tools/call", serde_json::json!({"name": "crucible_schema", "arguments": {"kind": "frontmatter"}})),
+        request(7, "tools/call", serde_json::json!({"name": "crucible_run_last_failed", "arguments": {}})),
+        request(8, "tools/call", serde_json::json!({"name": "crucible_schema", "arguments": {"kind": "config"}})),
+        request(9, "tools/call", serde_json::json!({"name": "crucible_schema", "arguments": {"kind": "frontmatter"}})),
+        request(10, "tools/call", serde_json::json!({"name": "crucible_run_tests", "arguments": {"last_failed": true, "profile": true}})),
     ]
     .join("\n")
         + "\n";
@@ -56,7 +63,7 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
         .collect();
     assert_eq!(
-        8,
+        10,
         responses.len(),
         "{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
@@ -73,6 +80,7 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         .collect();
     assert!(tools.contains(&"crucible_list_tests"), "{tools:?}");
     assert!(tools.contains(&"crucible_run_tests"), "{tools:?}");
+    assert!(tools.contains(&"crucible_run_last_failed"), "{tools:?}");
     assert!(tools.contains(&"crucible_config"), "{tools:?}");
     assert!(tools.contains(&"crucible_schema"), "{tools:?}");
     let listed = responses[2]["result"]["content"][0]["text"]
@@ -85,7 +93,8 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
     let run = responses[3]["result"]["content"][0]["text"]
         .as_str()
         .unwrap();
-    assert!(run.contains("\"outcome\": \"passed\""), "{run}");
+    assert!(run.contains("tests/B.crucible.md::it fails"), "{run}");
+    assert!(run.contains("\"outcome\": \"failed\""), "{run}");
     let config: serde_json::Value = serde_json::from_str(
         responses[4]["result"]["content"][0]["text"]
             .as_str()
@@ -100,8 +109,14 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(0, failed["tests"].as_array().unwrap().len());
-    let config_schema = responses[6]["result"]["content"][0]["text"]
+    assert_eq!(1, failed["tests"].as_array().unwrap().len());
+    assert_eq!("tests/B.crucible.md::it fails", failed["tests"][0]["id"]);
+    let rerun = responses[6]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(rerun.contains("\"outcome\": \"failed\""), "{rerun}");
+    assert!(rerun.contains("tests/B.crucible.md::it fails"), "{rerun}");
+    let config_schema = responses[7]["result"]["content"][0]["text"]
         .as_str()
         .unwrap();
     assert!(config_schema.contains("\"php\""), "{config_schema}");
@@ -109,7 +124,7 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
         config_schema.contains("additionalProperties"),
         "{config_schema}"
     );
-    let frontmatter_schema = responses[7]["result"]["content"][0]["text"]
+    let frontmatter_schema = responses[8]["result"]["content"][0]["text"]
         .as_str()
         .unwrap();
     assert!(
@@ -119,5 +134,18 @@ fn mcp_serves_capabilities_listing_runs_and_last_failed() {
     assert!(
         frontmatter_schema.contains("\"meta\""),
         "{frontmatter_schema}"
+    );
+    let rerun_option = responses[9]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        rerun_option.contains("tests/B.crucible.md::it fails"),
+        "{rerun_option}"
+    );
+    assert!(
+        responses[9]["result"]["content"][1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Slowest tests:")
     );
 }

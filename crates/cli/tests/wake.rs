@@ -22,7 +22,8 @@ fn a_wait_on_a_path_wakes_when_the_path_changes() {
          it('wakes on the change', function (): void {\n\
          $box = __DIR__ . '/box';\n\
          mkdir($box);\n\
-         $write = 'usleep(300000); file_put_contents(' . var_export($box . '.tmp', true) . ', 1); rename(' . var_export($box . '.tmp', true) . ', ' . var_export($box . '/record.json', true) . ');';\n\
+         $temp = dirname(dirname($box)) . '/box.tmp';\n\
+         $write = 'usleep(300000); file_put_contents(' . var_export($temp, true) . ', 1); rename(' . var_export($temp, true) . ', ' . var_export($box . '/record.json', true) . ');';\n\
          exec(PHP_BINARY . ' -r ' . escapeshellarg($write) . ' > /dev/null 2>&1 &');\n\
          $tries = 0;\n\
          expect(function () use ($box, &$tries): bool {\n\

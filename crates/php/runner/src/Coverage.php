@@ -97,9 +97,15 @@ final class Coverage
                 continue;
             }
             if ($this->isSource($file)) {
-                $this->tests[$id][$file] = $ran;
+                $this->tests[$id][$file] = array_values(array_unique([
+                    ...($this->tests[$id][$file] ?? []),
+                    ...$ran,
+                ]));
+                sort($this->tests[$id][$file]);
             } else {
-                $this->loaded[$id][] = $file;
+                if (!in_array($file, $this->loaded[$id] ?? [], true)) {
+                    $this->loaded[$id][] = $file;
+                }
             }
         }
     }

@@ -258,6 +258,21 @@ fn a_filter_that_matches_nothing_fails_the_run() {
 }
 
 #[test]
+fn an_empty_filtered_run_can_be_allowed() {
+    let root = project("allow-empty", DECLARED, &[OTHER]);
+    let output = crucible(
+        &root,
+        &[
+            "--filter",
+            "nothing like this",
+            "--no-fail-on-empty-test-suite",
+        ],
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(0), output.status.code(), "{}", stdout(&output));
+}
+
+#[test]
 fn coverage_judges_the_targets_and_its_map_selects_what_no_class_graph_sees() {
     let targets = |min: u32| {
         format!(

@@ -162,7 +162,8 @@ function withTimeout(promise, ms) {
 
 const run = async (fn, ms) => {
   const r = fn();
-  if (r && typeof r.then === 'function') await withTimeout(r, ms);
+  if (r && typeof r.then === 'function') return await withTimeout(r, ms);
+  return r;
 };
 
 const state = _state();
@@ -180,6 +181,18 @@ function onlyAllows(item) {
   return false;
 }
 
+function inShard(id) {
+  const shard = process.env.CRUCIBLE_SHARD;
+  if (!shard) return true;
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard);
+  if (!match || Number(match[1]) > Number(match[2])) {
+    throw new Error('invalid CRUCIBLE_SHARD');
+  }
+  let hash = 0x811c9dc5;
+  for (const byte of Buffer.from(id, 'utf8')) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  return hash % Number(match[2]) === Number(match[1]) - 1;
+}
+
 function hasRunnable(s) {
   return s.items.some((i) => (i.kind === 'test' ? i.mode !== 'skip' && i.mode !== 'todo' && onlyAllows(i) : i.mode !== 'skip' && i.mode !== 'todo' && hasRunnable(i)));
 }
@@ -189,6 +202,7 @@ class FileRun {
   counts = {};
   leftOut = 0;
   afterAllFailed = null;
+  stopped = false;
 
   constructor(file) {
     this.file = file;
@@ -201,8 +215,56 @@ class FileRun {
       this.leftOut++;
       return;
     }
-    await cov?.take('');
+    if (!inShard(id)) {
+      this.leftOut++;
+      return;
+    }
     events.emit('test:start', { id });
+    const repeat = Math.max(1, Number.parseInt(process.env.CRUCIBLE_REPEAT ?? '1', 10) || 1);
+    const retries = Math.max(0, Number.parseInt(process.env.CRUCIBLE_RETRIES ?? '0', 10) || 0);
+    const started = process.hrtime.bigint();
+    let outcome = 'pass';
+    let message = null;
+    let assertions = 0;
+    let output = '';
+    let flaky = false;
+    for (let iteration = 0; iteration < repeat; iteration++) {
+      let iterationOutcome = 'pass';
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        const result = await this.attempt(t, names, inherited, suiteError, id);
+        assertions += result.assertions;
+        output += result.output;
+        if (result.outcome === 'pass') {
+          if (attempt > 0) flaky = true;
+          iterationOutcome = 'pass';
+          if (outcome === 'pass') message = null;
+          break;
+        }
+        iterationOutcome = result.outcome;
+        message = result.message;
+        if (result.outcome === 'skip' || result.outcome === 'incomplete') break;
+      }
+      if (iterationOutcome !== 'pass') outcome = iterationOutcome;
+    }
+    if (output !== '') events.emit('test:output', { id, output });
+    const finish = {
+      id,
+      outcome,
+      duration: Number(process.hrtime.bigint() - started) / 1e9,
+      assertions,
+      flaky,
+    };
+    if (message !== null && message !== '') finish.message = message;
+    events.emit('test:finish', finish);
+    this.counts[outcome] = (this.counts[outcome] ?? 0) + 1;
+    if (process.env.CRUCIBLE_STOP_ON_FAILURE === '1' && ['fail', 'error', 'risky'].includes(outcome)) {
+      this.stopped = true;
+    }
+  }
+
+  /** One isolated attempt, with coverage and captured output. */
+  async attempt(t, names, inherited, suiteError, id) {
+    await cov?.take('');
     state.assertions = 0;
     captured = [];
     stray = [];
@@ -210,7 +272,6 @@ class FileRun {
     if (config.resetMocks) vi.resetAllMocks();
     if (config.restoreMocks) vi.restoreAllMocks();
     if (config.unstubGlobals) vi.unstubAllGlobals();
-    const started = process.hrtime.bigint();
     let outcome = null;
     let message = null;
     state.currentTest = [...names, t.name].join(' > ');
@@ -240,17 +301,13 @@ class FileRun {
     const output = captured.join('');
     captured = null;
     stray = null;
-    if (output !== '') events.emit('test:output', { id, output });
-    const finish = { id, outcome, duration: Number(process.hrtime.bigint() - started) / 1e9, assertions: state.assertions };
-    if (message !== null && message !== '') finish.message = message;
-    events.emit('test:finish', finish);
-    this.counts[outcome] = (this.counts[outcome] ?? 0) + 1;
+    return { outcome, message, assertions: state.assertions, output };
   }
 
   /** A describe: its beforeAll once before its first test, its afterAll once after its last. */
   async suite(s, names, inherited) {
     const mode = inherited === 'run' ? (s.mode === 'only' ? 'run' : s.mode) : inherited;
-    const live = mode === 'run' && hasRunnable(s);
+    const live = mode === 'run' && hasRunnable(s) && !this.stopped;
     let suiteError = null;
     if (live) {
       try {
@@ -261,6 +318,7 @@ class FileRun {
     }
     const inner = s.name === '' ? names : [...names, s.name];
     for (const item of s.items) {
+      if (this.stopped) break;
       if (item.kind === 'test') await this.test(item, inner, mode, suiteError);
       else await this.suite(item, inner, mode);
     }

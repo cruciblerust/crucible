@@ -103,6 +103,8 @@ Each `PATH` is a test file or a folder under the root, `tests` by default. The r
 codes, report formats, readers and plugins are the Rust side's (see "Formats", "Event stream"
 and "Exit codes").
 
+Repeat, retry, stop-on-failure and test sharding require the built-in JavaScript runner.
+
 | Option | Meaning |
 |---|---|
 | `--root DIR` | The project's root, which holds `crucible.md` or `composer.json`; the working directory by default |
@@ -113,12 +115,21 @@ and "Exit codes").
 | `--events FILE` | Write the run's event stream to `FILE` |
 | `--filter PATTERN` | Run the tests whose id matches: a regular expression, else a case-insensitive part of the id, `*` any run of characters |
 | `--exclude-filter PATTERN` | Leave out tests whose id matches `PATTERN`; repeatable |
-| `--shard M/N` | Run only the Mth of N hash-stable slices of the test files |
+| `--shard M/N` | Run only the Mth of N hash-stable slices of the test ids |
 | `--dirty` | Alias for `--changed` over the working tree and untracked files |
 | `--parallel N` | Alias for `--jobs N` |
 | `--update-snapshots` | Record or replace snapshots instead of failing a mismatch |
 | `--phpstan-init` | Write `phpstan-crucible.neon` and the bundled PHPStan extension into `.crucible.cache` and exit |
 | `--watch` | Re-run when the project changes; Ctrl-C stops it |
+| `--last-failed` | Run tests whose most recent recorded outcome was `fail`, `error` or `risky`; without recorded failures, run the suite |
+| `--fail-on-skipped` | Fail the run when any selected test is skipped |
+| `--fail-on-flaky` | Fail the run when a test passes after a retry |
+| `--fail-on-all-issues` | Fail the run on skipped or flaky tests |
+| `--no-fail-on-empty-test-suite` | Allow a selection that runs no tests to pass |
+| `--profile` | Print the ten slowest tests after the run |
+| `--repeat N` | Run every selected test N times; must be above zero |
+| `--retries N` | Retry failed tests up to N times before recording the outcome |
+| `--stop-on-failure` | Stop running subsequent tests in a file after a failure |
 | `--run-test-id ID` | Run only the test with this id; repeatable |
 | `--test-id-filter-file FILE` | Run the ids listed in `FILE`, one per line, `#` comments allowed |
 | `--test-files-file FILE` | Run only the test files listed in `FILE`, one per line |

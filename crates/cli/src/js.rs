@@ -372,6 +372,14 @@ pub struct Start<'a> {
     pub config_file: Option<PathBuf>,
     /// Rewrite existing JS file snapshots instead of failing a mismatch.
     pub update_snapshots: bool,
+    /// Number of times to run each selected test.
+    pub repeat: usize,
+    /// Additional attempts for a failing test.
+    pub retries: usize,
+    /// Run only tests assigned to this stable shard.
+    pub shard: Option<(usize, usize)>,
+    /// Stop this file after its first failed test.
+    pub stop_on_failure: bool,
 }
 
 /// Write the merged frontmatter context per JavaScript test file for the
@@ -425,6 +433,14 @@ impl Start<'_> {
         if self.update_snapshots {
             command.env("CRUCIBLE_JS_UPDATE_SNAPSHOTS", "1");
         }
+        command.env("CRUCIBLE_REPEAT", self.repeat.to_string());
+        command.env("CRUCIBLE_RETRIES", self.retries.to_string());
+        if let Some((part, of)) = self.shard {
+            command.env("CRUCIBLE_SHARD", format!("{}/{of}", part + 1));
+        }
+        if self.stop_on_failure {
+            command.env("CRUCIBLE_STOP_ON_FAILURE", "1");
+        }
         command
     }
 }
@@ -464,6 +480,10 @@ struct Parts {
     meta_file: Option<PathBuf>,
     config_file: Option<PathBuf>,
     update_snapshots: bool,
+    repeat: usize,
+    retries: usize,
+    stop_on_failure: bool,
+    shard: Option<(usize, usize)>,
 }
 
 impl Parts {
@@ -479,6 +499,10 @@ impl Parts {
             meta_file: start.meta_file.clone(),
             config_file: start.config_file.clone(),
             update_snapshots: start.update_snapshots,
+            repeat: start.repeat,
+            retries: start.retries,
+            stop_on_failure: start.stop_on_failure,
+            shard: start.shard,
         }
     }
 
@@ -494,6 +518,10 @@ impl Parts {
             meta_file: self.meta_file.clone(),
             config_file: self.config_file.clone(),
             update_snapshots: self.update_snapshots,
+            repeat: self.repeat,
+            retries: self.retries,
+            stop_on_failure: self.stop_on_failure,
+            shard: self.shard,
         }
         .command()
     }

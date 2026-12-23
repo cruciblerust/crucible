@@ -194,6 +194,14 @@ impl Runner {
         if let Some(selection) = asked.selection {
             command.env("CRUCIBLE_SELECTION", selection);
         }
+        command.env("CRUCIBLE_REPEAT", asked.repeat.to_string());
+        command.env("CRUCIBLE_RETRIES", asked.retries.to_string());
+        if let Some((part, of)) = asked.shard {
+            command.env("CRUCIBLE_SHARD", format!("{}/{of}", part + 1));
+        }
+        if asked.stop_on_failure {
+            command.env("CRUCIBLE_STOP_ON_FAILURE", "1");
+        }
         if asked.list_only {
             command.env("CRUCIBLE_LIST_ONLY", "1");
         }
@@ -268,6 +276,14 @@ pub struct Asked<'a> {
     pub memo: Option<&'a Path>,
     /// Selection criteria JSON (`--tag`, `--ref`, `--group`).
     pub selection: Option<&'a str>,
+    /// Number of times to run each selected test.
+    pub repeat: usize,
+    /// Additional attempts for a failing test.
+    pub retries: usize,
+    /// Run only tests assigned to this stable shard.
+    pub shard: Option<(usize, usize)>,
+    /// Stop this file after its first failed test.
+    pub stop_on_failure: bool,
     /// Emit the selected tests as JSON lines instead of running them.
     pub list_only: bool,
     /// Run only the test declared at or above this Markdown line.

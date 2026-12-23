@@ -148,6 +148,8 @@ final class Runner
         $this->events->emit('suite:start', ['file' => $file]);
         $counts  = [];
         $leftOut = 0;
+        $stopOnFailure = getenv('CRUCIBLE_STOP_ON_FAILURE') === '1';
+        $stopAfterFailure = false;
         $steps   = $inline ? [] : Markdown::steps($markdown);
 
         // Each cell's case class, from its own uses() and the scopes above it.
@@ -234,6 +236,9 @@ final class Runner
         unset($entries);
 
         foreach ($groups as $group) {
+            if ($stopAfterFailure) {
+                break;
+            }
             $context = $group['context'] ?? [];
             Context::set($context);
             $anchor  = $group['anchor'];
@@ -258,6 +263,9 @@ final class Runner
             $stepPassed = [];
 
             foreach ($calls as $call) {
+                if ($stopAfterFailure) {
+                    break;
+                }
                 $selected = ($this->line === null || $call->line === $chosenLine)
                     && $this->selectionMatches($context, $call->groups);
                 $after = [];
@@ -287,7 +295,11 @@ final class Runner
                 $ran    = false;
                 foreach ($rows as $key => $args) {
                     $id = $prefix . $call->id() . ($key === '' ? '' : '#' . $key);
-                    if (!$selected || ($this->filter !== null && !$this->filter->matches($id))) {
+                    if (
+                        !$selected
+                        || ($this->filter !== null && !$this->filter->matches($id))
+                        || !$this->inShard($id)
+                    ) {
                         $leftOut++;
                         continue;
                     }
@@ -299,6 +311,10 @@ final class Runner
                     [$outcome, $value] = $this->test($id, $call, $args, $unmet, $case, $caseErr, $own->hooks, $snapshotTest);
                     $counts[$outcome] = ($counts[$outcome] ?? 0) + 1;
                     $passed = $passed && $outcome === 'pass';
+                    if ($stopOnFailure && in_array($outcome, ['fail', 'error', 'risky'], true)) {
+                        $stopAfterFailure = true;
+                        break;
+                    }
                 }
                 if (!$ran) {
                     continue;
@@ -306,6 +322,9 @@ final class Runner
                 $done[$call->id()] = ['passed' => $passed, 'value' => $value, 'rows' => array_key_first($rows) !== ''];
                 if ($step !== null) {
                     $stepPassed[$step] = ($stepPassed[$step] ?? true) && $passed;
+                }
+                if ($stopAfterFailure) {
+                    break;
                 }
             }
         }
@@ -406,6 +425,28 @@ final class Runner
         return Closure::bind($hook, null, $case);
     }
 
+    private function inShard(string $id): bool
+    {
+        $shard = getenv('CRUCIBLE_SHARD');
+        if ($shard === false || $shard === '') {
+            return true;
+        }
+        if (!preg_match('/^([1-9]\d*)\/([1-9]\d*)$/', $shard, $match)) {
+            throw new LogicException('invalid CRUCIBLE_SHARD');
+        }
+        $part = (int) $match[1] - 1;
+        $of   = (int) $match[2];
+        if ($part >= $of) {
+            throw new LogicException('invalid CRUCIBLE_SHARD');
+        }
+        $hash = 0x811c9dc5;
+        foreach (str_split($id) as $byte) {
+            $hash = (($hash ^ ord($byte)) * 0x01000193) & 0xffffffff;
+        }
+
+        return ($hash % $of) === $part;
+    }
+
     /**
      * Runs one test, or one dataset row of it, reports it, and returns its outcome and what
      * its body returned.
@@ -419,9 +460,85 @@ final class Runner
     private function test(string $id, TestCall $call, array|Throwable $args, ?string $unmet, string $case, ?Throwable $caseErr, array $hooks, ?string $snapshotTest = null): array
     {
         $this->events->emit('test:start', ['id' => $id]);
+        $repeat = max(1, (int) (getenv('CRUCIBLE_REPEAT') ?: '1'));
+        $retries = max(0, (int) (getenv('CRUCIBLE_RETRIES') ?: '0'));
+        $started = hrtime(true);
+        $output = '';
+        $assertions = 0;
+        $outcome = 'pass';
+        $message = null;
+        $value = null;
+        $flaky = false;
+
+        for ($iteration = 0; $iteration < $repeat; $iteration++) {
+            $iterationOutcome = 'pass';
+            for ($attempt = 0; $attempt <= $retries; $attempt++) {
+                [$attemptOutcome, $attemptMessage, $attemptValue, $attemptAssertions, $attemptOutput] = $this->attempt(
+                    $id,
+                    $call,
+                    $args,
+                    $unmet,
+                    $case,
+                    $caseErr,
+                    $hooks,
+                    $snapshotTest,
+                );
+                $output .= $attemptOutput;
+                $assertions += $attemptAssertions;
+                if ($attemptOutcome === 'pass') {
+                    if ($attempt > 0) {
+                        $flaky = true;
+                    }
+                    $value = $attemptValue;
+                    $iterationOutcome = 'pass';
+                    if ($outcome === 'pass') {
+                        $message = null;
+                    }
+                    break;
+                }
+                $iterationOutcome = $attemptOutcome;
+                $message = $attemptMessage;
+                if (in_array($attemptOutcome, ['skip', 'incomplete'], true)) {
+                    break;
+                }
+            }
+            if ($iterationOutcome !== 'pass') {
+                $outcome = $iterationOutcome;
+            }
+        }
+
+        Assertions::$count = $assertions;
+        if ($output !== '') {
+            $this->events->emit('test:output', ['id' => $id, 'output' => $output]);
+        }
+        $finish = [
+            'id'         => $id,
+            'outcome'    => $outcome,
+            'duration'   => (hrtime(true) - $started) / 1e9,
+            'assertions' => $assertions,
+            'flaky'      => $flaky,
+        ];
+        if ($message !== null && $message !== '') {
+            $finish['message'] = $message;
+        }
+        $this->events->emit('test:finish', $finish);
+
+        return [$outcome, $value];
+    }
+
+    /**
+     * Runs one test attempt without reporting its own test events.
+     *
+     * @param list<mixed>|Throwable                                                     $args
+     * @param ?string                                                                   $unmet
+     * @param list<array{when: 'before'|'after', describe: list<string>, body: Closure}> $hooks
+     *
+     * @return array{string, ?string, mixed, int, string}
+     */
+    private function attempt(string $id, TestCall $call, array|Throwable $args, ?string $unmet, string $case, ?Throwable $caseErr, array $hooks, ?string $snapshotTest): array
+    {
         Snapshot::test($snapshotTest ?? $call->id());
         Assertions::$count = 0;
-        $started = hrtime(true);
         $level   = ob_get_level();
         ob_start();
         $message = null;
@@ -457,22 +574,8 @@ final class Runner
         while (ob_get_level() > $level) {
             $output = (string) ob_get_clean() . $output;
         }
-        if ($output !== '') {
-            $this->events->emit('test:output', ['id' => $id, 'output' => $output]);
-        }
 
-        $finish = [
-            'id'         => $id,
-            'outcome'    => $outcome,
-            'duration'   => (hrtime(true) - $started) / 1e9,
-            'assertions' => Assertions::$count,
-        ];
-        if ($message !== null && $message !== '') {
-            $finish['message'] = $message;
-        }
-        $this->events->emit('test:finish', $finish);
-
-        return [$outcome, $value];
+        return [$outcome, $message, $value, Assertions::$count, $output];
     }
 
     /**

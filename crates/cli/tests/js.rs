@@ -153,6 +153,128 @@ fn a_passing_js_side_exits_0_and_keeps_v8s_compile_cache() {
 }
 
 #[test]
+fn retries_recover_a_test_and_report_it_as_flaky() {
+    let test = r#"
+import { expect, it } from 'vitest';
+let attempts = 0;
+it('flaky', () => {
+  attempts += 1;
+  expect(attempts).toBe(2);
+});
+"#;
+    let root = project("retry", "{}", &[("tests/retry.test.mjs", test)]);
+    let (code, said, events) = run_js(&root, &["--retries", "1", "--fail-on-flaky"]);
+    assert_eq!(Some(1), code, "{said}");
+    assert!(said.contains("tests passed after a retry"), "{said}");
+    let finish = events
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|event| event["event"] == "test:finish")
+        .expect("test finish event");
+    assert_eq!("pass", finish["outcome"]);
+    assert_eq!(true, finish["flaky"]);
+}
+
+#[test]
+fn repeat_runs_each_js_test_once_per_requested_iteration() {
+    let test = r#"
+import { expect, it } from 'vitest';
+it('repeats', () => {
+  expect(true).toBe(true);
+});
+"#;
+    let root = project("repeat", "{}", &[("tests/repeat.test.mjs", test)]);
+    let (code, said, events) = run_js(&root, &["--repeat", "2"]);
+    assert_eq!(Some(0), code, "{said}");
+    let finish = events
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|event| event["event"] == "test:finish")
+        .expect("test finish event");
+    assert_eq!("pass", finish["outcome"]);
+    assert_eq!(2, finish["assertions"]);
+}
+
+#[test]
+fn stop_on_failure_does_not_run_later_js_tests_in_the_file() {
+    let test = r#"
+import { expect, it } from 'vitest';
+it('fails', () => { expect(1).toBe(2); });
+it('later', () => { expect(true).toBe(true); });
+"#;
+    let root = project("stop", "{}", &[("tests/stop.test.mjs", test)]);
+    let (code, said, events) = run_js(&root, &["--stop-on-failure"]);
+    assert_eq!(Some(1), code, "{said}");
+    let finishes: Vec<serde_json::Value> = events
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|event: &serde_json::Value| event["event"] == "test:finish")
+        .collect();
+    assert_eq!(1, finishes.len());
+    assert!(finishes[0]["id"].as_str().unwrap().ends_with("fails"));
+}
+
+#[test]
+fn shards_partition_php_and_js_test_ids_even_after_cache_is_warm() {
+    let js = "import { expect, it } from 'vitest';\n\
+        for (let i = 0; i < 8; i++) it(`case ${i}`, () => expect(i).toBe(i));\n";
+    let php = "# Shard\n\n```php\n\
+        foreach (range(0, 7) as $i) {\n\
+            it(\"case {$i}\", function () use ($i): void { expect($i)->toBe($i); });\n\
+        }\n```\n";
+    let root = project(
+        "shard",
+        "{}",
+        &[
+            ("tests/shard.test.mjs", js),
+            ("tests/shard.crucible.md", php),
+        ],
+    );
+    let events = root.join("events.jsonl");
+    let run = |args: &[&str]| {
+        let (code, said, stream) = capture(&root, &events, args);
+        assert_eq!(Some(0), code, "{said}");
+        stream
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|event| event["event"] == "test:finish")
+            .map(|event| event["id"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let all = run(&[]);
+    let first = run(&["--shard", "1/2"]);
+    let second = run(&["--shard", "2/2"]);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(16, all.len());
+    assert!(!first.is_empty() && !second.is_empty());
+    assert!(first.is_disjoint(&second));
+    assert_eq!(all, first.union(&second).cloned().collect());
+}
+
+#[test]
+fn last_failed_runs_only_failed_js_test_ids() {
+    let test = r#"
+import { expect, it } from 'vitest';
+it('passes', () => expect(1).toBe(1));
+it('fails #1', () => expect(1).toBe(2));
+"#;
+    let root = project("last-failed", "{}", &[("tests/cases.test.mjs", test)]);
+    let events = root.join("events.jsonl");
+    let (code, said, _) = capture(&root, &events, &[]);
+    assert_eq!(Some(1), code, "{said}");
+    let (code, said, stream) = capture(&root, &events, &["--last-failed"]);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(Some(1), code, "{said}");
+    let finishes: Vec<serde_json::Value> = stream
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|event: &serde_json::Value| event["event"] == "test:finish")
+        .collect();
+    assert_eq!(1, finishes.len(), "{said}");
+    assert_eq!("tests/cases.test.mjs::fails #1", finishes[0]["id"]);
+}
+
+#[test]
 fn php_and_js_files_share_one_run() {
     let root = project(
         "mixed",
@@ -337,6 +459,29 @@ fn a_named_runner_that_speaks_the_protocol_runs_in_crucibles_place() {
         ],
     );
     assert_eq!(Some(0), output.status.code(), "{said}");
+}
+
+#[test]
+fn custom_runners_refuse_unsupported_execution_controls() {
+    let root = project(
+        "external-controls",
+        "{\"runner\": \"tools\", \"runners\": {\"tools\": {\"script\": \"tools/runner.mjs\"}}}",
+        &[
+            ("tools/runner.mjs", EXTERNAL),
+            ("tests/a.test.mjs", PASSING),
+        ],
+    );
+    for args in [
+        &["--shard", "1/2"][..],
+        &["--repeat", "2"],
+        &["--retries", "1"],
+        &["--stop-on-failure"],
+    ] {
+        let output = crucible(&root, args);
+        assert_eq!(Some(2), output.status.code(), "{}", said(&output));
+        assert!(said(&output).contains("require the built-in JavaScript runner"));
+    }
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

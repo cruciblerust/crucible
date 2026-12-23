@@ -78,7 +78,10 @@ const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [
                      [--changed[=REF]] [--related FILE]... [--coverage] [--min PERCENT] \
                      [--coverage-clover FILE] [--coverage-openclover FILE] \
                      [--coverage-cobertura FILE] [--coverage-crap4j FILE] [--observe-types] \
-                     [--update-snapshots] [--phpstan-init] [--watch] [--run-test-id ID] \
+                     [--update-snapshots] [--phpstan-init] [--watch] [--last-failed] \
+                     [--fail-on-skipped] [--fail-on-flaky] [--fail-on-all-issues] [--profile] \
+                     [--no-fail-on-empty-test-suite] [--run-test-id ID] \
+                     [--repeat N] [--retries N] [--stop-on-failure] \
                      [--test-id-filter-file FILE] [--test-files-file FILE] [--teamcity] [--testdox] \
                      [--testdox-text FILE] [--testdox-html FILE] [--testdox-summary FILE] \
                      [--log-otr FILE] [--format FORMAT] [--report FORMAT=PATH]... [--order-by ORDER] \
@@ -101,9 +104,18 @@ struct Options {
     exclude_filter: Vec<String>,
     changed: Option<String>,
     related: Vec<PathBuf>,
+    last_failed: bool,
     coverage: bool,
     observe: bool,
     shard: Option<(usize, usize)>,
+    repeat: usize,
+    retries: usize,
+    stop_on_failure: bool,
+    fail_on_skipped: bool,
+    fail_on_flaky: bool,
+    fail_on_all_issues: bool,
+    no_fail_on_empty: bool,
+    profile: bool,
     update_snapshots: bool,
     phpstan_init: bool,
     watch: bool,
@@ -162,6 +174,10 @@ struct Asks {
     memo: PathBuf,
     /// Selection criteria JSON passed to PHP runners.
     selection: Option<String>,
+    repeat: usize,
+    retries: usize,
+    stop_on_failure: bool,
+    shard: Option<(usize, usize)>,
 }
 
 /// What a worker tells the main thread.
@@ -750,7 +766,7 @@ fn mutation_index(args: &[String]) -> ExitCode {
 }
 
 fn run() -> Result<u8, String> {
-    let options = parse(std::env::args().skip(1))?;
+    let mut options = parse(std::env::args().skip(1))?;
     if options.capabilities {
         let capabilities = serde_json::json!({
             "name": "cargo-crucible",
@@ -911,6 +927,22 @@ fn run() -> Result<u8, String> {
         say(&mut human, &format!("crucible: {note}"))?;
     }
     let mut history = order::load(&cache);
+    if options.last_failed {
+        options.run_ids = history
+            .tests
+            .iter()
+            .filter(|(_, entry)| {
+                matches!(
+                    entry.outcomes.first().map(String::as_str),
+                    Some("fail" | "error" | "risky")
+                )
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !options.run_ids.is_empty() {
+            options.filter = Some(test_ids_filter(&options.run_ids));
+        }
+    }
 
     if options.phpstan_init {
         let dir = cache.join("phpstan-runner");
@@ -1100,8 +1132,24 @@ fn run() -> Result<u8, String> {
         );
     }
 
+    if js_groups.iter().any(|group| group.script.is_some())
+        && (options.repeat != 1
+            || options.retries != 0
+            || options.stop_on_failure
+            || options.shard.is_some())
+    {
+        return Err(
+            "--repeat, --retries, --stop-on-failure and --shard require the built-in JavaScript runner"
+                .to_owned(),
+        );
+    }
+
     let cache_enabled = !options.no_cache
         && !options.update_snapshots
+        && options.shard.is_none()
+        && !options.stop_on_failure
+        && options.repeat == 1
+        && options.retries == 0
         && !options.coverage
         && !options.observe
         && !options.watch
@@ -1155,6 +1203,10 @@ fn run() -> Result<u8, String> {
             .map(|_| Arc::new(browser::Browsers::new(&options.root))),
         memo: memo_dir.clone(),
         selection,
+        repeat: options.repeat,
+        retries: options.retries,
+        stop_on_failure: options.stop_on_failure,
+        shard: options.shard,
     };
 
     // The event stream: the `--events` file, and each plugin fed it.
@@ -1179,10 +1231,6 @@ fn run() -> Result<u8, String> {
     let mut stream = (!targets.is_empty()).then(|| Writer::new(plugins::Tee(targets)));
     let mut readers = readers::Readers::open(&options.readers, &options.root)?;
     readers.start();
-    if let Some((part, of)) = options.shard {
-        files.retain(|file| shard_of(file, of) == part);
-        js_files.retain(|file| shard_of(file, of) == part);
-    }
     let (php_jobs, js_jobs) = split_jobs(options.jobs, files.len(), js_files.len());
     let jobs = php_jobs + js_jobs;
     emit(
@@ -1233,6 +1281,7 @@ fn run() -> Result<u8, String> {
     });
     // Each finished test, for the tree the map leaves behind it.
     let mut finished_tests: Vec<(String, String, f64)> = Vec::new();
+    let mut flaky_seen = false;
 
     let asks = Arc::new(asks);
     // The JavaScript runner is installed before any worker starts, so an
@@ -1276,6 +1325,10 @@ fn run() -> Result<u8, String> {
                         meta_file: meta_file.clone(),
                         config_file: config_file.clone(),
                         update_snapshots: options.update_snapshots,
+                        repeat: options.repeat,
+                        retries: options.retries,
+                        stop_on_failure: options.stop_on_failure,
+                        shard: options.shard,
                     };
                     js::start(&start, group.files.clone(), jobs)
                 })
@@ -1326,13 +1379,20 @@ fn run() -> Result<u8, String> {
                         live.started(text("id").unwrap_or_default());
                     }
                     if frame.event == "test:finish" {
+                        let event_flaky = frame
+                            .payload
+                            .get("flaky")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
                         let (id, outcome) = (
                             text("id").unwrap_or_default(),
                             text("outcome").unwrap_or_default(),
                         );
+                        let flaky = event_flaky && outcome == "pass";
+                        flaky_seen |= flaky;
                         readers.test(id, outcome);
                         let duration = frame.payload.get("duration").and_then(Value::as_f64);
-                        history.record(id, outcome, duration, false);
+                        history.record(id, outcome, duration, flaky);
                         if let Some(live) = live.as_mut() {
                             live.finished(outcome);
                         }
@@ -1452,6 +1512,25 @@ fn run() -> Result<u8, String> {
         .map_err(|e| e.to_string())?;
     let mut code = tally.exit_code().max(checks_failed);
     let mut tests_failed = tally.exit_code() == 1;
+    if options.fail_on_skipped || options.fail_on_all_issues {
+        if tally.counts.get("skip").copied().unwrap_or(0) > 0 {
+            code = code.max(1);
+            tests_failed = true;
+            writeln!(said, "selected tests were skipped").map_err(|e| e.to_string())?;
+        }
+    }
+    if options.fail_on_flaky || options.fail_on_all_issues {
+        if flaky_seen {
+            code = code.max(1);
+            tests_failed = true;
+            writeln!(said, "tests passed after a retry").map_err(|e| e.to_string())?;
+        }
+    }
+    if !options.no_fail_on_empty && tally.counts.is_empty() {
+        code = code.max(1);
+        tests_failed = true;
+        writeln!(said, "no tests ran").map_err(|e| e.to_string())?;
+    }
     if checks_failed == 1 {
         let failed = checked
             .iter()
@@ -1464,8 +1543,10 @@ fn run() -> Result<u8, String> {
         && tally.counts.is_empty()
     {
         writeln!(said, "No test matches the filter {filter:?}.").map_err(|e| e.to_string())?;
-        code = 1;
-        tests_failed = true;
+        if !options.no_fail_on_empty {
+            code = code.max(1);
+            tests_failed = true;
+        }
     }
     if map_shown {
         // What the map leaves: the passed tree, then the problems and counts,
@@ -1497,6 +1578,14 @@ fn run() -> Result<u8, String> {
         writeln!(human, "{}", line.render_row(0, color)).map_err(|e| e.to_string())?;
     } else {
         human.write_all(&said).map_err(|e| e.to_string())?;
+    }
+    if options.profile && !finished_tests.is_empty() {
+        let mut slowest = finished_tests.clone();
+        slowest.sort_by(|left, right| right.2.total_cmp(&left.2));
+        writeln!(human, "Slowest tests:").map_err(|e| e.to_string())?;
+        for (id, _, duration) in slowest.iter().take(10) {
+            writeln!(human, "  {duration:.3}s {id}").map_err(|e| e.to_string())?;
+        }
     }
     steps.push(run_report::step(
         "tests",
@@ -1615,15 +1704,6 @@ fn expected_tests<'a>(
     (total > 0).then_some(total)
 }
 
-fn shard_of(file: &str, of: usize) -> usize {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in file.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    usize::try_from(hash % of as u64).unwrap_or(0)
-}
-
 fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
@@ -1731,6 +1811,10 @@ fn start(
                 browsers: asks.browsers.as_ref(),
                 memo: asks.memo.as_path(),
                 selection: asks.selection.as_deref(),
+                repeat: asks.repeat,
+                retries: asks.retries,
+                stop_on_failure: asks.stop_on_failure,
+                shard: asks.shard,
                 line,
                 cache_dir: &cache_dir,
                 result_cache: &result_cache,
@@ -1834,6 +1918,10 @@ struct Worker<'a> {
     memo: &'a Path,
     /// Selection criteria JSON.
     selection: Option<&'a str>,
+    repeat: usize,
+    retries: usize,
+    stop_on_failure: bool,
+    shard: Option<(usize, usize)>,
     /// Run only the test at or above this Markdown line.
     line: Option<u64>,
     cache_dir: &'a Path,
@@ -1860,6 +1948,10 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         browsers,
         memo,
         selection,
+        repeat,
+        retries,
+        stop_on_failure,
+        shard,
         line,
         cache_dir,
         result_cache,
@@ -1906,6 +1998,10 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         observe: observed.as_deref(),
         memo: Some(memo),
         selection: *selection,
+        repeat: *repeat,
+        retries: *retries,
+        stop_on_failure: *stop_on_failure,
+        shard: *shard,
         list_only: false,
         line: *line,
         ini: driver,
@@ -2174,6 +2270,10 @@ fn list_tests(
             observe: None,
             memo: None,
             selection,
+            repeat: 1,
+            retries: 0,
+            stop_on_failure: false,
+            shard: None,
             list_only: true,
             line: options.line,
             ini: &[],
@@ -2426,9 +2526,18 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         exclude_filter: Vec::new(),
         changed: None,
         related: Vec::new(),
+        last_failed: false,
         coverage: false,
         observe: false,
         shard: None,
+        repeat: 1,
+        retries: 0,
+        stop_on_failure: false,
+        fail_on_skipped: false,
+        fail_on_flaky: false,
+        fail_on_all_issues: false,
+        no_fail_on_empty: false,
+        profile: false,
         update_snapshots: false,
         phpstan_init: false,
         watch: false,
@@ -2495,13 +2604,33 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 let of: usize = of
                     .parse()
                     .ok()
-                    .filter(|o| *o > 0)
-                    .ok_or_else(|| format!("--shard count must be above 0\n{USAGE}"))?;
+                    .filter(|o| *o > 0 && *o <= u32::MAX as usize)
+                    .ok_or_else(|| {
+                        format!("--shard count must be between 1 and {}\n{USAGE}", u32::MAX)
+                    })?;
                 if part > of {
                     return Err(format!("--shard M/N needs M <= N\n{USAGE}"));
                 }
                 options.shard = Some((part - 1, of));
             }
+            "--fail-on-skipped" => options.fail_on_skipped = true,
+            "--fail-on-flaky" => options.fail_on_flaky = true,
+            "--fail-on-all-issues" => options.fail_on_all_issues = true,
+            "--no-fail-on-empty-test-suite" => options.no_fail_on_empty = true,
+            "--profile" => options.profile = true,
+            "--repeat" => {
+                options.repeat = value("--repeat")?
+                    .parse()
+                    .ok()
+                    .filter(|repeat| *repeat > 0)
+                    .ok_or_else(|| format!("--repeat takes a whole number above 0\n{USAGE}"))?;
+            }
+            "--retries" => {
+                options.retries = value("--retries")?
+                    .parse()
+                    .map_err(|_| format!("--retries takes a whole number >= 0\n{USAGE}"))?;
+            }
+            "--stop-on-failure" => options.stop_on_failure = true,
             "--update-snapshots" => options.update_snapshots = true,
             "--phpstan-init" => options.phpstan_init = true,
             "--watch" => options.watch = true,
@@ -2529,6 +2658,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 options.changed = Some(reference.to_owned());
             }
             "--related" => options.related.push(PathBuf::from(value("--related")?)),
+            "--last-failed" => options.last_failed = true,
             "--coverage" => options.coverage = true,
             "--min" => {
                 let value = value("--min")?
@@ -2657,50 +2787,65 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     }
     options.root =
         paths::canonical(&options.root).map_err(|e| format!("{}: {e}", options.root.display()))?;
+    if options.last_failed
+        && (options.filter.is_some()
+            || options.changed.is_some()
+            || !options.related.is_empty()
+            || !options.run_ids.is_empty()
+            || options.test_files_file.is_some())
+    {
+        return Err(format!(
+            "--last-failed cannot be combined with filters, explicit test selections, --changed, or --related\n{USAGE}"
+        ));
+    }
     if !options.run_ids.is_empty() {
         if options.filter.is_some() {
             return Err(format!(
                 "--run-test-id and --filter cannot be combined\n{USAGE}"
             ));
         }
-        let escaped: Vec<String> = options
-            .run_ids
-            .iter()
-            .map(|id| {
-                let mut out = String::new();
-                for ch in id.chars() {
-                    if matches!(
-                        ch,
-                        '.' | '*'
-                            | '+'
-                            | '?'
-                            | '^'
-                            | '$'
-                            | '{'
-                            | '}'
-                            | '('
-                            | ')'
-                            | '|'
-                            | '['
-                            | ']'
-                            | '\\'
-                            | '#'
-                            | '~'
-                    ) {
-                        out.push('\\');
-                    }
-                    out.push(ch);
-                }
-                out
-            })
-            .collect();
-        options.filter = Some(format!("~^(?:{})$~", escaped.join("|")));
+        options.filter = Some(test_ids_filter(&options.run_ids));
     }
+
     options
         .order
         .check()
         .map_err(|why| format!("{why}\n{USAGE}"))?;
     Ok(options)
+}
+
+fn test_ids_filter(ids: &[String]) -> String {
+    let escaped: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            let mut out = String::new();
+            for ch in id.chars() {
+                if matches!(
+                    ch,
+                    '.' | '*'
+                        | '+'
+                        | '?'
+                        | '^'
+                        | '$'
+                        | '{'
+                        | '}'
+                        | '('
+                        | ')'
+                        | '|'
+                        | '['
+                        | ']'
+                        | '\\'
+                        | '#'
+                        | '~'
+                ) {
+                    out.push('\\');
+                }
+                out.push(ch);
+            }
+            out
+        })
+        .collect();
+    format!("~^(?:{})$~", escaped.join("|"))
 }
 
 #[cfg(test)]
@@ -2734,6 +2879,11 @@ mod tests {
                 "--dirty",
                 "--update-snapshots",
                 "--phpstan-init",
+                "--repeat",
+                "3",
+                "--retries",
+                "2",
+                "--stop-on-failure",
             ]
             .into_iter()
             .map(str::to_owned),
@@ -2745,7 +2895,35 @@ mod tests {
         assert_eq!(Some("HEAD".to_owned()), options.changed);
         assert!(options.update_snapshots);
         assert!(options.phpstan_init);
+        assert_eq!(3, options.repeat);
+        assert_eq!(2, options.retries);
+        assert!(options.stop_on_failure);
         assert!(parse(["--shard", "3/2"].into_iter().map(str::to_owned)).is_err());
+        assert!(parse(["--repeat", "0"].into_iter().map(str::to_owned)).is_err());
+        assert!(parse(["--retries", "-1"].into_iter().map(str::to_owned)).is_err());
+    }
+
+    #[test]
+    fn last_failed_and_failure_policy_flags_parse() {
+        let options = parse(
+            [
+                "--last-failed",
+                "--fail-on-skipped",
+                "--fail-on-flaky",
+                "--fail-on-all-issues",
+                "--no-fail-on-empty-test-suite",
+                "--profile",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+        .expect("flags parse");
+        assert!(options.last_failed);
+        assert!(options.fail_on_skipped);
+        assert!(options.fail_on_flaky);
+        assert!(options.fail_on_all_issues);
+        assert!(options.no_fail_on_empty);
+        assert!(options.profile);
     }
 
     #[test]

@@ -60,7 +60,7 @@ fn handle(request: &Value, root: &Path) -> Option<Value> {
                 .unwrap_or("2024-11-05"),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "cargo-crucible", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "Use crucible_list_tests before crucible_run_tests; paths, filters, tags, refs and groups narrow the run."
+            "instructions": "Use crucible_list_tests before crucible_run_tests; paths, filters, tags, refs and groups narrow the run. Use last_failed to rerun recent failures."
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools()})),
@@ -105,10 +105,11 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "crucible_run_tests",
-            "description": "Run the selected tests and return the JSON report.",
+            "description": "Run the selected tests and return the JSON report. Set last_failed to rerun tests that failed most recently.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "last_failed": {"type": "boolean", "description": "Rerun the tests whose most recent recorded outcome failed."},
                     "only": {"type": "array", "items": {"type": "string"}},
                     "tag": {"type": "array", "items": {"type": "string"}},
                     "exclude_tag": {"type": "array", "items": {"type": "string"}},
@@ -122,9 +123,23 @@ fn tools() -> Vec<Value> {
                     "related": {"type": "array", "items": {"type": "string"}},
                     "jobs": {"type": "integer", "minimum": 1},
                     "no_cache": {"type": "boolean"},
-                    "lock_timeout": {"type": "number", "minimum": 0}
+                    "lock_timeout": {"type": "number", "minimum": 0},
+                    "fail_on_skipped": {"type": "boolean"},
+                    "fail_on_flaky": {"type": "boolean"},
+                    "fail_on_all_issues": {"type": "boolean"},
+                    "no_fail_on_empty_test_suite": {"type": "boolean"},
+                    "profile": {"type": "boolean"},
+                    "repeat": {"type": "integer", "minimum": 1},
+                    "retries": {"type": "integer", "minimum": 0},
+                    "stop_on_failure": {"type": "boolean"},
+                    "shard": {"type": "string", "pattern": "^[1-9][0-9]*/[1-9][0-9]*$", "description": "Run only this test shard, M/N."}
                 }
             }
+        }),
+        json!({
+            "name": "crucible_run_last_failed",
+            "description": "Rerun tests whose most recent recorded outcome was fail, error, or risky.",
+            "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
             "name": "crucible_config",
@@ -143,7 +158,7 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "crucible_last_failed",
-            "description": "List the tests whose most recent recorded outcome was fail or error.",
+            "description": "List the tests whose most recent recorded outcome was fail, error, or risky.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
     ]
@@ -168,6 +183,14 @@ fn call(params: &Value, root: &Path) -> Result<Value, (i64, String)> {
             args.push("json".to_owned());
             run_self(root, &args)
         }
+        "crucible_run_last_failed" => run_self(
+            root,
+            &[
+                "--last-failed".to_owned(),
+                "--format".to_owned(),
+                "json".to_owned(),
+            ],
+        ),
         "crucible_config" => run_config(root),
         "crucible_schema" => match arguments
             .get("kind")
@@ -195,16 +218,24 @@ fn call(params: &Value, root: &Path) -> Result<Value, (i64, String)> {
     } else if !stdout.trim().is_empty() {
         format!("{stdout}\n{stderr}")
     } else {
-        stderr
+        stderr.clone()
     };
-    Ok(json!({
-        "content": [{"type": "text", "text": text}],
-        "isError": code >= 2
-    }))
+    let mut content = vec![json!({"type": "text", "text": text})];
+    if name == "crucible_run_tests"
+        && arguments.get("profile").and_then(Value::as_bool) == Some(true)
+        && code < 2
+        && !stderr.trim().is_empty()
+    {
+        content.push(json!({"type": "text", "text": stderr}));
+    }
+    Ok(json!({"content": content, "isError": code >= 2}))
 }
 
 fn selection_args(arguments: &Value, allow_excludes: bool) -> Vec<String> {
     let mut args = Vec::new();
+    if allow_excludes && arguments.get("last_failed").and_then(Value::as_bool) == Some(true) {
+        args.push("--last-failed".to_owned());
+    }
     let list = |key: &str| -> Vec<String> {
         arguments
             .get(key)
@@ -253,6 +284,33 @@ fn selection_args(arguments: &Value, allow_excludes: bool) -> Vec<String> {
             args.push("--lock-timeout".to_owned());
             args.push(seconds.to_string());
         }
+        for (key, flag) in [
+            ("fail_on_skipped", "--fail-on-skipped"),
+            ("fail_on_flaky", "--fail-on-flaky"),
+            ("fail_on_all_issues", "--fail-on-all-issues"),
+            (
+                "no_fail_on_empty_test_suite",
+                "--no-fail-on-empty-test-suite",
+            ),
+            ("profile", "--profile"),
+        ] {
+            if arguments.get(key).and_then(Value::as_bool) == Some(true) {
+                args.push(flag.to_owned());
+            }
+        }
+        for (key, flag) in [("repeat", "--repeat"), ("retries", "--retries")] {
+            if let Some(value) = arguments.get(key).and_then(Value::as_u64) {
+                args.push(flag.to_owned());
+                args.push(value.to_string());
+            }
+            if arguments.get("stop_on_failure").and_then(Value::as_bool) == Some(true) {
+                args.push("--stop-on-failure".to_owned());
+            }
+            if let Some(shard) = arguments.get("shard").and_then(Value::as_str) {
+                args.push("--shard".to_owned());
+                args.push(shard.to_owned());
+            }
+        }
     }
     args.extend(list("paths"));
     args
@@ -282,6 +340,44 @@ fn captured(command: &mut Command) -> (i32, String, String) {
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ),
         Err(error) => (2, String::new(), format!("could not start: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_arguments_forward_last_failed_and_run_policies() {
+        let args = selection_args(
+            &json!({
+                "last_failed": true,
+                "fail_on_skipped": true,
+                "fail_on_flaky": true,
+                "fail_on_all_issues": true,
+                "no_fail_on_empty_test_suite": true,
+                "profile": true,
+                "repeat": 3,
+                "retries": 2,
+                "stop_on_failure": true,
+                "shard": "1/2"
+            }),
+            true,
+        );
+        for flag in [
+            "--last-failed",
+            "--fail-on-skipped",
+            "--fail-on-flaky",
+            "--fail-on-all-issues",
+            "--no-fail-on-empty-test-suite",
+            "--profile",
+        ] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag}: {args:?}");
+        }
+        assert!(args.windows(2).any(|pair| pair == ["--repeat", "3"]));
+        assert!(args.windows(2).any(|pair| pair == ["--retries", "2"]));
+        assert!(args.iter().any(|arg| arg == "--stop-on-failure"));
+        assert!(args.windows(2).any(|pair| pair == ["--shard", "1/2"]));
     }
 }
 
