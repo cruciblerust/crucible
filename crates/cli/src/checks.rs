@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use crucible_php::Runner;
 use serde_json::Value;
 
-use crate::declared::Check;
+use crate::declared::{Check, Declared};
 
 /// How many findings a failed check lists: a wall of them buries the count.
 const SHOWN: usize = 20;
@@ -38,12 +38,17 @@ pub struct Finished {
 }
 
 /// Runs every check at once and returns what each came to, by name.
+#[allow(clippy::too_many_arguments)]
 pub fn run<'a>(
     checks: impl IntoIterator<Item = (&'a String, &'a Check)>,
     runner: &Runner,
     php: &str,
     root: &Path,
     bootstrap: Option<&Path>,
+    php_version: &str,
+    cache_dir: &Path,
+    cache_enabled: bool,
+    declared: &Declared,
 ) -> Vec<Finished> {
     thread::scope(|scope| {
         let running: Vec<_> = checks
@@ -57,7 +62,17 @@ pub fn run<'a>(
                             configuration,
                             memory_limit,
                             ..
-                        } => phpstan(php, root, configuration, memory_limit.as_deref(), runner),
+                        } => phpstan(
+                            php,
+                            root,
+                            configuration,
+                            memory_limit.as_deref(),
+                            runner,
+                            php_version,
+                            cache_dir,
+                            cache_enabled,
+                            declared,
+                        ),
                         Check::Phpcpd {
                             settings, clones, ..
                         } => phpcpd(runner, php, root, bootstrap, settings, *clones),
@@ -205,12 +220,17 @@ pub(crate) fn phpstan_command(
 }
 
 /// How many findings PHPStan reports, against none.
+#[allow(clippy::too_many_arguments)]
 fn phpstan(
     php: &str,
     root: &Path,
     configuration: &str,
     memory_limit: Option<&str>,
     runner: &Runner,
+    php_version: &str,
+    cache_dir: &Path,
+    cache_enabled: bool,
+    declared: &Declared,
 ) -> (&'static str, String) {
     let binary = root.join("vendor/bin/phpstan");
     if !binary.is_file() {
@@ -243,13 +263,44 @@ fn phpstan(
                 toml_path(&extension),
                 toml_path(&user)
             );
-            match fs::write(&wrapper, text) {
-                Ok(()) => wrapper.clone(),
-                Err(_) => user.clone(),
+            // Rewrite only when it changed: PHPStan's own cache keys on files.
+            match fs::read_to_string(&wrapper) {
+                Ok(existing) if existing == text => wrapper.clone(),
+                _ => match fs::write(&wrapper, text) {
+                    Ok(()) => wrapper.clone(),
+                    Err(_) => user.clone(),
+                },
             }
         }
-        _ => user,
+        _ => user.clone(),
     };
+    let fingerprint = cache_enabled.then(|| {
+        phpstan_fingerprint(
+            php_version,
+            root,
+            &config,
+            &user,
+            &binary,
+            runner,
+            memory_limit,
+            cache_dir,
+            declared,
+        )
+    });
+    let cache_file = fingerprint.as_ref().map(|fingerprint| {
+        cache_dir.join("checks").join(format!(
+            "phpstan-{}.json",
+            &fingerprint[..32.min(fingerprint.len())]
+        ))
+    });
+    if let Some(path) = &cache_file
+        && let Ok(text) = fs::read_to_string(path)
+        && let Ok(stored) = serde_json::from_str::<Value>(&text)
+        && stored["fingerprint"].as_str() == fingerprint.as_deref()
+        && stored["outcome"].as_str() == Some("pass")
+    {
+        return ("pass", String::new());
+    }
     let output = phpstan_command(php, root, &config, memory_limit, runner).output();
     let output = match output {
         Ok(output) => output,
@@ -300,10 +351,143 @@ fn phpstan(
             found.push(format!("{file}:{line}  {text}{identifier}"));
         }
     }
-    if found.is_empty() {
+    let result = if found.is_empty() {
         ("pass", String::new())
     } else {
         ("fail", claim(0, found.len(), &found))
+    };
+    if let (Some(path), Some(fingerprint)) = (&cache_file, &fingerprint) {
+        if result.0 == "pass" {
+            let stored = serde_json::json!({
+                "version": 1,
+                "fingerprint": fingerprint,
+                "outcome": result.0,
+            });
+            if let Ok(text) = serde_json::to_string_pretty(&stored) {
+                let _ = crate::cache::replace(path, &(text + "\n"));
+            }
+        } else {
+            let _ = fs::remove_file(path);
+        }
+    }
+    result
+}
+
+/// A fingerprint of everything a PHPStan check reads: the PHP version, the
+/// configuration and Crucible's extension, the binary, the project's PHP tree
+/// and the coverage/observed-type artifacts its extension consults.
+#[allow(clippy::too_many_arguments)]
+fn phpstan_fingerprint(
+    php_version: &str,
+    root: &Path,
+    config: &Path,
+    user: &Path,
+    binary: &Path,
+    runner: &Runner,
+    memory_limit: Option<&str>,
+    cache_dir: &Path,
+    declared: &Declared,
+) -> String {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(crate::cache::WRITER.as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(php_version.as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(memory_limit.unwrap_or_default().as_bytes());
+    bytes.push(0);
+    let mut files = vec![
+        config.to_path_buf(),
+        user.to_path_buf(),
+        root.join("composer.json"),
+        root.join("composer.lock"),
+        root.join("vendor/composer/installed.json"),
+        root.join("vendor/composer/autoload_classmap.php"),
+        cache_dir.join("coverage-lines.json"),
+        cache_dir.join("coverage-map.json"),
+        cache_dir.join("observed-types.json"),
+    ];
+    files.sort();
+    files.dedup();
+    for path in files {
+        bytes.extend_from_slice(path.to_string_lossy().as_bytes());
+        bytes.push(0);
+        if let Ok(content) = fs::read(&path) {
+            bytes.extend_from_slice(crate::cache::sha256::hex(&content).as_bytes());
+        }
+        bytes.push(0);
+    }
+    // The runner's staged PHPStan files: extension, stubs and autoloader.
+    hash_tree(&runner.dir().join("phpstan"), &mut bytes);
+    // A project's own PHPStan configuration can include sibling neon files.
+    hash_neon(root, root, &mut bytes);
+    // Binary identity without reading a multi-megabyte phar every run.
+    bytes.extend_from_slice(binary.to_string_lossy().as_bytes());
+    if let Ok(meta) = fs::metadata(binary) {
+        bytes.extend_from_slice(&meta.len().to_le_bytes());
+        if let Ok(modified) = meta.modified()
+            && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+        {
+            bytes.extend_from_slice(&since.as_nanos().to_le_bytes());
+        }
+    }
+    bytes.push(0);
+    // Analyzed source and data, exactly as PHP's result cache hashes it.
+    bytes.extend_from_slice(
+        crate::result_cache::project_php(root, &declared.source, false).as_bytes(),
+    );
+    crate::cache::sha256::hex(&bytes)
+}
+
+fn hash_tree(dir: &Path, bytes: &mut Vec<u8>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            hash_tree(&path, bytes);
+        } else if path.is_file() {
+            bytes.extend_from_slice(path.to_string_lossy().as_bytes());
+            bytes.push(0);
+            if let Ok(content) = fs::read(&path) {
+                bytes.extend_from_slice(crate::cache::sha256::hex(&content).as_bytes());
+            }
+            bytes.push(0);
+        }
+    }
+}
+
+fn hash_neon(root: &Path, dir: &Path, bytes: &mut Vec<u8>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    entries.sort();
+    for path in entries {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if path.is_dir() {
+            if name.starts_with('.')
+                || matches!(
+                    name.as_str(),
+                    "vendor" | "node_modules" | "target" | "storage"
+                )
+            {
+                continue;
+            }
+            hash_neon(root, &path, bytes);
+        } else if path.is_file() && (name.ends_with(".neon") || name.ends_with(".neon.dist")) {
+            let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+            bytes.extend_from_slice(relative.as_bytes());
+            bytes.push(0);
+            if let Ok(content) = fs::read(&path) {
+                bytes.extend_from_slice(crate::cache::sha256::hex(&content).as_bytes());
+            }
+            bytes.push(0);
+        }
     }
 }
 

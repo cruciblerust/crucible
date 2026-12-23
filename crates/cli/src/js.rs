@@ -29,6 +29,8 @@ use crucible_js::pool::{self, Said};
 
 use crate::Message;
 use crate::declared::{Js, JsTest};
+use crate::js_cache::JsResultCache;
+use crate::result_cache::CachedTest;
 use crate::select::Change;
 
 /// The JavaScript test files under `path`, relative to the root. Every
@@ -168,7 +170,7 @@ const MODULES: &[&str] = &[
     "sass", "less",
 ];
 
-fn configures(file: &str) -> bool {
+pub(crate) fn configures(file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or(file);
     let stem_is = |stems: &[&str]| {
         stems.iter().any(|stem| {
@@ -380,6 +382,8 @@ pub struct Start<'a> {
     pub shard: Option<(usize, usize)>,
     /// Stop this file after its first failed test.
     pub stop_on_failure: bool,
+    /// The JavaScript result cache, when this run reuses clean results.
+    pub result_cache: Option<std::sync::Arc<JsResultCache>>,
 }
 
 /// Write the merged frontmatter context per JavaScript test file for the
@@ -451,15 +455,57 @@ pub fn start(start: &Start<'_>, files: Vec<String>, jobs: usize) -> mpsc::Receiv
     let (tx, rx) = mpsc::channel();
     let parts = Parts::of(start);
     thread::spawn(move || {
+        let finished = std::sync::Mutex::new(BTreeMap::<String, Vec<CachedTest>>::new());
+        let cache = parts.result_cache.clone();
         pool::run(
             || parts.command(),
             files,
             jobs,
             |said| {
                 let message = match said {
-                    Said::Event(frame) => Message::Event(frame),
+                    Said::Event(frame) => {
+                        if let Some(cache) = cache.as_ref()
+                            && frame.event == "test:finish"
+                            && let (Some(id), Some(outcome)) = (
+                                frame.payload.get("id").and_then(serde_json::Value::as_str),
+                                frame
+                                    .payload
+                                    .get("outcome")
+                                    .and_then(serde_json::Value::as_str),
+                            )
+                            && let Some((file, _)) = id.split_once("::")
+                            && cache.knows(file)
+                        {
+                            let mut finished = finished
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            finished
+                                .entry(file.to_owned())
+                                .or_default()
+                                .push(CachedTest {
+                                    id: id.to_owned(),
+                                    outcome: outcome.to_owned(),
+                                    duration: frame
+                                        .payload
+                                        .get("duration")
+                                        .and_then(serde_json::Value::as_f64)
+                                        .unwrap_or(0.0),
+                                });
+                        }
+                        Message::Event(frame)
+                    }
                     Said::Stray { file, line } => Message::Stray { file, line },
-                    Said::Done { file, code, stderr } => Message::Ended { file, code, stderr },
+                    Said::Done { file, code, stderr } => {
+                        if let Some(cache) = cache.as_ref() {
+                            let tests = finished
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .remove(&file)
+                                .unwrap_or_default();
+                            cache.save_clean(&file, code, &stderr, tests);
+                        }
+                        Message::Ended { file, code, stderr }
+                    }
                 };
                 let _ = tx.send(message);
             },
@@ -484,6 +530,7 @@ struct Parts {
     retries: usize,
     stop_on_failure: bool,
     shard: Option<(usize, usize)>,
+    result_cache: Option<std::sync::Arc<JsResultCache>>,
 }
 
 impl Parts {
@@ -503,6 +550,7 @@ impl Parts {
             retries: start.retries,
             stop_on_failure: start.stop_on_failure,
             shard: start.shard,
+            result_cache: start.result_cache.clone(),
         }
     }
 
@@ -522,6 +570,7 @@ impl Parts {
             retries: self.retries,
             stop_on_failure: self.stop_on_failure,
             shard: self.shard,
+            result_cache: None,
         }
         .command()
     }
