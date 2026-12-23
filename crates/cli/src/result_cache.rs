@@ -2,8 +2,10 @@
 //! edges + scopes + config/bootstrap/environment/runner/PHP version) is
 //! byte-identical to a previous all-pass run is not run again; its tests are
 //! reported `cached`. Only passes/skips are ever stored; failures, risky,
-//! flaky, filtered/selected runs, coverage/observe/update-snapshots, browser
-//! runs and frontmatter `crucible.cache: false` are never cached.
+//! flaky, coverage/observe/update-snapshots and frontmatter
+//! `crucible.cache: false` are never cached. A run's filter/selection is part
+//! of the fingerprint, so filtered/tagged runs reuse only their own entries;
+//! a declared browser also hashes the project's frontend assets.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -18,7 +20,7 @@ use crate::cache;
 use crate::declared::Declared;
 
 const DIR: &str = "file-results";
-const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 1;
 
 #[derive(Debug, Clone)]
 pub struct CachedTest {
@@ -30,6 +32,7 @@ pub struct CachedTest {
 #[derive(Debug, Clone)]
 struct FileDeps {
     deps: Vec<String>,
+    fingerprint: String,
 }
 
 /// The run's cache plan: per file either its dependency list or None when the
@@ -62,19 +65,34 @@ impl ResultCache {
         declared: &Declared,
         files: &[String],
         php_version: &str,
+        variation: &str,
         enabled: bool,
     ) -> Self {
         if !enabled || files.is_empty() {
             return Self::disabled(cache_dir);
         }
-        let Some(closures) = graph_closures(runner, php, root, bootstrap, files) else {
+        // A document that opted out pays no graph process at all.
+        let eligible: Vec<String> = files
+            .iter()
+            .filter(|file| !cache_disabled(&root.join(file)))
+            .cloned()
+            .collect();
+        if eligible.is_empty() {
+            return Self::disabled(cache_dir);
+        }
+        let Some(closures) = graph_closures(runner, php, root, bootstrap, &eligible) else {
             return Self::disabled(cache_dir);
         };
         let coverage_edges = crate::select::coverage_edges(cache_dir);
-        let config = config_hash(root, config_path, bootstrap, declared, php_version);
+        let config = format!(
+            "{}\0{variation}",
+            config_hash(root, config_path, bootstrap, declared, php_version)
+        );
+        // Each project file is read and hashed once for all test files.
+        let mut hashes: BTreeMap<String, String> = BTreeMap::new();
         let mut planned = BTreeMap::new();
         for file in files {
-            if cache_disabled(&root.join(file)) {
+            if !eligible.contains(file) {
                 planned.insert(file.clone(), None);
                 continue;
             }
@@ -86,7 +104,13 @@ impl ResultCache {
             deps.sort();
             deps.dedup();
             let files_ok = deps.iter().all(|dep| root.join(dep).is_file());
-            planned.insert(file.clone(), files_ok.then_some(FileDeps { deps }));
+            let entry = files_ok
+                .then(|| {
+                    fingerprint_for(&root, &config, file, &deps, &mut hashes)
+                })
+                .flatten()
+                .map(|fingerprint| FileDeps { deps, fingerprint });
+            planned.insert(file.clone(), entry);
         }
         Self {
             root: root.to_path_buf(),
@@ -96,41 +120,30 @@ impl ResultCache {
         }
     }
 
-    /// The current fingerprint of `file`, or None when it is not cacheable.
+    /// The fingerprint computed when the cache plan was prepared, or None
+    /// when the file is not cacheable.
     pub fn fingerprint(&self, file: &str) -> Option<String> {
-        let deps = self.files.get(file)?.as_ref()?;
-        fingerprint_for(&self.root, &self.config, file, &deps.deps)
+        self.files
+            .get(file)?
+            .as_ref()
+            .map(|entry| entry.fingerprint.clone())
     }
 
-    fn path(&self, file: &str) -> PathBuf {
-        self.dir
-            .join(format!("{}.json", cache::sha256::hex(file.as_bytes())))
+    /// Whether `file`'s inputs are still the same now, after its run.
+    pub fn unchanged(&self, file: &str, fingerprint: &str) -> bool {
+        let Some(entry) = self.files.get(file).and_then(Option::as_ref) else {
+            return false;
+        };
+        let mut hashes = BTreeMap::new();
+        fingerprint_for(&self.root, &self.config, file, &entry.deps, &mut hashes)
+            .as_deref()
+            == Some(fingerprint)
     }
 
     /// A stored entry whose fingerprint matches and whose tests all passed or
     /// skipped (with at least one pass).
     pub fn load_valid(&self, file: &str, fingerprint: &str) -> Option<Vec<CachedTest>> {
-        let text = fs::read_to_string(self.path(file)).ok()?;
-        let stored: Value = serde_json::from_str(&text).ok()?;
-        if stored["version"] != VERSION || stored["fingerprint"].as_str() != Some(fingerprint) {
-            return None;
-        }
-        let tests: Vec<CachedTest> = stored["tests"]
-            .as_array()?
-            .iter()
-            .filter_map(|test| {
-                Some(CachedTest {
-                    id: test["id"].as_str()?.to_owned(),
-                    outcome: test["outcome"].as_str()?.to_owned(),
-                    duration: test["duration"].as_f64().unwrap_or(0.0),
-                })
-            })
-            .collect();
-        let has_pass = tests.iter().any(|test| test.outcome == "pass");
-        let clean = tests
-            .iter()
-            .all(|test| matches!(test.outcome.as_str(), "pass" | "skip"));
-        (has_pass && clean).then_some(tests)
+        load_valid_in(&self.dir, file, fingerprint)
     }
 
     pub fn save(
@@ -139,25 +152,66 @@ impl ResultCache {
         fingerprint: &str,
         tests: Vec<CachedTest>,
     ) -> Result<(), String> {
-        fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
-        let tests: Vec<Value> = tests
-            .iter()
-            .map(|test| {
-                json!({
-                    "id": test.id,
-                    "outcome": test.outcome,
-                    "duration": test.duration,
-                })
-            })
-            .collect();
-        let stored = json!({
-            "version": VERSION,
-            "fingerprint": fingerprint,
-            "tests": tests,
-        });
-        let text = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())? + "\n";
-        cache::replace(&self.path(file), &text)
+        save_in(&self.dir, file, fingerprint, tests)
     }
+}
+
+/// The file an entry for `file` is stored in, under `dir`.
+fn entry_path(dir: &Path, file: &str) -> PathBuf {
+    dir.join(format!("{}.json", cache::sha256::hex(file.as_bytes())))
+}
+
+/// A stored entry whose fingerprint matches and whose tests all passed or
+/// skipped (with at least one pass).
+pub(crate) fn load_valid_in(dir: &Path, file: &str, fingerprint: &str) -> Option<Vec<CachedTest>> {
+    let text = fs::read_to_string(entry_path(dir, file)).ok()?;
+    let stored: Value = serde_json::from_str(&text).ok()?;
+    if stored["version"] != VERSION || stored["fingerprint"].as_str() != Some(fingerprint) {
+        return None;
+    }
+    let tests: Vec<CachedTest> = stored["tests"]
+        .as_array()?
+        .iter()
+        .filter_map(|test| {
+            Some(CachedTest {
+                id: test["id"].as_str()?.to_owned(),
+                outcome: test["outcome"].as_str()?.to_owned(),
+                duration: test["duration"].as_f64().unwrap_or(0.0),
+            })
+        })
+        .collect();
+    let has_pass = tests.iter().any(|test| test.outcome == "pass");
+    let clean = tests
+        .iter()
+        .all(|test| matches!(test.outcome.as_str(), "pass" | "skip"));
+    (has_pass && clean).then_some(tests)
+}
+
+/// Store a clean result for `file` under `dir`, atomically.
+pub(crate) fn save_in(
+    dir: &Path,
+    file: &str,
+    fingerprint: &str,
+    tests: Vec<CachedTest>,
+) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let tests: Vec<Value> = tests
+        .iter()
+        .map(|test| {
+            json!({
+                "id": test.id,
+                "outcome": test.outcome,
+                "duration": test.duration,
+            })
+        })
+        .collect();
+    let stored = json!({
+        "version": VERSION,
+        "fingerprint": fingerprint,
+        "tests": tests,
+    });
+    let text = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())? + "\n";
+    cache::replace(&entry_path(dir, file), &text)
 }
 
 fn graph_closures(
@@ -252,16 +306,20 @@ fn config_hash(
     // The class graph cannot see functions, `require`d files or framework
     // helpers, so a cached pass must also depend on the project's PHP tree:
     // any PHP source change invalidates cached files instead of risking a
-    // false green. (The finer symbol graph is future work.)
+    // false green. A declared browser also reads the frontend sources and
+    // stylesheets its pages load.
     bytes.extend_from_slice(
-        cache::sha256::hex(project_php(root, &declared.source).as_bytes()).as_bytes(),
+        cache::sha256::hex(
+            project_php(root, &declared.source, declared.browser.is_some()).as_bytes(),
+        )
+        .as_bytes(),
     );
     bytes.push(0);
     cache::sha256::hex(&bytes)
 }
 
-fn project_php(root: &Path, sources: &[String]) -> String {
-    fn walk(root: &Path, dir: &Path, sources: &[String], found: &mut Vec<String>) {
+pub(crate) fn project_php(root: &Path, sources: &[String], browser: bool) -> String {
+    fn walk(root: &Path, dir: &Path, sources: &[String], browser: bool, found: &mut Vec<String>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -277,7 +335,7 @@ fn project_php(root: &Path, sources: &[String]) -> String {
                 {
                     continue;
                 }
-                walk(root, &path, sources, found);
+                walk(root, &path, sources, browser, found);
             } else if path.is_file() {
                 let relative = slashed(root, &path);
                 let in_source = sources.iter().any(|source| {
@@ -310,7 +368,32 @@ fn project_php(root: &Path, sources: &[String]) -> String {
                         | "csv"
                         | "txt"
                 );
-                if in_source || under_tests || data {
+                let frontend = browser
+                    && matches!(
+                        extension.as_str(),
+                        "js" | "mjs"
+                            | "cjs"
+                            | "jsx"
+                            | "ts"
+                            | "tsx"
+                            | "vue"
+                            | "svelte"
+                            | "html"
+                            | "css"
+                            | "scss"
+                            | "sass"
+                            | "less"
+                            | "svg"
+                            | "png"
+                            | "jpg"
+                            | "jpeg"
+                            | "gif"
+                            | "webp"
+                            | "ico"
+                            | "woff"
+                            | "woff2"
+                    );
+                if in_source || under_tests || data || frontend {
                     found.push(relative);
                 }
             }
@@ -323,7 +406,7 @@ fn project_php(root: &Path, sources: &[String]) -> String {
             .replace('\\', "/")
     }
     let mut files = Vec::new();
-    walk(root, root, sources, &mut files);
+    walk(root, root, sources, browser, &mut files);
     files.sort();
     files.dedup();
     let mut text = String::new();
@@ -338,24 +421,33 @@ fn project_php(root: &Path, sources: &[String]) -> String {
     text
 }
 
-fn fingerprint_for(root: &Path, config: &str, file: &str, deps: &[String]) -> Option<String> {
+fn fingerprint_for(
+    root: &Path,
+    config: &str,
+    file: &str,
+    deps: &[String],
+    hashes: &mut BTreeMap<String, String>,
+) -> Option<String> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(config.as_bytes());
     bytes.push(0);
     bytes.extend_from_slice(file.as_bytes());
     bytes.push(0);
     for dep in deps {
-        let content = fs::read(root.join(dep)).ok()?;
+        if !hashes.contains_key(dep) {
+            let content = fs::read(root.join(dep)).ok()?;
+            hashes.insert(dep.clone(), cache::sha256::hex(&content));
+        }
         bytes.extend_from_slice(dep.as_bytes());
         bytes.push(0);
-        bytes.extend_from_slice(cache::sha256::hex(&content).as_bytes());
+        bytes.extend_from_slice(hashes[dep].as_bytes());
         bytes.push(0);
     }
     Some(cache::sha256::hex(&bytes))
 }
 
 /// Whether a document's frontmatter declares `crucible.cache: false`.
-fn cache_disabled(path: &Path) -> bool {
+pub(crate) fn cache_disabled(path: &Path) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return true;
     };

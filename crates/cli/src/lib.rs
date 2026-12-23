@@ -51,6 +51,7 @@ mod checks;
 mod coverage;
 mod declared;
 mod js;
+mod js_cache;
 mod lock;
 mod mcp;
 mod observe;
@@ -874,14 +875,15 @@ fn run() -> Result<u8, String> {
     };
     let mut js_groups = Vec::new();
     let mut js_contexts = BTreeMap::new();
+    let mut node_versions: BTreeMap<String, String> = BTreeMap::new();
     if !js_files.is_empty() {
         let declared_js = declared.js.as_ref().expect("JavaScript files imply [js]");
         js_contexts = js::contexts(&options.root, &js_files)?;
         js_groups = js::groups_with(declared_js, &js_files, &js_contexts)?;
-        let mut checked = BTreeSet::new();
         for group in &js_groups {
-            if checked.insert(group.node.clone()) {
-                crucible_js::node_version(&group.node)?;
+            if !node_versions.contains_key(&group.node) {
+                let version = crucible_js::node_version(&group.node)?;
+                node_versions.insert(group.node.clone(), version);
             }
         }
     }
@@ -936,6 +938,10 @@ fn run() -> Result<u8, String> {
             &options.php,
             &options.root,
             bootstrap.as_deref(),
+            &php_version,
+            &cache,
+            !options.no_cache,
+            &declared,
         )
     };
     checks::report(&mut human, &checked).map_err(|e| e.to_string())?;
@@ -1100,6 +1106,12 @@ fn run() -> Result<u8, String> {
         );
     }
 
+    // Result caching stores clean pass/skip outcomes per file. Runs whose
+    // output includes side effects (coverage, snapshots, observation, watch)
+    // are never cached. Selection by tags/refs/groups and declared browsers
+    // are: the selection is part of the key, and a browser run also hashes
+    // the project's frontend assets. Filters keep their own left-out counts,
+    // so they stay uncached.
     let cache_enabled = !options.no_cache
         && !options.update_snapshots
         && !options.coverage
@@ -1110,9 +1122,7 @@ fn run() -> Result<u8, String> {
         && options.run_ids.is_empty()
         && options.test_files_file.is_none()
         && options.line.is_none()
-        && selection.is_none()
-        && options.order.by.is_none()
-        && declared.browser.is_none();
+        && options.order.by.is_none();
     let result_cache = Arc::new(result_cache::ResultCache::prepare(
         &options.root,
         &cache,
@@ -1123,6 +1133,7 @@ fn run() -> Result<u8, String> {
         &declared,
         &files,
         &php_version,
+        selection_json.as_deref().unwrap_or(""),
         cache_enabled,
     ));
     let memo_dir = cache.join("memo").join(format!(
@@ -1182,8 +1193,54 @@ fn run() -> Result<u8, String> {
     if let Some((part, of)) = options.shard {
         files.retain(|file| shard_of(file, of) == part);
         js_files.retain(|file| shard_of(file, of) == part);
+        let kept: BTreeSet<&str> = js_files.iter().map(String::as_str).collect();
+        for group in &mut js_groups {
+            group.files.retain(|file| kept.contains(file.as_str()));
+        }
+        js_groups.retain(|group| !group.files.is_empty());
     }
-    let (php_jobs, js_jobs) = split_jobs(options.jobs, files.len(), js_files.len());
+    // The JavaScript result cache reuses clean per-file outcomes. A single
+    // side-wide lock keeps two concurrent runs from executing the same
+    // JavaScript files; after waiting, this run reads what the first saved.
+    let mut js_cache_lock = None;
+    let js_cache_enabled = cache_enabled && !js_files.is_empty();
+    if js_cache_enabled {
+        match lock::acquire(&cache, "js-side", Some(options.lock_timeout))? {
+            Some(held) => js_cache_lock = Some(held),
+            None => {}
+        }
+    }
+    let js_cache: Option<Arc<js_cache::JsResultCache>> = if js_cache_lock.is_some() {
+        Some(Arc::new(js_cache::JsResultCache::prepare(
+            &options.root,
+            &cache,
+            declared.js.as_ref().expect("JavaScript files imply [js]"),
+            options.config.as_deref(),
+            &js_contexts,
+            &js_groups,
+            &node_versions,
+            true,
+        )))
+    } else {
+        None
+    };
+    let mut cached_js: Vec<(String, Vec<result_cache::CachedTest>)> = Vec::new();
+    if let Some(js_cache) = js_cache.as_ref() {
+        for file in &js_files {
+            if let Some(tests) = js_cache.hit(file) {
+                cached_js.push((file.clone(), tests));
+            }
+        }
+    }
+    if !cached_js.is_empty() {
+        let cached: BTreeSet<&str> = cached_js.iter().map(|(file, _)| file.as_str()).collect();
+        for group in &mut js_groups {
+            group.files.retain(|file| !cached.contains(file.as_str()));
+        }
+        js_groups.retain(|group| !group.files.is_empty());
+    }
+    let js_to_run: usize = js_groups.iter().map(|group| group.files.len()).sum();
+    let (php_jobs, js_jobs) = split_jobs(options.jobs, files.len(), js_to_run);
     let jobs = php_jobs + js_jobs;
     emit(
         &mut stream,
@@ -1276,6 +1333,7 @@ fn run() -> Result<u8, String> {
                         meta_file: meta_file.clone(),
                         config_file: config_file.clone(),
                         update_snapshots: options.update_snapshots,
+                        result_cache: js_cache.clone(),
                     };
                     js::start(&start, group.files.clone(), jobs)
                 })
@@ -1286,9 +1344,17 @@ fn run() -> Result<u8, String> {
     // PHP and JavaScript workers run together; one channel carries both streams
     // to the single consumer, which owns the tally, history, stream and map.
     let (tx, rx) = mpsc::channel();
+    let cached_js_rx = {
+        let (tx, rx) = mpsc::channel();
+        for (file, tests) in cached_js {
+            emit_cached(&tx, &file, tests, options.lock_timeout);
+        }
+        rx
+    };
     let forwarders: Vec<_> = php_rx
         .into_iter()
         .chain(js_rx)
+        .chain(std::iter::once(cached_js_rx))
         .map(|source| {
             let tx = tx.clone();
             thread::spawn(move || {
@@ -1354,6 +1420,7 @@ fn run() -> Result<u8, String> {
     for forwarder in forwarders {
         let _ = forwarder.join();
     }
+    drop(js_cache_lock.take());
     if let Some(browsers) = &asks.browsers {
         browsers.close();
     }
@@ -2009,7 +2076,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         && finished_for_cache
             .iter()
             .all(|test| matches!(test.outcome.as_str(), "pass" | "skip"))
-        && result_cache.fingerprint(&file).as_deref() == Some(fp)
+        && result_cache.unchanged(&file, fp)
     {
         let _ = result_cache.save(&file, fp, finished_for_cache);
     }

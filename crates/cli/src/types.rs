@@ -50,7 +50,8 @@ pub fn run(
     docs.sort();
     docs.dedup();
     let compiled_root = root.join(".crucible.cache/type-tests");
-    let _ = fs::remove_dir_all(&compiled_root);
+    let _ = fs::create_dir_all(&compiled_root);
+    let mut compiled_files: BTreeSet<String> = BTreeSet::new();
     let mut compiled_to_doc: BTreeMap<String, String> = BTreeMap::new();
     let mut compiled_args: Vec<String> = Vec::new();
     let mut expected = Vec::new();
@@ -76,10 +77,9 @@ pub fn run(
                 kind,
             });
         }
-        let compiled_rel = format!(
-            ".crucible.cache/type-tests/{}.php",
-            crate::cache::sha256::hex(doc.as_bytes())
-        );
+        let compiled_name = format!("{}.php", crate::cache::sha256::hex(doc.as_bytes()));
+        let compiled_rel = format!(".crucible.cache/type-tests/{compiled_name}");
+        compiled_files.insert(compiled_name);
         let compiled_path = root.join(&compiled_rel);
         if let Some(parent) = compiled_path.parent()
             && fs::create_dir_all(parent).is_err()
@@ -93,7 +93,10 @@ pub fn run(
                 0,
             );
         }
-        if let Err(error) = fs::write(&compiled_path, php_code) {
+        let unchanged = fs::read_to_string(&compiled_path).is_ok_and(|existing| existing == php_code);
+        if !unchanged
+            && let Err(error) = crate::cache::replace(&compiled_path, &php_code)
+        {
             return (
                 vec![TypeResult {
                     id: format!("{doc}::compile error"),
@@ -108,6 +111,16 @@ pub fn run(
     }
     if type_files == 0 {
         return (Vec::new(), 0);
+    }
+    // Remove compiled files of documents that no longer exist, keeping the
+    // rest untouched so PHPStan's own cache sees stable mtimes.
+    if let Ok(entries) = fs::read_dir(&compiled_root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".php") && !compiled_files.contains(&name) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
 
     let binary = root.join("vendor/bin/phpstan");
@@ -140,7 +153,10 @@ pub fn run(
         format!("includes:\n  - {}\n", slashed(&extension))
     };
     let _ = fs::create_dir_all(wrapper.parent().unwrap_or(root));
-    if let Err(error) = fs::write(&wrapper, includes) {
+    let unchanged = fs::read_to_string(&wrapper).is_ok_and(|existing| existing == includes);
+    if !unchanged
+        && let Err(error) = crate::cache::replace(&wrapper, &includes)
+    {
         return (
             vec![TypeResult {
                 id: "types::phpstan".to_owned(),

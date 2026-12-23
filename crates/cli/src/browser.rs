@@ -456,7 +456,13 @@ impl Inner {
             .to_owned();
         let frame = connection.referenced(&page, "mainFrame")?;
         // Before the first request, so none goes uncounted.
-        for event in ["console", "request", "requestFinished", "requestFailed"] {
+        for event in [
+            "console",
+            "pageError",
+            "request",
+            "requestFinished",
+            "requestFailed",
+        ] {
             connection.call(
                 &page,
                 "updateSubscription",
@@ -573,14 +579,87 @@ impl Inner {
         Ok(base)
     }
 
-    /// One connection: one request, sent to the runner, and its answer.
+    /// One connection: requests kept alive as HTTP/1.1 allows, each static
+    /// public file served directly and everything else sent to the runner.
     fn request(&self, stream: TcpStream) {
-        let Ok(mut reader) = stream.try_clone().map(BufReader::new) else {
+        let Ok(read_half) = stream.try_clone() else {
             return;
         };
-        let Ok(Some(request)) = read_request(&mut reader) else {
-            return;
-        };
+        let mut reader = BufReader::new(read_half);
+        let mut writes = stream;
+        loop {
+            let request = match read_request(&mut reader) {
+                Ok(Some(request)) => request,
+                _ => break,
+            };
+            let close = request
+                .headers
+                .get("connection")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.to_ascii_lowercase().contains("close"));
+            let head_request = request.method.eq_ignore_ascii_case("HEAD");
+            let response = self
+                .static_response(&request)
+                .unwrap_or_else(|| self.forward(&request));
+            if response.write(&mut writes, !close, head_request).is_err() || close {
+                break;
+            }
+        }
+    }
+
+    /// Public files (`public/build/assets/app.js`, `/favicon.ico`, ...) as a
+    /// web server serves them, without a base64 round trip through the test.
+    fn static_response(&self, request: &Request) -> Option<Response> {
+        if !request.method.eq_ignore_ascii_case("GET")
+            && !request.method.eq_ignore_ascii_case("HEAD")
+        {
+            return None;
+        }
+        let raw = request
+            .uri
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default();
+        if !raw.starts_with('/') || raw.contains('\\') || raw.contains('\0') {
+            return None;
+        }
+        let path = decode_path(raw)?;
+        let public = std::fs::canonicalize(self.browsers.root.join("public")).ok()?;
+        let mut relative = std::path::PathBuf::new();
+        for part in path.split('/') {
+            if part.is_empty() {
+                continue;
+            }
+            if part == "."
+                || part == ".."
+                || part.starts_with('.')
+                || part.contains('\\')
+                || part.contains('\0')
+            {
+                return None;
+            }
+            relative.push(part);
+        }
+        if relative.as_os_str().is_empty() {
+            return None;
+        }
+        if relative
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "php" | "phtml"))
+        {
+            return None;
+        }
+        let candidate = std::fs::canonicalize(public.join(&relative)).ok()?;
+        if !candidate.starts_with(&public) || !candidate.is_file() {
+            return None;
+        }
+        let body = std::fs::read(&candidate).ok()?;
+        Some(Response::file(content_type(&candidate), body))
+    }
+
+    /// A request sent to the runner, and its answer.
+    fn forward(&self, request: &Request) -> Response {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::channel();
         lock(&self.serving).insert(id, tx);
@@ -591,7 +670,7 @@ impl Inner {
             "headers": request.headers,
             "body": base64::encode(&request.body),
         }}));
-        let response = match rx.recv_timeout(SERVE) {
+        match rx.recv_timeout(SERVE) {
             Ok(response) => Response::from(&response),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 lock(&self.serving).remove(&id);
@@ -600,9 +679,7 @@ impl Inner {
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 Response::text(502, "the test that opened the page has ended")
             }
-        };
-        let mut stream = stream;
-        let _ = response.write(&mut stream);
+        }
     }
 }
 
@@ -679,6 +756,15 @@ impl Response {
         }
     }
 
+    fn file(content_type: &str, body: Vec<u8>) -> Self {
+        Self {
+            status: 200,
+            content_type: content_type.to_owned(),
+            headers: Vec::new(),
+            body,
+        }
+    }
+
     fn from(payload: &Value) -> Self {
         let headers = payload
             .get("headers")
@@ -712,15 +798,16 @@ impl Response {
         }
     }
 
-    /// The response, its length known, the connection closed after it: the
-    /// framing is the server's, so a handler's own is left out.
-    fn write(&self, out: &mut impl Write) -> io::Result<()> {
+    /// The response, its length known: the framing is the server's, so a
+    /// handler's own is left out.
+    fn write(&self, out: &mut impl Write, keep_alive: bool, head_request: bool) -> io::Result<()> {
         let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\n",
             self.status,
             if self.status < 400 { "OK" } else { "Error" },
             self.content_type,
-            self.body.len()
+            self.body.len(),
+            if keep_alive { "keep-alive" } else { "close" }
         );
         for (name, value) in &self.headers {
             if ![
@@ -736,9 +823,57 @@ impl Response {
         }
         head.push_str("\r\n");
         out.write_all(head.as_bytes())?;
-        out.write_all(&self.body)?;
+        if !head_request {
+            out.write_all(&self.body)?;
+        }
         out.flush()
     }
+}
+
+fn content_type(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "wasm" => "application/wasm",
+        "txt" => "text/plain; charset=utf-8",
+        "xml" => "application/xml",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+fn decode_path(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = raw.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Bodies cross the runner's lines as base64, RFC 4648 with padding.
