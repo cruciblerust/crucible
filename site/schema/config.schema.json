@@ -110,6 +110,11 @@
             "minItems": 1
           }
         },
+        "documentPlan": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run each document by its H2 groups and H3 steps; false opts out and keeps the earlier whole-file behavior."
+        },
         "browser": {
           "type": "object",
           "additionalProperties": false,

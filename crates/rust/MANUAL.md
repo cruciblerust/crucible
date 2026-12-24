@@ -882,9 +882,10 @@ Shared keys and the side tables:
 | `[php] bootstrap` | the PHP file loaded before each test file; one not there refuses the run |
 | `[php] declare` | the foreign names the runner answers (`phpunit`, D-065) |
 | `[php] source` | the folders of code the project owns, which arch rules and `--observe-types` read |
-| `[php] ini` | the PHP settings each test file's `php` starts with; a TOML table of name = value |
+| `[php] ini` | the PHP settings each test file's `php` starts with; a TOML table of name = value; to reuse compiled code across the per-file processes, set `"opcache.enable_cli" = true` and `"opcache.file_cache" = ".temp/opcache"` (a folder of your own, not shared between PHP versions). It only pays off for large vendor trees; measure first, and leave `opcache.jit` off (it clashes with coverage drivers) |
 | `[php] environment` | files the application reads as its environment; a change to one runs everything |
 | `[php] coverage` | the targets `--coverage` judges, by name: `[php.coverage.Auth]` with `path = "app/Auth"` and `min = 100` |
+| `[php] documentPlan` | `true` (default) runs a document by its heading plan, `false` opts out; see the heading plan in H2-H3-PLAN.md |
 | `[php] impact` | a folder or file the class graph cannot see, and the test paths a change under it selects: `[php.impact] resources = ["tests/Browser"]` |
 | `[php] browser` | drive Chromium with Playwright (default) or the experimental native CDP backend; a page's requests are answered by this class in the test's process: `[php.browser] requestHandler = "Tests\\Browser\\Handler"` (D-067) |
 | `[js]` | run the `js`/`ts` fences in `*.crucible.md` on Crucible's own runner (`runner = "built-in"`, the default) or a named worker (`runner = "vc-test"` with `[js.runners.vc-test] script = "scripts/vc-test/cli.mjs"`, optional `node`) (D-081, D-101); its test options are in the table below |
@@ -989,7 +990,7 @@ version and PHP version.
 Cached tests are reported as `cached`, not `pass`; only files whose tests all passed or skipped
 (and at least one passed) are stored, and runs with filters, selection criteria, `path:line`,
 coverage, observe-types, snapshots update, ordering or a browser are never cached. Frontmatter
-`crucible.cache: false` opts a document out; `--no-cache` reads and writes nothing. The cache lives under
+`crucible.cache: false` opts a document out; `--no-cache` reads and writes nothing. A run that does not use the cache at all (coverage, `--filter`, retries and the like) and a file whose runner failed or wrote to stderr are not stored; `--explain-cache` says which, per file. The cache lives under
 `.crucible.cache/file-results/`.
 
 Before a test file runs, its worker takes an advisory lock in `.crucible.cache/locks/`. A second
