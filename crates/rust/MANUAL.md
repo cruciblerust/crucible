@@ -905,6 +905,10 @@ from Rust instead of using the project's Playwright. Crucible looks for Chrome o
 Each visit gets an isolated browser context and uses the same PHP request handler. The browser
 is started headless and closed with the run.
 
+Its selectors read CSS, `text=`, `css=`, `xpath=`, `role=button[name="Save"]` (with the `name`,
+`checked`, `disabled`, `selected`, `expanded`, `pressed`, `level` and `include-hidden` options) and
+chains such as `form >> role=button`.
+
 The CDP backend is experimental, not a Playwright-compatible replacement: selectors and
 interactions have not reached Playwright's actionability and keyboard coverage, and unsupported
 keys report an error. Use the default `backend = "playwright"` where those semantics matter.

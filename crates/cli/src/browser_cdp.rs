@@ -63,6 +63,9 @@ impl Drop for Driver {
     }
 }
 
+/// The selector engine, evaluated in the page before each lookup.
+const FIND: &str = include_str!("browser_find.js");
+
 fn executable() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("CRUCIBLE_CHROME") {
         return Ok(path.into());
@@ -369,7 +372,10 @@ impl Driver {
             "evalOnSelectorAll" => {
                 let selector = serde_json::to_string(field(params, "selector")?)
                     .map_err(|error| error.to_string())?;
-                let value = self.evaluate(page, &format!("(() => {{ const s = {selector}; return s.startsWith('text=') ? [...document.querySelectorAll('body *')].some(e => e.textContent.includes(s.slice(5))) : document.querySelectorAll(s).length > 0; }})()"))?;
+                let value = self.evaluate(
+                    page,
+                    &format!("(() => {{ {FIND} return find({selector}).length > 0; }})()"),
+                )?;
                 Ok(json!({"value":encode_value(&value)}))
             }
             "screenshot" => {
@@ -509,7 +515,7 @@ impl Driver {
     ) -> Result<(f64, f64), String> {
         let selector = serde_json::to_string(selector).map_err(|error| error.to_string())?;
         let expression = format!(
-            "(() => {{ const s = {selector}; const el = s.startsWith('text=') ? [...document.querySelectorAll('body *')].find(e => e.textContent.includes(s.slice(5)) && ![...e.children].some(c => c.textContent.includes(s.slice(5)))) : document.querySelector(s); if (!el || ({receives_events} && el.disabled)) return null; el.scrollIntoView({{block:'center', inline:'center'}}); const r = el.getBoundingClientRect(); const style = getComputedStyle(el); if (!r.width || !r.height || style.visibility === 'hidden') return null; const x = r.x + r.width / 2, y = r.y + r.height / 2; const hit = document.elementFromPoint(x,y); if ({receives_events} && (!hit || (hit !== el && !el.contains(hit)))) return null; return [x,y]; }})()"
+            "(() => {{ {FIND} const el = find({selector})[0]; if (!el || ({receives_events} && el.disabled)) return null; el.scrollIntoView({{block:'center', inline:'center'}}); const r = el.getBoundingClientRect(); const style = getComputedStyle(el); if (!r.width || !r.height || style.visibility === 'hidden') return null; const x = r.x + r.width / 2, y = r.y + r.height / 2; const hit = document.elementFromPoint(x,y); if ({receives_events} && (!hit || (hit !== el && !el.contains(hit)))) return null; return [x,y]; }})()"
         );
         let started = Instant::now();
         loop {
@@ -553,7 +559,7 @@ impl Driver {
     fn fill(&self, page: &Page, selector: &str, value: &str) -> Result<(), String> {
         let selector = serde_json::to_string(selector).map_err(|error| error.to_string())?;
         let value = serde_json::to_string(value).map_err(|error| error.to_string())?;
-        let result = self.evaluate(page, &format!("(() => {{ const el = document.querySelector({selector}); if (!el || el.disabled || el.readOnly || !('value' in el)) return false; el.focus(); const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set; if (!setter) return false; setter.call(el, {value}); el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"))?;
+        let result = self.evaluate(page, &format!("(() => {{ {FIND} const el = find({selector})[0]; if (!el || el.disabled || el.readOnly || !('value' in el)) return false; el.focus(); const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set; if (!setter) return false; setter.call(el, {value}); el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"))?;
         if result == Value::Bool(true) {
             Ok(())
         } else {
@@ -563,7 +569,7 @@ impl Driver {
 
     fn focus(&self, page: &Page, selector: &str) -> Result<(), String> {
         let selector = serde_json::to_string(selector).map_err(|error| error.to_string())?;
-        let focused = self.evaluate(page, &format!("(() => {{ const el = document.querySelector({selector}); if (!el || el.disabled) return false; el.focus(); return document.activeElement === el; }})()"))?;
+        let focused = self.evaluate(page, &format!("(() => {{ {FIND} const el = find({selector})[0]; if (!el || el.disabled) return false; el.focus(); return document.activeElement === el; }})()"))?;
         if focused == Value::Bool(true) {
             Ok(())
         } else {
@@ -578,7 +584,7 @@ impl Driver {
             .and_then(Value::as_str)
             .ok_or("no selected option")?;
         let option = serde_json::to_string(option).map_err(|error| error.to_string())?;
-        let selected = self.evaluate(page, &format!("(() => {{ const el = document.querySelector({selector}); if (!(el instanceof HTMLSelectElement) || el.disabled) return false; const option = [...el.options].find(o => o.value === {option} || o.label === {option}); if (!option) return false; el.value = option.value; el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"))?;
+        let selected = self.evaluate(page, &format!("(() => {{ {FIND} const el = find({selector})[0]; if (!(el instanceof HTMLSelectElement) || el.disabled) return false; const option = [...el.options].find(o => o.value === {option} || o.label === {option}); if (!option) return false; el.value = option.value; el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"))?;
         if selected == Value::Bool(true) {
             Ok(())
         } else {

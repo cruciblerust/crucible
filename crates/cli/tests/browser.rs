@@ -36,7 +36,7 @@ final class Handler implements RequestHandler
             '/data' => new HttpResponse(self::$said, 200, 'text/plain'),
             '/broken' => HttpResponse::html('<script>throw new Error("the page broke")</script>'),
             '/rejected' => HttpResponse::html('<script>Promise.reject(new Error("the promise broke"))</script>'),
-            '/interact' => HttpResponse::html('<input name="name" onclick="window.clickedInput = true" onkeydown="window.lastKey = event.key + event.altKey"><select name="choice"><option value="a">Alpha</option><option value="b">Beta</option></select><button data-test="save" onclick="document.querySelector(\'#result\').textContent = document.querySelector(\'input\').value + document.querySelector(\'select\').value">Save</button><p id="result"></p>'),
+            '/interact' => HttpResponse::html('<form><label>Your name <input name="name" onclick="window.clickedInput = true" onkeydown="window.lastKey = event.key + event.altKey"></label><select name="choice"><option value="a">Alpha</option><option value="b">Beta</option></select><button type="button" data-test="save" onclick="document.querySelector(\'#result\').textContent = document.querySelector(\'input\').value + document.querySelector(\'select\').value">Save</button></form><p id="result"></p>'),
             '/fails' => throw new \RuntimeException('the handler failed'),
             default => HttpResponse::notFound(),
         };
@@ -181,7 +181,29 @@ it('uses browser actions', function (): void {
 });
 ```
 "##).unwrap();
-    let output = crucible(&root, &["--filter", "uses browser actions"]);
+    std::fs::write(
+        root.join("tests/Roles.crucible.md"),
+        r##"# Roles
+
+```php
+use LucianoPereira\Crucible\Browser\Browsing;
+it('reads roles and chains', function (): void {
+    $page = Browsing::visit('/interact')
+        ->assertPresent('role=button[name="save"]')
+        ->assertPresent('role=combobox')
+        ->assertPresent('form >> role=button')
+        ->assertPresent('role=textbox[name="Your name"s]')
+        ->fill('role=textbox', 'Ada')
+        ->click('form >> role=button[name="Save"]')
+        ->waitFor('#result');
+    expect($page->script('document.querySelector("#result").textContent'))->toBe('Adaa');
+    $page->assertNotPresent('role=button[name="Nope"]')->assertNotPresent('role=heading');
+});
+```
+"##,
+    )
+    .unwrap();
+    let output = crucible(&root, &["--filter", "/uses browser actions|reads roles/"]);
     let text = said(&output);
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(Some(0), output.status.code(), "{text}");

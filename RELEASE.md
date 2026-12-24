@@ -25,6 +25,9 @@ Added:
 - The built-in JavaScript runner now honours `--exclude-filter` (it was ignored): the patterns reach
   it in `CRUCIBLE_EXCLUDE_FILTER`, read like `--filter`, and are documented in `PROTOCOL.md`.
 - `--explain-cache` also covers JavaScript files.
+- The native (`cdp`) browser reads `role=` selectors (with `name`, `checked`, `disabled`, `selected`,
+  `expanded`, `pressed`, `level`) and `>>` chains, plus `css=` and `xpath=`; `role=` and `>>` targets
+  pass through to Playwright unchanged.
 - `--explain-cache` reports on stderr, for each PHP file, whether its result was stored,
   reused or left out and why, and why the cache is off for the whole run.
 - `Markdown::plan()` reads a document as an H2 group / H3 step plan with stable ids, and
