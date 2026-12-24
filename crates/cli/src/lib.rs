@@ -1157,11 +1157,9 @@ fn run() -> Result<u8, String> {
     // output includes side effects (coverage, snapshots, observation, watch)
     // are never cached. Selection by tags/refs/groups and declared browsers
     // are: the selection is part of the key, and a browser run also hashes
-    // the project's frontend assets. Filters keep their own left-out counts,
-    // so they stay uncached.
-    // A filter or a line narrows what runs, so it is part of a PHP entry's key
-    // (the stored run keeps its left-out count); the JavaScript cache does not
-    // key on it and stays off for such runs.
+    // the project's frontend assets.
+    // A filter or a line narrows what runs, so it is part of an entry's key
+    // (the stored run keeps its left-out count).
     let php_cache_enabled = !options.no_cache
         && !options.update_snapshots
         && options.shard.is_none()
@@ -1174,9 +1172,6 @@ fn run() -> Result<u8, String> {
         && options.run_ids.is_empty()
         && options.test_files_file.is_none()
         && options.order.by.is_none();
-    let narrowed =
-        options.filter.is_some() || !options.exclude_filter.is_empty() || options.line.is_some();
-    let cache_enabled = php_cache_enabled && !narrowed;
     let variation = format!(
         "{}\0{}\0{}\0{}",
         selection_json.as_deref().unwrap_or(""),
@@ -1282,7 +1277,7 @@ fn run() -> Result<u8, String> {
     // The JavaScript result cache reuses clean per-file outcomes. A single
     // side-wide lock keeps two concurrent runs from executing the same
     // JavaScript files; after waiting, this run reads what the first saved.
-    let js_cache_enabled = cache_enabled && !js_files.is_empty();
+    let js_cache_enabled = php_cache_enabled && !js_files.is_empty();
     let mut js_cache_lock = if js_cache_enabled {
         lock::acquire(&cache, "js-side", Some(options.lock_timeout))?
     } else {
@@ -1297,6 +1292,7 @@ fn run() -> Result<u8, String> {
             &js_contexts,
             &js_groups,
             &node_versions,
+            &variation,
             true,
         )))
     } else {
@@ -1405,6 +1401,7 @@ fn run() -> Result<u8, String> {
                         runner: js_runner,
                         root: &options.root,
                         filter: options.filter.as_deref(),
+                        exclude_filter: &options.exclude_filter,
                         script: group.script.as_deref(),
                         node: &group.node,
                         compile_cache: cache.join("node-compile"),
@@ -1417,6 +1414,7 @@ fn run() -> Result<u8, String> {
                         stop_on_failure: options.stop_on_failure,
                         shard: options.shard,
                         result_cache: js_cache.clone(),
+                        explain_cache: options.explain_cache,
                     };
                     js::start(&start, group.files.clone(), jobs)
                 })
@@ -1430,7 +1428,11 @@ fn run() -> Result<u8, String> {
     let cached_js_rx = {
         let (tx, rx) = mpsc::channel();
         for (file, tests) in cached_js {
-            emit_cached(&tx, &file, tests, 0, options.lock_timeout);
+            if options.explain_cache {
+                eprintln!("crucible: cache: {file}: reused, its inputs are unchanged");
+            }
+            let left_out = js_cache.as_ref().map_or(0, |cache| cache.left_out(&file));
+            emit_cached(&tx, &file, tests, left_out, options.lock_timeout);
         }
         rx
     };

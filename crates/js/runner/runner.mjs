@@ -113,6 +113,7 @@ function filterOf(text) {
   return new RegExp(text.split('*').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*'), 'i');
 }
 const filter = filterOf(filterText);
+const excluded = (process.env.CRUCIBLE_EXCLUDE_FILTER ?? '').split('\u001f').filter((text) => text !== '').map(filterOf);
 
 // Frontmatter context per file (CRUCIBLE_JS_META_FILE, JSON object keyed by file).
 let metaByFile = {};
@@ -211,7 +212,7 @@ class FileRun {
   /** Runs a test, its hooks around it, and writes its events. */
   async test(t, names, inherited, suiteError) {
     const id = `${this.file}::${[...names, t.name].join(' > ')}`;
-    if (filter !== null && !filter.test(id)) {
+    if ((filter !== null && !filter.test(id)) || excluded.some((pattern) => pattern.test(id))) {
       this.leftOut++;
       return;
     }
