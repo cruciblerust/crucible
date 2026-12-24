@@ -2065,6 +2065,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         shard: *shard,
         list_only: false,
         line: *line,
+        heading_group: None,
         ini: driver,
     };
     let mut command = runner.command(php, root, *bootstrap, declarations, &asked, &file);
@@ -2337,6 +2338,7 @@ fn list_tests(
             shard: None,
             list_only: true,
             line: options.line,
+            heading_group: None,
             ini: &[],
         };
         let declarations = Declarations {

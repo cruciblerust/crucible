@@ -208,6 +208,9 @@ impl Runner {
         if let Some(line) = asked.line {
             command.env("CRUCIBLE_LINE", line.to_string());
         }
+        if let Some(group) = asked.heading_group {
+            command.env("CRUCIBLE_HEADING_GROUP", group);
+        }
         command
     }
 }
@@ -288,6 +291,9 @@ pub struct Asked<'a> {
     pub list_only: bool,
     /// Run only the test declared at or above this Markdown line.
     pub line: Option<u64>,
+    /// Run only the tests under this H2 group of the document (`Markdown::plan`
+    /// ids), or `prologue` for those above the first H2.
+    pub heading_group: Option<&'a str>,
     /// PHP settings that load the coverage driver, after the declared ones.
     pub ini: &'a [(&'a str, &'a str)],
 }

@@ -1746,3 +1746,68 @@ fn plan_splits_a_document_into_h2_groups_and_h3_steps() {
         "1-9\napi/intro 13\napi/list 18\napi/list-2 23\napi-2/only-text -\n"
     );
 }
+
+#[test]
+fn a_heading_group_runs_only_its_own_tests() {
+    let root = scratch("heading-group");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    let file = "tests/Groups.crucible.md";
+    std::fs::write(
+        root.join(file),
+        r#"# Groups
+
+```php
+it('top', fn () => expect(1)->toBe(1));
+```
+
+## Alpha
+
+```php
+it('a1', fn () => expect(1)->toBe(1));
+```
+
+## Beta
+
+```php
+it('b1', fn () => expect(1)->toBe(1));
+it('b2', fn () => expect(1)->toBe(1))->depends('it a1');
+```
+"#,
+    )
+    .unwrap();
+    let run = |name: &str, group: &str| {
+        let asked = Asked {
+            heading_group: Some(group),
+            ..Asked::default()
+        };
+        let out = asked_output(name, &root, &[], &[], &asked, file);
+        let frames = frames(&out);
+        let pick = |field: &str| -> Vec<(String, String)> {
+            frames
+                .iter()
+                .filter(|frame| frame.event == "test:finish")
+                .map(|frame| {
+                    let id = frame.payload["id"].as_str().unwrap();
+                    let value = frame.payload.get(field).and_then(|v| v.as_str());
+                    (
+                        id.rsplit("::").next().unwrap().to_owned(),
+                        value.unwrap_or_default().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        (pick("outcome"), left_out(&frames), pick("message"))
+    };
+    let (alpha, out, _) = run("hg-alpha", "alpha");
+    assert_eq!(alpha, vec![("it a1".to_owned(), "pass".to_owned())]);
+    assert_eq!(out, 0);
+    let (top, _, _) = run("hg-top", "prologue");
+    assert_eq!(top, vec![("it top".to_owned(), "pass".to_owned())]);
+    let (beta, _, messages) = run("hg-beta", "beta");
+    assert_eq!(beta[0], ("it b1".to_owned(), "pass".to_owned()));
+    assert_ne!(beta[1].1, "pass");
+    assert!(
+        messages.iter().any(|(_, m)| m.contains("declared in another test file")),
+        "{messages:?}"
+    );
+}

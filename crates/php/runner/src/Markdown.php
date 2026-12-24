@@ -232,6 +232,28 @@ final class Markdown
     }
 
     /**
+     * The unit each line belongs to, by line number from 1: the id of the H2
+     * group (see plan()) it is in, else `prologue`.
+     *
+     * @return array<int, string>
+     */
+    public static function unitsByLine(string $markdown): array
+    {
+        $units = [];
+        foreach (self::plan($markdown)['groups'] as $group) {
+            for ($line = $group['line']; $line <= $group['end']; $line++) {
+                $units[$line] = $group['id'];
+            }
+        }
+        $total = count(self::lines($markdown));
+        for ($line = 1; $line <= $total; $line++) {
+            $units[$line] ??= 'prologue';
+        }
+
+        return $units;
+    }
+
+    /**
      * The step each line is under: the text of the nearest ATX heading above
      * it when that heading starts with `Step`, else null. A heading inside
      * any fence is code, not a heading.
