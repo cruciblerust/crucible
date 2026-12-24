@@ -527,14 +527,23 @@ mod tests {
                 ini,
                 ..Declarations::default()
             };
-            let runner = Runner::install(&std::env::temp_dir().join(format!(
-                "crucible-xdebug-{}",
-                std::process::id()
-            )))
+            let runner = Runner::install(
+                &std::env::temp_dir().join(format!("crucible-xdebug-{}", std::process::id())),
+            )
             .unwrap();
-            runner.command("php", Path::new("."), None, &declared, asked, "a.crucible.md")
+            runner.command(
+                "php",
+                Path::new("."),
+                None,
+                &declared,
+                asked,
+                "a.crucible.md",
+            )
         };
-        assert_eq!(Some("off".to_owned()), mode(&command(&Asked::default(), &[])));
+        assert_eq!(
+            Some("off".to_owned()),
+            mode(&command(&Asked::default(), &[]))
+        );
         let coverage = Asked {
             coverage: Some(Path::new("c")),
             ..Asked::default()

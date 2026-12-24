@@ -474,7 +474,9 @@ fn parse_php(declared: &mut Declared, value: &Value) -> Result<(), String> {
             }
             "documentPlan" => {
                 let Value::Bool(on) = value else {
-                    return Err("crucible.toml declares `php.documentPlan` as true or false".to_owned());
+                    return Err(
+                        "crucible.toml declares `php.documentPlan` as true or false".to_owned()
+                    );
                 };
                 declared.document_plan_opted_out = !*on;
             }
@@ -914,8 +916,16 @@ mod tests {
     #[test]
     fn document_plan_is_on_unless_opted_out() {
         assert!(!declared("").unwrap().document_plan_opted_out);
-        assert!(!declared("[php]\ndocumentPlan = true\n").unwrap().document_plan_opted_out);
-        assert!(declared("[php]\ndocumentPlan = false\n").unwrap().document_plan_opted_out);
+        assert!(
+            !declared("[php]\ndocumentPlan = true\n")
+                .unwrap()
+                .document_plan_opted_out
+        );
+        assert!(
+            declared("[php]\ndocumentPlan = false\n")
+                .unwrap()
+                .document_plan_opted_out
+        );
         assert!(declared("[php]\ndocumentPlan = 'no'\n").is_err());
     }
 

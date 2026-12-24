@@ -124,3 +124,20 @@ fn a_lock_prevents_two_concurrent_runs_from_running_the_same_file() {
     assert!(output.contains("1 pass"), "{output}");
     assert!(output.contains("1 cached"), "{output}");
 }
+
+#[test]
+fn explain_cache_says_why_a_file_is_stored_reused_or_left_out() {
+    let (root, _marker) = project("explain", "", "");
+    let said_of = |args: &[&str]| said(&crucible(&root, args));
+
+    let first = said_of(&["--jobs", "1", "--explain-cache"]);
+    says(&first, &["Cached.crucible.md: stored"]);
+    let second = said_of(&["--jobs", "1", "--explain-cache"]);
+    says(
+        &second,
+        &["Cached.crucible.md: reused, its inputs are unchanged"],
+    );
+    let filtered = said_of(&["--jobs", "1", "--explain-cache", "--filter", "runs"]);
+    says(&filtered, &["cache: off for this run: --filter"]);
+    let _ = std::fs::remove_dir_all(&root);
+}

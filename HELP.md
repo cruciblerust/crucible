@@ -167,6 +167,7 @@ Repeat, retry, stop-on-failure and test sharding require the built-in JavaScript
 | `--capabilities` | Print the machine-readable capability document (JSON) and exit |
 | `--no-gate` | Run the tests even when a gating check (PHPStan by default) fails |
 | `--no-cache` | Neither read nor write the per-file result cache |
+| `--explain-cache` | Say on stderr why each file's result was stored, reused or left out, and why the cache is off for the run (for example `--filter` or `--coverage`) |
 | `--lock-timeout SECONDS` | Wait this long for another run's file lock before failing (default 300) |
 | `--view NAME` | The live view: `auto` and `map` (the default on a terminal that redraws) draw the run as a map inline, one cell per test, with the running test, elapsed and remaining time and a progress bar, then leave the passed tree and the verdict; `map-fullscreen` draws it on the alternate screen; `plain`, `console` and `console-fullscreen` keep the report alone; any other name runs that declared progress-view plugin |
 | `--help` | Print the usage |

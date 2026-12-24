@@ -1807,7 +1807,9 @@ it('b2', fn () => expect(1)->toBe(1))->depends('it a1');
     assert_eq!(beta[0], ("it b1".to_owned(), "pass".to_owned()));
     assert_ne!(beta[1].1, "pass");
     assert!(
-        messages.iter().any(|(_, m)| m.contains("declared in another test file")),
+        messages
+            .iter()
+            .any(|(_, m)| m.contains("declared in another test file")),
         "{messages:?}"
     );
 }
