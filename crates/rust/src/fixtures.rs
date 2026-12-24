@@ -70,6 +70,10 @@ pub fn git(root: &Path, args: &[&str]) {
             "user.name=Fixture",
             "-c",
             "user.email=fixture@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
         ])
         .args(args)
         .status()
