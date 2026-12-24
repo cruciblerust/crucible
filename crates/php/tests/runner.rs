@@ -1713,3 +1713,36 @@ it('legacy test', function (): void { expect(true)->toBeTrue(); });
         vec!["excluded::it legacy test".to_owned()]
     );
 }
+
+#[test]
+fn plan_splits_a_document_into_h2_groups_and_h3_steps() {
+    let base = scratch("plan");
+    let doc = base.join("doc.md");
+    std::fs::write(
+        &doc,
+        "---\n# not a heading\n---\n# Title\n\n```php\nsetup();\n```\n\n## API\n\n```php\na();\n```\n\n### List\n```php\nb();\n```\n#### deep\n### List\n```php\nc();\n```\n\n## API\n~~~\n## fenced\n~~~\n### Only text\n",
+    )
+    .unwrap();
+    let markdown = Path::new(env!("CARGO_MANIFEST_DIR")).join("runner/src/Markdown.php");
+    let script = format!(
+        "require '{}'; $p = Crucible2\\Runner\\Markdown::plan(file_get_contents('{}')); \
+         echo $p['prologue']['start'], '-', $p['prologue']['end'], \"\\n\"; \
+         foreach ($p['groups'] as $g) {{ foreach ($g['steps'] as $s) {{ \
+         echo $s['id'], ' ', $s['fences'][0]['start'] ?? '-', \"\\n\"; }} }}",
+        markdown.display(),
+        doc.display()
+    );
+    let output = std::process::Command::new("php")
+        .env("XDEBUG_MODE", "off")
+        .arg("-r")
+        .arg(script)
+        .output()
+        .expect("php runs");
+    let plan = String::from_utf8(output.stdout).unwrap();
+    std::fs::remove_dir_all(&base).unwrap();
+
+    assert_eq!(
+        plan,
+        "1-9\napi/intro 13\napi/list 18\napi/list-2 23\napi-2/only-text -\n"
+    );
+}

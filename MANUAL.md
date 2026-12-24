@@ -885,6 +885,7 @@ Shared keys and the side tables:
 | `[php] ini` | the PHP settings each test file's `php` starts with; a TOML table of name = value |
 | `[php] environment` | files the application reads as its environment; a change to one runs everything |
 | `[php] coverage` | the targets `--coverage` judges, by name: `[php.coverage.Auth]` with `path = "app/Auth"` and `min = 100` |
+| `[php] documentPlan` | `true` (default) runs a document by its heading plan, `false` opts out; see the heading plan in H2-H3-PLAN.md |
 | `[php] impact` | a folder or file the class graph cannot see, and the test paths a change under it selects: `[php.impact] resources = ["tests/Browser"]` |
 | `[php] browser` | drive Chromium with Playwright (default) or the experimental native CDP backend; a page's requests are answered by this class in the test's process: `[php.browser] requestHandler = "Tests\\Browser\\Handler"` (D-067) |
 | `[js]` | run the `js`/`ts` fences in `*.crucible.md` on Crucible's own runner (`runner = "built-in"`, the default) or a named worker (`runner = "vc-test"` with `[js.runners.vc-test] script = "scripts/vc-test/cli.mjs"`, optional `node`) (D-081, D-101); its test options are in the table below |
