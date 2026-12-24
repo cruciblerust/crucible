@@ -25,6 +25,8 @@ Added:
 - The built-in JavaScript runner now honours `--exclude-filter` (it was ignored): the patterns reach
   it in `CRUCIBLE_EXCLUDE_FILTER`, read like `--filter`, and are documented in `PROTOCOL.md`.
 - `--explain-cache` also covers JavaScript files.
+- PHP snapshot files are saved under a lock and merged with what another run of the same file saved
+  meanwhile, so concurrent runs no longer drop each other's new entries.
 - The native (`cdp`) browser reads `role=` selectors (with `name`, `checked`, `disabled`, `selected`,
   `expanded`, `pressed`, `level`) and `>>` chains, plus `css=` and `xpath=`; `role=` and `>>` targets
   pass through to Playwright unchanged.

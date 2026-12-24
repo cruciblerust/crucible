@@ -1813,3 +1813,30 @@ it('b2', fn () => expect(1)->toBe(1))->depends('it a1');
         "{messages:?}"
     );
 }
+
+#[test]
+fn a_snapshot_save_keeps_what_another_run_of_the_file_saved_meanwhile() {
+    let root = scratch("snapshot-merge");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    let snap = root.join("tests/__snapshots__/Merge.crucible.md.snap");
+    let path = snap.display().to_string().replace('\\', "/");
+    std::fs::write(
+        root.join("tests/Merge.crucible.md"),
+        format!(
+            "# Merge\n\n```php\nit('records beside another run', function (): void {{\n    $dir = dirname('{path}');\n    is_dir($dir) || mkdir($dir, 0o755, true);\n    file_put_contents('{path}', \"// Crucible Snapshot v1\\n\\nexports[\\\"other 1\\\"] = \\\"from another run\\\";\\n\");\n    expect('mine')->toMatchSnapshot('mine');\n}});\n```\n"
+        ),
+    )
+    .unwrap();
+    let run = outcomes(&root, "tests/Merge.crucible.md");
+    let saved = std::fs::read_to_string(&snap).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        run.get("it records beside another run").map(String::as_str),
+        Some("pass")
+    );
+    assert!(
+        saved.contains("exports[\"other 1\"] = \"from another run\";"),
+        "{saved}"
+    );
+    assert!(saved.contains("exports[\"mine 1\"] = \"mine\";"), "{saved}");
+}
