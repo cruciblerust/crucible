@@ -109,6 +109,151 @@ final class Markdown
     }
 
     /**
+     * The document's execution plan by heading: each H2 opens a group that
+     * is independent of the others, each H3 a step that runs in document
+     * order within its group. Lines before the first H2 (the H1, frontmatter
+     * and any intro) are the shared `prologue`. Code directly under an H2,
+     * before its first H3, is the group's `intro` step. Deeper headings stay
+     * in the step above. A heading inside a fence or frontmatter is not one.
+     *
+     * Ids are `[a-z0-9-]+` slugs of the heading, `group` / `step` when it has
+     * none; a group id repeated in the document and a step id repeated in its
+     * group get `-2`, `-3`. A step's id is prefixed by its group's: `api/list`.
+     * Line numbers are 1-based; a fence's `start` and `end` are its first and
+     * last code lines. Only `php` fences are listed.
+     *
+     * @return array{
+     *     prologue: ?array{start: int, end: int},
+     *     groups: list<array{id: string, heading: string, line: int, end: int, steps: list<array{id: string, heading: string, line: int, end: int, fences: list<array{start: int, end: int, indent: int}>}>}>
+     * }
+     */
+    public static function plan(string $markdown): array
+    {
+        $lines  = self::lines($markdown);
+        $total  = count($lines);
+        $from   = 0;
+        if (trim($lines[0]) === '---') {
+            for ($i = 1; $i < $total; $i++) {
+                if (in_array(trim($lines[$i]), ['---', '...'], true)) {
+                    $from = $i + 1;
+                    break;
+                }
+            }
+        }
+
+        $groups  = [];
+        $seen    = [];
+        $first   = null;
+        $fence   = null;
+        $g       = null;
+        $s       = null;
+        $closeStep = static function (int $last) use (&$groups, &$g, &$s): void {
+            if ($s !== null && $g !== null) {
+                $s['end']          = $last;
+                $groups[$g]['steps'][] = $s;
+            }
+            $s = null;
+        };
+        $closeGroup = static function (int $last) use (&$groups, &$g, &$closeStep): void {
+            $closeStep($last);
+            if ($g !== null) {
+                $groups[$g]['end'] = $last;
+            }
+        };
+        $unique = static function (string $base, array &$taken): string {
+            $id = $base;
+            for ($n = 2; isset($taken[$id]); $n++) {
+                $id = $base . '-' . $n;
+            }
+            $taken[$id] = true;
+
+            return $id;
+        };
+        $stepIds = [];
+
+        for ($i = $from; $i < $total; $i++) {
+            $line = $lines[$i];
+            if ($fence !== null) {
+                if (self::closes($line, $fence)) {
+                    if ($fence['php'] && $s !== null && $i > $fence['at'] + 1) {
+                        $s['fences'][] = ['start' => $fence['at'] + 2, 'end' => $i, 'indent' => $fence['indent']];
+                    }
+                    $fence = null;
+                }
+                continue;
+            }
+            $open = self::opening($line);
+            if ($open !== null) {
+                $fence       = $open;
+                $fence['at'] = $i;
+                if ($g !== null && $s === null) {
+                    $s = ['id' => $groups[$g]['id'] . '/intro', 'heading' => $groups[$g]['heading'], 'line' => $groups[$g]['line'], 'end' => 0, 'fences' => []];
+                }
+                continue;
+            }
+            if (preg_match('/^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$/', $line, $match) !== 1) {
+                continue;
+            }
+            $level   = strlen($match[1]);
+            $heading = trim($match[2]);
+            if ($level === 2) {
+                $first ??= $i;
+                $closeGroup($i);
+                $id       = $unique(self::slug($heading) ?: 'group', $seen);
+                $groups[] = ['id' => $id, 'heading' => $heading, 'line' => $i + 1, 'end' => 0, 'steps' => []];
+                $g        = array_key_last($groups);
+                $stepIds  = [];
+                $s        = null;
+            } elseif ($level === 3 && $g !== null) {
+                $closeStep($i);
+                $step = $unique(self::slug($heading) ?: 'step', $stepIds);
+                $s    = ['id' => $groups[$g]['id'] . '/' . $step, 'heading' => $heading, 'line' => $i + 1, 'end' => 0, 'fences' => []];
+            } elseif ($level === 1 && $g !== null) {
+                // A new H1 ends the groups above; what follows is no group's.
+                $closeGroup($i);
+                $g = null;
+            }
+        }
+        $closeGroup($total);
+
+        // An intro with no code is not a step.
+        foreach ($groups as &$group) {
+            $group['steps'] = array_values(array_filter(
+                $group['steps'],
+                static fn(array $step): bool => !str_ends_with($step['id'], '/intro') || $step['fences'] !== [],
+            ));
+        }
+        unset($group);
+
+        return [
+            'prologue' => $first === null ? ($total > 0 ? ['start' => 1, 'end' => $total] : null) : ($first > 0 ? ['start' => 1, 'end' => $first] : null),
+            'groups'   => $groups,
+        ];
+    }
+
+    /**
+     * The unit each line belongs to, by line number from 1: the id of the H2
+     * group (see plan()) it is in, else `prologue`.
+     *
+     * @return array<int, string>
+     */
+    public static function unitsByLine(string $markdown): array
+    {
+        $units = [];
+        foreach (self::plan($markdown)['groups'] as $group) {
+            for ($line = $group['line']; $line <= $group['end']; $line++) {
+                $units[$line] = $group['id'];
+            }
+        }
+        $total = count(self::lines($markdown));
+        for ($line = 1; $line <= $total; $line++) {
+            $units[$line] ??= 'prologue';
+        }
+
+        return $units;
+    }
+
+    /**
      * The step each line is under: the text of the nearest ATX heading above
      * it when that heading starts with `Step`, else null. A heading inside
      * any fence is code, not a heading.

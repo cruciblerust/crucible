@@ -1713,3 +1713,130 @@ it('legacy test', function (): void { expect(true)->toBeTrue(); });
         vec!["excluded::it legacy test".to_owned()]
     );
 }
+
+#[test]
+fn plan_splits_a_document_into_h2_groups_and_h3_steps() {
+    let base = scratch("plan");
+    let doc = base.join("doc.md");
+    std::fs::write(
+        &doc,
+        "---\n# not a heading\n---\n# Title\n\n```php\nsetup();\n```\n\n## API\n\n```php\na();\n```\n\n### List\n```php\nb();\n```\n#### deep\n### List\n```php\nc();\n```\n\n## API\n~~~\n## fenced\n~~~\n### Only text\n",
+    )
+    .unwrap();
+    let markdown = Path::new(env!("CARGO_MANIFEST_DIR")).join("runner/src/Markdown.php");
+    let script = format!(
+        "require '{}'; $p = Crucible2\\Runner\\Markdown::plan(file_get_contents('{}')); \
+         echo $p['prologue']['start'], '-', $p['prologue']['end'], \"\\n\"; \
+         foreach ($p['groups'] as $g) {{ foreach ($g['steps'] as $s) {{ \
+         echo $s['id'], ' ', $s['fences'][0]['start'] ?? '-', \"\\n\"; }} }}",
+        markdown.display(),
+        doc.display()
+    );
+    let output = std::process::Command::new("php")
+        .env("XDEBUG_MODE", "off")
+        .arg("-r")
+        .arg(script)
+        .output()
+        .expect("php runs");
+    let plan = String::from_utf8(output.stdout).unwrap();
+    std::fs::remove_dir_all(&base).unwrap();
+
+    assert_eq!(
+        plan,
+        "1-9\napi/intro 13\napi/list 18\napi/list-2 23\napi-2/only-text -\n"
+    );
+}
+
+#[test]
+fn a_heading_group_runs_only_its_own_tests() {
+    let root = scratch("heading-group");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    let file = "tests/Groups.crucible.md";
+    std::fs::write(
+        root.join(file),
+        r#"# Groups
+
+```php
+it('top', fn () => expect(1)->toBe(1));
+```
+
+## Alpha
+
+```php
+it('a1', fn () => expect(1)->toBe(1));
+```
+
+## Beta
+
+```php
+it('b1', fn () => expect(1)->toBe(1));
+it('b2', fn () => expect(1)->toBe(1))->depends('it a1');
+```
+"#,
+    )
+    .unwrap();
+    let run = |name: &str, group: &str| {
+        let asked = Asked {
+            heading_group: Some(group),
+            ..Asked::default()
+        };
+        let out = asked_output(name, &root, &[], &[], &asked, file);
+        let frames = frames(&out);
+        let pick = |field: &str| -> Vec<(String, String)> {
+            frames
+                .iter()
+                .filter(|frame| frame.event == "test:finish")
+                .map(|frame| {
+                    let id = frame.payload["id"].as_str().unwrap();
+                    let value = frame.payload.get(field).and_then(|v| v.as_str());
+                    (
+                        id.rsplit("::").next().unwrap().to_owned(),
+                        value.unwrap_or_default().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        (pick("outcome"), left_out(&frames), pick("message"))
+    };
+    let (alpha, out, _) = run("hg-alpha", "alpha");
+    assert_eq!(alpha, vec![("it a1".to_owned(), "pass".to_owned())]);
+    assert_eq!(out, 0);
+    let (top, _, _) = run("hg-top", "prologue");
+    assert_eq!(top, vec![("it top".to_owned(), "pass".to_owned())]);
+    let (beta, _, messages) = run("hg-beta", "beta");
+    assert_eq!(beta[0], ("it b1".to_owned(), "pass".to_owned()));
+    assert_ne!(beta[1].1, "pass");
+    assert!(
+        messages
+            .iter()
+            .any(|(_, m)| m.contains("declared in another test file")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn a_snapshot_save_keeps_what_another_run_of_the_file_saved_meanwhile() {
+    let root = scratch("snapshot-merge");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    let snap = root.join("tests/__snapshots__/Merge.crucible.md.snap");
+    let path = snap.display().to_string().replace('\\', "/");
+    std::fs::write(
+        root.join("tests/Merge.crucible.md"),
+        format!(
+            "# Merge\n\n```php\nit('records beside another run', function (): void {{\n    $dir = dirname('{path}');\n    is_dir($dir) || mkdir($dir, 0o755, true);\n    file_put_contents('{path}', \"// Crucible Snapshot v1\\n\\nexports[\\\"other 1\\\"] = \\\"from another run\\\";\\n\");\n    expect('mine')->toMatchSnapshot('mine');\n}});\n```\n"
+        ),
+    )
+    .unwrap();
+    let run = outcomes(&root, "tests/Merge.crucible.md");
+    let saved = std::fs::read_to_string(&snap).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        run.get("it records beside another run").map(String::as_str),
+        Some("pass")
+    );
+    assert!(
+        saved.contains("exports[\"other 1\"] = \"from another run\";"),
+        "{saved}"
+    );
+    assert!(saved.contains("exports[\"mine 1\"] = \"mine\";"), "{saved}");
+}

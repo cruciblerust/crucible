@@ -19,8 +19,32 @@ Added:
   `[php.browser] backend = "cdp"`. Playwright remains the default; the native backend
   does not yet match all Playwright selectors and interactions.
 
+- Runs with `--filter`, `--exclude-filter` or a line now use the per-file result cache, keyed by
+  that selection, for PHP and JavaScript alike; a reused result keeps its "tests left out by the
+  filter" count.
+- The built-in JavaScript runner now honours `--exclude-filter` (it was ignored): the patterns reach
+  it in `CRUCIBLE_EXCLUDE_FILTER`, read like `--filter`, and are documented in `PROTOCOL.md`.
+- `--explain-cache` also covers JavaScript files.
+- PHP snapshot files are saved under a lock and merged with what another run of the same file saved
+  meanwhile, so concurrent runs no longer drop each other's new entries.
+- The native (`cdp`) browser reads `role=` selectors (with `name`, `checked`, `disabled`, `selected`,
+  `expanded`, `pressed`, `level`) and `>>` chains, plus `css=` and `xpath=`; `role=` and `>>` targets
+  pass through to Playwright unchanged.
+- `--explain-cache` reports on stderr, for each PHP file, whether its result was stored,
+  reused or left out and why, and why the cache is off for the whole run.
+- `Markdown::plan()` reads a document as an H2 group / H3 step plan with stable ids, and
+  `[php] documentPlan = false` is accepted and schema-checked. Execution is unchanged; the
+  runner can run one H2 group (`CRUCIBLE_HEADING_GROUP`) but nothing schedules groups yet.
+  See `H2-H3-PLAN.md`.
+- Opcache's file cache can be enabled through `[php] ini` (documented, measured to give no
+  gain on small projects).
+
 Fixed:
 
+- A PHP with Xdebug loaded no longer slows every run and writes its "could not connect to
+  debugging client" warning to stderr, which kept clean files out of the result cache so
+  unchanged tests re-ran. Runs that need no Xdebug start it with `XDEBUG_MODE=off`, unless
+  coverage, an `xdebug.*` ini or your own `XDEBUG_MODE` asks for it.
 - Browser tests no longer subscribe to an unsupported Playwright page-error event; uncaught
   exceptions and unhandled rejections continue to be reported.
 - Workspace Clippy and duplicate-code gates pass with the merged changes.

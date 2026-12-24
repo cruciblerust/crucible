@@ -153,6 +153,16 @@ const FILES: &[(&str, &str)] = crucible_rules::runner_files![
 /// Exit code of a runner that could not read or load its file.
 pub const NOT_LOADED: i32 = 2;
 
+/// Turns a loaded Xdebug off for a process that does not need it, unless the
+/// caller already chose a mode. Xdebug in its default mode slows every start
+/// and, with no debugger listening, writes a warning to stderr, which keeps a
+/// clean run out of the result cache.
+fn quiet_xdebug(command: &mut Command) {
+    if std::env::var_os("XDEBUG_MODE").is_none() {
+        command.env("XDEBUG_MODE", "off");
+    }
+}
+
 crucible_rules::runner_handle!("crucible-php", "runner.php", FILES);
 
 impl Runner {
@@ -171,6 +181,16 @@ impl Runner {
         let mut command = Command::new(php);
         for (name, value) in declared.ini.iter().chain(asked.ini) {
             command.arg("-d").arg(format!("{name}={value}"));
+        }
+        let wants_xdebug = asked.coverage.is_some()
+            || asked.observe.is_some()
+            || declared
+                .ini
+                .iter()
+                .chain(asked.ini)
+                .any(|(name, _)| name.starts_with("xdebug."));
+        if !wants_xdebug {
+            quiet_xdebug(&mut command);
         }
         command
             .arg(self.0.file("runner.php"))
@@ -208,6 +228,9 @@ impl Runner {
         if let Some(line) = asked.line {
             command.env("CRUCIBLE_LINE", line.to_string());
         }
+        if let Some(group) = asked.heading_group {
+            command.env("CRUCIBLE_HEADING_GROUP", group);
+        }
         command
     }
 }
@@ -218,6 +241,7 @@ impl Runner {
     /// (`runner/graph.php`). Used for result-cache fingerprints.
     pub fn graph(&self, php: &str, root: &Path, bootstrap: Option<&Path>) -> Command {
         let mut command = Command::new(php);
+        quiet_xdebug(&mut command);
         command
             .arg(self.0.file("graph.php"))
             .arg(root)
@@ -231,6 +255,7 @@ impl Runner {
     /// `{"selected": [...]}` (`runner/impact.php`).
     pub fn impact(&self, php: &str, root: &Path, bootstrap: Option<&Path>) -> Command {
         let mut command = Command::new(php);
+        quiet_xdebug(&mut command);
         command
             .arg(self.0.file("impact.php"))
             .arg(root)
@@ -288,6 +313,9 @@ pub struct Asked<'a> {
     pub list_only: bool,
     /// Run only the test declared at or above this Markdown line.
     pub line: Option<u64>,
+    /// Run only the tests under this H2 group of the document (`Markdown::plan`
+    /// ids), or `prologue` for those above the first H2.
+    pub heading_group: Option<&'a str>,
     /// PHP settings that load the coverage driver, after the declared ones.
     pub ini: &'a [(&'a str, &'a str)],
 }
@@ -481,6 +509,51 @@ pub fn inline(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mode(command: &Command) -> Option<String> {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == "XDEBUG_MODE")
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn xdebug_is_off_unless_the_run_wants_it() {
+        if std::env::var_os("XDEBUG_MODE").is_some() {
+            return;
+        }
+        let command = |asked: &Asked, ini: &[(&str, &str)]| {
+            let declared = Declarations {
+                ini,
+                ..Declarations::default()
+            };
+            let runner = Runner::install(
+                &std::env::temp_dir().join(format!("crucible-xdebug-{}", std::process::id())),
+            )
+            .unwrap();
+            runner.command(
+                "php",
+                Path::new("."),
+                None,
+                &declared,
+                asked,
+                "a.crucible.md",
+            )
+        };
+        assert_eq!(
+            Some("off".to_owned()),
+            mode(&command(&Asked::default(), &[]))
+        );
+        let coverage = Asked {
+            coverage: Some(Path::new("c")),
+            ..Asked::default()
+        };
+        assert_eq!(None, mode(&command(&coverage, &[])));
+        assert_eq!(
+            None,
+            mode(&command(&Asked::default(), &[("xdebug.mode", "debug")]))
+        );
+    }
 
     #[test]
     fn a_php_older_than_the_floor_is_refused_by_name() {

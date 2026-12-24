@@ -1,6 +1,19 @@
 # Plan: whole-document PHP execution
 
-Status: planned, not implemented.
+Status: step 1 (the planner) and the opt-out schema (step 5) are done;
+scheduling, fixtures and database work are not implemented.
+
+Done: `Markdown::plan()` returns the shared prologue and the H2 groups with
+their H3 steps, stable ids and fence line ranges. `[php] documentPlan = false`
+is accepted, schema-validated and read into `Declared`, but nothing consumes it
+yet because execution is unchanged. `CRUCIBLE_HEADING_GROUP` (`Asked.heading_group`)
+makes the runner run only one H2 group's tests (or `prologue`); the CLI does not
+set it yet.
+
+Blockers found before Rust can schedule groups as separate processes: locks,
+result cache, coverage artifacts and suite events are keyed by file, and
+`Snapshot::finish` rewrites the whole snapshot file, so concurrent groups of one
+document would lose each other's snapshots.
 
 ## Goal
 

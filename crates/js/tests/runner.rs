@@ -293,6 +293,51 @@ fn a_filter_leaves_out_what_it_does_not_name_and_counts_it() {
 }
 
 #[test]
+fn a_filter_is_text_in_any_case_a_star_or_a_delimited_pattern() {
+    for filter in [
+        "HOOKS > INNER",
+        "hooks*one",
+        "/hooks > inner > o.e$/",
+        "#^tests/.*::hooks#",
+    ] {
+        let output = run(
+            "filter-forms",
+            &fixture("fixture-node"),
+            "tests/outcomes.test.mjs",
+            Some(filter),
+        );
+        assert_outcomes(&output, &["pass"]);
+        assert_eq!(
+            frames(&output).last().unwrap().payload["left_out"],
+            12,
+            "{filter}"
+        );
+    }
+}
+
+#[test]
+fn an_excluded_pattern_leaves_out_what_it_names_and_counts_it() {
+    let runner = Runner::install(&scratch("exclude")).unwrap();
+    let mut command = runner.command(
+        "node",
+        &fixture("fixture-node"),
+        "tests/outcomes.test.mjs",
+        None,
+    );
+    command.env(
+        "CRUCIBLE_EXCLUDE_FILTER",
+        "::outcomes >\u{1f}/^tests.*::each/",
+    );
+    let output = command.output().unwrap();
+    let frames = frames(&output);
+    assert_eq!(
+        outcomes(&frames).into_keys().collect::<Vec<_>>(),
+        ["tests/outcomes.test.mjs::hooks > inner > one"]
+    );
+    assert_eq!(frames.last().unwrap().payload["left_out"], 12);
+}
+
+#[test]
 fn a_file_that_does_not_load_exits_2_with_no_events() {
     let output = run(
         "broken",

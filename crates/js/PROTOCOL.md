@@ -29,6 +29,10 @@ node <runner> --crucible-worker <rules.json> <root> <filter>
   `#x#`) is a regular expression; anything else is a case-insensitive part
   of a test's id, `*` any run of characters.
 
+`CRUCIBLE_EXCLUDE_FILTER` carries the run's `--exclude-filter` patterns, one
+unit-separator (U+001F) between them, read like `<filter>`; a test whose id
+matches one is left out and counted. It is absent without the option.
+
 The environment carries `CRUCIBLE_CONFIG_FILE`, the project's `crucible.toml`
 path (or empty for `--no-config`); the worker reads `[js]` from that TOML
 directly, with defaults for absent keys. It also carries `NODE_COMPILE_CACHE`, a

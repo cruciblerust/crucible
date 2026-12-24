@@ -79,7 +79,8 @@ try {
     $listOnly = getenv('CRUCIBLE_LIST_ONLY') === '1';
     $rawLine = (string) getenv('CRUCIBLE_LINE');
     $line = $rawLine === '' ? null : (int) $rawLine;
-    $run = new Crucible2\Runner\Runner($events, getcwd(), $filter === '' && $excludes === [] ? null : new Crucible2\Runner\Filter($filter === '' ? '*' : $filter, $excludes), $coverage, $selection, $listOnly, $line);
+    $headingGroup = (string) getenv('CRUCIBLE_HEADING_GROUP');
+    $run = new Crucible2\Runner\Runner($events, getcwd(), $filter === '' && $excludes === [] ? null : new Crucible2\Runner\Filter($filter === '' ? '*' : $filter, $excludes), $coverage, $selection, $listOnly, $line, $headingGroup === '' ? null : $headingGroup);
 } catch (Throwable $e) {
     fwrite(STDERR, 'crucible runner: ' . $e->getMessage() . "\n");
     exit(2);

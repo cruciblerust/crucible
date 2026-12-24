@@ -92,7 +92,7 @@ const USAGE: &str = "usage: cargo-crucible [--root DIR] [--php BIN] [--jobs N] [
                      [--tag TAG]... [--exclude-tag TAG]... [--ref KEY=VALUE]... \
                      [--exclude-ref KEY=VALUE]... [--group G]... [--exclude-group G]... \
                      [--list-tests | --list-test-ids | --list-test-files | --list-tests-json] \
-                     [--no-cache] [--lock-timeout SECONDS] [--capabilities] [PATH ...]";
+                     [--no-cache] [--explain-cache] [--lock-timeout SECONDS] [--capabilities] [PATH ...]";
 
 /// What crucible keeps between runs, under the root.
 const CACHE: &str = ".crucible.cache";
@@ -150,6 +150,8 @@ struct Options {
     list: Option<ListKind>,
     line: Option<u64>,
     no_cache: bool,
+    /// Say, on stderr, why each file's result was or was not cached.
+    explain_cache: bool,
     lock_timeout: Duration,
 }
 
@@ -1155,9 +1157,10 @@ fn run() -> Result<u8, String> {
     // output includes side effects (coverage, snapshots, observation, watch)
     // are never cached. Selection by tags/refs/groups and declared browsers
     // are: the selection is part of the key, and a browser run also hashes
-    // the project's frontend assets. Filters keep their own left-out counts,
-    // so they stay uncached.
-    let cache_enabled = !options.no_cache
+    // the project's frontend assets.
+    // A filter or a line narrows what runs, so it is part of an entry's key
+    // (the stored run keeps its left-out count).
+    let php_cache_enabled = !options.no_cache
         && !options.update_snapshots
         && options.shard.is_none()
         && !options.stop_on_failure
@@ -1166,12 +1169,38 @@ fn run() -> Result<u8, String> {
         && !options.coverage
         && !options.observe
         && !options.watch
-        && options.filter.is_none()
-        && options.exclude_filter.is_empty()
         && options.run_ids.is_empty()
         && options.test_files_file.is_none()
-        && options.line.is_none()
         && options.order.by.is_none();
+    let variation = format!(
+        "{}\0{}\0{}\0{}",
+        selection_json.as_deref().unwrap_or(""),
+        options.filter.as_deref().unwrap_or(""),
+        options.exclude_filter.join("\u{1f}"),
+        options.line.map_or(String::new(), |line| line.to_string()),
+    );
+    if options.explain_cache && !php_cache_enabled {
+        let mut why = Vec::new();
+        for (on, name) in [
+            (options.no_cache, "--no-cache"),
+            (options.update_snapshots, "--update-snapshots"),
+            (options.shard.is_some(), "--shard"),
+            (options.stop_on_failure, "--stop-on-failure"),
+            (options.repeat != 1, "--repeat"),
+            (options.retries != 0, "--retries"),
+            (options.coverage, "--coverage"),
+            (options.observe, "--observe-types"),
+            (options.watch, "--watch"),
+            (!options.run_ids.is_empty(), "test ids"),
+            (options.test_files_file.is_some(), "a test-files list"),
+            (options.order.by.is_some(), "--order-by"),
+        ] {
+            if on {
+                why.push(name);
+            }
+        }
+        eprintln!("crucible: cache: off for this run: {}", why.join(", "));
+    }
     let result_cache = Arc::new(result_cache::ResultCache::prepare(
         &options.root,
         &cache,
@@ -1182,8 +1211,8 @@ fn run() -> Result<u8, String> {
         &declared,
         &files,
         &php_version,
-        selection_json.as_deref().unwrap_or(""),
-        cache_enabled,
+        &variation,
+        php_cache_enabled,
     ));
     let memo_dir = cache.join("memo").join(format!(
         "{}-{}",
@@ -1248,7 +1277,7 @@ fn run() -> Result<u8, String> {
     // The JavaScript result cache reuses clean per-file outcomes. A single
     // side-wide lock keeps two concurrent runs from executing the same
     // JavaScript files; after waiting, this run reads what the first saved.
-    let js_cache_enabled = cache_enabled && !js_files.is_empty();
+    let js_cache_enabled = php_cache_enabled && !js_files.is_empty();
     let mut js_cache_lock = if js_cache_enabled {
         lock::acquire(&cache, "js-side", Some(options.lock_timeout))?
     } else {
@@ -1263,6 +1292,7 @@ fn run() -> Result<u8, String> {
             &js_contexts,
             &js_groups,
             &node_versions,
+            &variation,
             true,
         )))
     } else {
@@ -1371,6 +1401,7 @@ fn run() -> Result<u8, String> {
                         runner: js_runner,
                         root: &options.root,
                         filter: options.filter.as_deref(),
+                        exclude_filter: &options.exclude_filter,
                         script: group.script.as_deref(),
                         node: &group.node,
                         compile_cache: cache.join("node-compile"),
@@ -1383,6 +1414,7 @@ fn run() -> Result<u8, String> {
                         stop_on_failure: options.stop_on_failure,
                         shard: options.shard,
                         result_cache: js_cache.clone(),
+                        explain_cache: options.explain_cache,
                     };
                     js::start(&start, group.files.clone(), jobs)
                 })
@@ -1396,7 +1428,11 @@ fn run() -> Result<u8, String> {
     let cached_js_rx = {
         let (tx, rx) = mpsc::channel();
         for (file, tests) in cached_js {
-            emit_cached(&tx, &file, tests, options.lock_timeout);
+            if options.explain_cache {
+                eprintln!("crucible: cache: {file}: reused, its inputs are unchanged");
+            }
+            let left_out = js_cache.as_ref().map_or(0, |cache| cache.left_out(&file));
+            emit_cached(&tx, &file, tests, left_out, options.lock_timeout);
         }
         rx
     };
@@ -1838,6 +1874,7 @@ fn start(
         let exclude_filter = options.exclude_filter.clone();
         let line = options.line;
         let lock_timeout = options.lock_timeout;
+        let explain_cache = options.explain_cache;
         let cache_dir = cache_dir.clone();
         let result_cache = Arc::clone(&result_cache);
         let update_snapshots = options.update_snapshots;
@@ -1880,6 +1917,7 @@ fn start(
                 cache_dir: &cache_dir,
                 result_cache: &result_cache,
                 lock_timeout,
+                explain_cache,
             };
             loop {
                 let Some(file) = queue
@@ -1988,6 +2026,7 @@ struct Worker<'a> {
     cache_dir: &'a Path,
     result_cache: &'a result_cache::ResultCache,
     lock_timeout: Duration,
+    explain_cache: bool,
 }
 
 /// Runs one file and sends its events as they come, then how it ended.
@@ -2017,6 +2056,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         cache_dir,
         result_cache,
         lock_timeout,
+        explain_cache,
     } = worker;
     let mut _lock = None;
     match lock::acquire(cache_dir, &format!("file:{file}"), Some(*lock_timeout)) {
@@ -2046,7 +2086,16 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
     if let Some(fp) = fingerprint.as_deref()
         && let Some(tests) = result_cache.load_valid(&file, fp)
     {
-        emit_cached(tx, &file, tests, *lock_timeout);
+        if *explain_cache {
+            eprintln!("crucible: cache: {file}: reused, its inputs are unchanged");
+        }
+        emit_cached(
+            tx,
+            &file,
+            tests,
+            result_cache.left_out(&file),
+            *lock_timeout,
+        );
         return false;
     }
     let artifact = coverage.map(|dir| coverage::artifact(dir, &file));
@@ -2065,6 +2114,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         shard: *shard,
         list_only: false,
         line: *line,
+        heading_group: None,
         ini: driver,
     };
     let mut command = runner.command(php, root, *bootstrap, declarations, &asked, &file);
@@ -2106,6 +2156,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
 
     let stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
     let mut finished_for_cache: Vec<result_cache::CachedTest> = Vec::new();
+    let mut left_out = 0;
     for line in stdout.split(b'\n') {
         let Ok(line) = line else { break };
         let line = String::from_utf8_lossy(&line).into_owned();
@@ -2120,6 +2171,13 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
                 continue;
             }
             Ok(frame) => {
+                if frame.event == "suite:finish" {
+                    left_out = frame
+                        .payload
+                        .get("left_out")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                }
                 if frame.event == "test:finish"
                     && let (Some(id), Some(outcome)) = (
                         frame.payload.get("id").and_then(Value::as_str),
@@ -2158,6 +2216,18 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
 
     let code = child.wait().ok().and_then(|status| status.code());
     let stderr = stderr.join().unwrap_or_default();
+    if *explain_cache {
+        let reason = not_stored(
+            fingerprint.as_deref(),
+            code,
+            &stderr,
+            &finished_for_cache,
+            fingerprint
+                .as_deref()
+                .is_some_and(|fp| result_cache.unchanged(&file, fp)),
+        );
+        eprintln!("crucible: cache: {file}: {}", reason.unwrap_or("stored"));
+    }
     if let Some(fp) = fingerprint.as_deref()
         && code == Some(0)
         && stderr.trim().is_empty()
@@ -2168,10 +2238,40 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
             .all(|test| matches!(test.outcome.as_str(), "pass" | "skip"))
         && result_cache.unchanged(&file, fp)
     {
-        let _ = result_cache.save(&file, fp, finished_for_cache);
+        let _ = result_cache.save(&file, fp, finished_for_cache, left_out);
     }
     let _ = tx.send(Message::Ended { file, code, stderr });
     alone
+}
+
+/// Why a file's clean result was not stored, or None when it is.
+fn not_stored(
+    fingerprint: Option<&str>,
+    code: Option<i32>,
+    stderr: &str,
+    finished: &[result_cache::CachedTest],
+    unchanged: bool,
+) -> Option<&'static str> {
+    if fingerprint.is_none() {
+        Some(
+            "not cacheable (`crucible.cache: false`, an unreadable dependency, or no cache for this run)",
+        )
+    } else if code != Some(0) {
+        Some("not stored: the runner did not end with 0")
+    } else if !stderr.trim().is_empty() {
+        Some("not stored: the runner wrote to stderr")
+    } else if !finished.iter().any(|test| test.outcome == "pass") {
+        Some("not stored: no test passed")
+    } else if !finished
+        .iter()
+        .all(|test| matches!(test.outcome.as_str(), "pass" | "skip"))
+    {
+        Some("not stored: a test did not pass or skip")
+    } else if !unchanged {
+        Some("not stored: its inputs changed while it ran")
+    } else {
+        None
+    }
 }
 
 /// Emit the events of a file whose cached result was reused.
@@ -2179,6 +2279,7 @@ fn emit_cached(
     tx: &mpsc::Sender<Message>,
     file: &str,
     tests: Vec<result_cache::CachedTest>,
+    left_out: u64,
     _lock_timeout: Duration,
 ) {
     let frame = |event: &str, payload: Map<String, Value>| {
@@ -2222,7 +2323,7 @@ fn emit_cached(
                 .collect(),
         ),
     );
-    suite.insert("left_out".to_owned(), Value::from(0));
+    suite.insert("left_out".to_owned(), Value::from(left_out));
     let _ = tx.send(frame("suite:finish", suite));
     let _ = tx.send(Message::Ended {
         file: file.to_owned(),
@@ -2337,6 +2438,7 @@ fn list_tests(
             shard: None,
             list_only: true,
             line: options.line,
+            heading_group: None,
             ini: &[],
         };
         let declarations = Declarations {
@@ -2625,6 +2727,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         list: None,
         line: None,
         no_cache: false,
+        explain_cache: false,
         lock_timeout: Duration::from_secs(300),
     };
     while let Some(arg) = args.next() {
@@ -2763,6 +2866,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 options.exclude_refs.push(pair);
             }
             "--no-cache" => options.no_cache = true,
+            "--explain-cache" => options.explain_cache = true,
             "--lock-timeout" => {
                 let seconds: f64 = value("--lock-timeout")?
                     .parse()

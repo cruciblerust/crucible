@@ -11,7 +11,8 @@
 //!   project's own folders, which arch rules read), `ini` (PHP settings),
 //!   `environment` (files a change to selects every test), `coverage` (targets
 //!   by name with `path` and `min`), `impact` (test paths a change selects),
-//!   `browser` (`{requestHandler = "..."}`).
+//!   `browser` (`{requestHandler = "..."}`), `documentPlan` (`false` opts a
+//!   project out of heading-based document plans; default `true`).
 //! - `[js]`: the JavaScript side's runner (`built-in`, the default, or a name
 //!   declared under `[js.runners.<name>]` with `script` and optional `node`),
 //!   optional `node`, and its test options (`setupFiles`, `globals`,
@@ -60,6 +61,9 @@ pub struct Declared {
     pub browser: Option<String>,
     /// The browser transport: Playwright by default, or native CDP.
     pub browser_backend: BrowserBackend,
+    /// `php.documentPlan = false`: the project keeps the earlier whole-file
+    /// behavior instead of running a document by its H2 groups and H3 steps.
+    pub document_plan_opted_out: bool,
     /// The process plugins, by name (the lib's, `crucible_report::plugins`).
     pub plugins: BTreeMap<String, crucible_report::plugins::Plugin>,
     /// Explicit legacy discovery patterns (`[scan]`).
@@ -468,6 +472,14 @@ fn parse_php(declared: &mut Declared, value: &Value) -> Result<(), String> {
                         .insert(from.trim_end_matches('/').to_owned(), paths);
                 }
             }
+            "documentPlan" => {
+                let Value::Bool(on) = value else {
+                    return Err(
+                        "crucible.toml declares `php.documentPlan` as true or false".to_owned()
+                    );
+                };
+                declared.document_plan_opted_out = !*on;
+            }
             "browser" => {
                 let handler = match value {
                     Value::Object(fields)
@@ -493,7 +505,7 @@ fn parse_php(declared: &mut Declared, value: &Value) -> Result<(), String> {
             }
             unknown => {
                 return Err(format!(
-                    "crucible.toml declares `php.{unknown}`, which crucible does not know: it knows bootstrap, declare, source, ini, environment, coverage, impact, browser"
+                    "crucible.toml declares `php.{unknown}`, which crucible does not know: it knows bootstrap, declare, source, ini, environment, coverage, impact, browser, documentPlan"
                 ));
             }
         }
@@ -899,6 +911,22 @@ mod tests {
 
     fn declared(toml: &str) -> Result<Declared, String> {
         config(toml)
+    }
+
+    #[test]
+    fn document_plan_is_on_unless_opted_out() {
+        assert!(!declared("").unwrap().document_plan_opted_out);
+        assert!(
+            !declared("[php]\ndocumentPlan = true\n")
+                .unwrap()
+                .document_plan_opted_out
+        );
+        assert!(
+            declared("[php]\ndocumentPlan = false\n")
+                .unwrap()
+                .document_plan_opted_out
+        );
+        assert!(declared("[php]\ndocumentPlan = 'no'\n").is_err());
     }
 
     #[test]

@@ -16,6 +16,9 @@ final class Snapshot
     /** @var array<string, string> */
     private static array $entries = [];
 
+    /** @var array<string, true> The keys this run recorded or updated. */
+    private static array $written = [];
+
     /** @var array<string, int> */
     private static array $counters = [];
 
@@ -29,15 +32,12 @@ final class Snapshot
         $name = basename($file);
         self::$path = $dir . '/__snapshots__/' . $name . '.snap';
         self::$entries = [];
+        self::$written = [];
         self::$counters = [];
         self::$dirty = false;
         self::$test = '';
         if (is_file(self::$path)) {
-            foreach (explode("\n", (string) file_get_contents(self::$path)) as $line) {
-                if (preg_match('/^exports\[("(?:\\\\.|[^"\\\\])*")\] = ("(?:\\\\.|[^"\\\\])*");$/', $line, $m) === 1) {
-                    self::$entries[json_decode($m[1], true)] = json_decode($m[2], true);
-                }
-            }
+            self::$entries = self::parse((string) file_get_contents(self::$path));
         }
     }
 
@@ -46,21 +46,57 @@ final class Snapshot
         self::$test = $test;
     }
 
+    /**
+     * Writes what this run recorded into the file as it is now, under a lock on the file: a
+     * run of the same file in another process that saved since `begin` keeps its entries.
+     */
     public static function finish(): void
     {
         if (!self::$dirty || self::$path === null) {
             return;
         }
         $dir = dirname(self::$path);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0o755, true);
+        if (!is_dir($dir) && !mkdir($dir, 0o755, true) && !is_dir($dir)) {
+            return;
         }
-        $lines = ['// Crucible Snapshot v1', ''];
-        foreach (self::$entries as $key => $value) {
-            $lines[] = 'exports[' . json_encode($key) . '] = ' . json_encode($value) . ';';
+        $handle = fopen(self::$path, 'c+');
+        if ($handle === false) {
+            return;
         }
-        file_put_contents(self::$path, implode("\n", $lines) . "\n");
+        try {
+            flock($handle, LOCK_EX);
+            $current = self::parse((string) stream_get_contents($handle));
+            foreach (self::$written as $key => $_) {
+                $current[$key] = self::$entries[$key];
+            }
+            $lines = ['// Crucible Snapshot v1', ''];
+            foreach ($current as $key => $value) {
+                $lines[] = 'exports[' . json_encode($key) . '] = ' . json_encode($value) . ';';
+            }
+            ftruncate($handle, 0);
+            rewind($handle);
+            fwrite($handle, implode("\n", $lines) . "\n");
+            fflush($handle);
+            flock($handle, LOCK_UN);
+        } finally {
+            fclose($handle);
+        }
+        self::$entries = $current;
+        self::$written = [];
         self::$dirty = false;
+    }
+
+    /** @return array<string, string> */
+    private static function parse(string $text): array
+    {
+        $entries = [];
+        foreach (explode("\n", $text) as $line) {
+            if (preg_match('/^exports\[("(?:\\\\.|[^"\\\\])*")\] = ("(?:\\\\.|[^"\\\\])*");$/', $line, $m) === 1) {
+                $entries[json_decode($m[1], true)] = json_decode($m[2], true);
+            }
+        }
+
+        return $entries;
     }
 
     public static function match(mixed $value, ?string $name = null): void
@@ -71,6 +107,7 @@ final class Snapshot
         $update = getenv('CRUCIBLE_UPDATE_SNAPSHOTS') === '1';
         if ($update || !array_key_exists($key, self::$entries)) {
             self::$entries[$key] = $serialized;
+            self::$written[$key] = true;
             self::$dirty = true;
             return;
         }

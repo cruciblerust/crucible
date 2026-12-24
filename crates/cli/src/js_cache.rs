@@ -50,6 +50,7 @@ impl JsResultCache {
         contexts: &BTreeMap<String, serde_json::Value>,
         groups: &[RunnerGroup],
         node_versions: &BTreeMap<String, String>,
+        variation: &str,
         enabled: bool,
     ) -> Self {
         if !enabled {
@@ -104,7 +105,7 @@ impl JsResultCache {
                 .ok()
                 .flatten()
                 .unwrap_or_default();
-            let prefix = format!("{config}\0{context}");
+            let prefix = format!("{config}\0{context}\0{variation}");
             let mut deps: Vec<String> = reached.into_iter().collect();
             deps.extend(setup_deps.iter().cloned());
             deps.push(file.clone());
@@ -142,6 +143,26 @@ impl JsResultCache {
         result_cache::load_valid_in(&self.dir, file, &fingerprint)
     }
 
+    /// How many tests the filter left out of the stored run of `file`.
+    pub fn left_out(&self, file: &str) -> u64 {
+        result_cache::left_out_in(&self.dir, file)
+    }
+
+    /// Why a finished run of `file` was not stored, or None when it is.
+    pub fn why_not_stored(
+        &self,
+        file: &str,
+        code: Option<i32>,
+        stderr: &str,
+        tests: &[CachedTest],
+    ) -> Option<&'static str> {
+        let fingerprint = self.fingerprint(file);
+        let unchanged = fingerprint
+            .as_deref()
+            .is_some_and(|fingerprint| self.unchanged(file, fingerprint));
+        crate::not_stored(fingerprint.as_deref(), code, stderr, tests, unchanged)
+    }
+
     fn unchanged(&self, file: &str, fingerprint: &str) -> bool {
         let Some(plan) = self.files.get(file).and_then(Option::as_ref) else {
             return false;
@@ -153,7 +174,14 @@ impl JsResultCache {
 
     /// Store a clean run of `file`, as PHP's result cache does: exit 0, no
     /// stderr, at least one pass, and every outcome pass or skip.
-    pub fn save_clean(&self, file: &str, code: Option<i32>, stderr: &str, tests: Vec<CachedTest>) {
+    pub fn save_clean(
+        &self,
+        file: &str,
+        code: Option<i32>,
+        stderr: &str,
+        tests: Vec<CachedTest>,
+        left_out: u64,
+    ) {
         let Some(fingerprint) = self.fingerprint(file) else {
             return;
         };
@@ -168,7 +196,7 @@ impl JsResultCache {
         {
             return;
         }
-        let _ = result_cache::save_in(&self.dir, file, &fingerprint, tests);
+        let _ = result_cache::save_in(&self.dir, file, &fingerprint, tests, left_out);
     }
 
     /// Whether the cache plan knows `file` (so its events may be recorded).

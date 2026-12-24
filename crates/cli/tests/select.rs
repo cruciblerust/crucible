@@ -207,6 +207,8 @@ fn changed_asks_git_for_the_change_untracked_files_with_it() {
         "user.name=t",
         "-c",
         "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
         "commit",
         "--quiet",
         "-m",

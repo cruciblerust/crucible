@@ -1088,3 +1088,55 @@ fn update_snapshots_rewrites_inline_js_snapshots() {
     assert!(!text.contains("{ a: 2 }"), "{text}");
     assert!(text.contains("toMatchInlineSnapshot(\"{\\n"), "{text}");
 }
+
+#[test]
+fn a_filtered_js_run_is_cached_under_its_filter_and_keeps_its_left_out_count() {
+    let root = project("cached-filter", "{}", &[]);
+    let marker = root.join("marker").display().to_string().replace('\\', "/");
+    let test = format!(
+        "import {{ expect, it }} from 'vitest';\nimport {{ appendFileSync }} from 'node:fs';\n\
+         it('alpha', () => {{ appendFileSync('{marker}', 'a'); expect(1).toBe(1); }});\n\
+         it('beta', () => {{ appendFileSync('{marker}', 'b'); expect(1).toBe(1); }});\n"
+    );
+    std::fs::write(root.join("tests/two.test.mjs"), test).unwrap();
+    let run = |args: &[&str]| said(&crucible(&root, args));
+    let ran = || std::fs::read_to_string(root.join("marker")).unwrap();
+
+    says(
+        &run(&["--filter", "alpha"]),
+        &["1 pass", "1 tests left out by the filter"],
+    );
+    says(
+        &run(&["--filter", "alpha", "--explain-cache"]),
+        &["1 cached", "1 tests left out by the filter", "reused"],
+    );
+    assert_eq!("a", ran());
+    // Another filter is another entry; so is the whole file.
+    says(
+        &run(&["--exclude-filter", "alpha"]),
+        &["1 pass", "1 tests left out by the filter"],
+    );
+    assert_eq!("ab", ran());
+    says(&run(&["--exclude-filter", "alpha"]), &["1 cached"]);
+    says(&run(&[]), &["2 pass"]);
+    assert_eq!("abab", ran());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn explain_cache_says_why_a_js_file_was_not_stored() {
+    let root = project(
+        "explain",
+        "{}",
+        &[("tests/a.test.mjs", PASSING), ("tests/b.test.mjs", FAILING)],
+    );
+    let said = said(&crucible(&root, &["--explain-cache"]));
+    std::fs::remove_dir_all(&root).unwrap();
+    says(
+        &said,
+        &[
+            "cache: tests/a.test.mjs: stored",
+            "cache: tests/b.test.mjs: not stored: no test passed",
+        ],
+    );
+}

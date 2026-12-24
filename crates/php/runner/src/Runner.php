@@ -43,6 +43,7 @@ final class Runner
         private readonly ?array $selection = null,
         private readonly bool $listOnly = false,
         private readonly ?int $line = null,
+        private readonly ?string $headingGroup = null,
     ) {}
 
     /**
@@ -151,6 +152,12 @@ final class Runner
         $stopOnFailure = getenv('CRUCIBLE_STOP_ON_FAILURE') === '1';
         $stopAfterFailure = false;
         $steps   = $inline ? [] : Markdown::steps($markdown);
+        $unitOf  = $this->headingGroup === null || $inline ? null : Markdown::unitsByLine($markdown);
+        if ($unitOf !== null && !in_array($this->headingGroup, $unitOf, true)) {
+            fwrite(STDERR, "crucible runner: no heading group `{$this->headingGroup}` in {$file}\n");
+
+            return 2;
+        }
 
         // Each cell's case class, from its own uses() and the scopes above it.
         foreach ($groups as &$group) {
@@ -265,6 +272,10 @@ final class Runner
             foreach ($calls as $call) {
                 if ($stopAfterFailure) {
                     break;
+                }
+                // Another group's tests are that group's to run, so they are not counted here.
+                if ($unitOf !== null && $group['error'] === null && ($unitOf[$call->line ?? 0] ?? 'prologue') !== $this->headingGroup) {
+                    continue;
                 }
                 $selected = ($this->line === null || $call->line === $chosenLine)
                     && $this->selectionMatches($context, $call->groups);
@@ -401,6 +412,9 @@ final class Runner
                 }
                 if ($matches !== [] && $matches[0]['anchor'] !== $anchor) {
                     throw new LogicException("{$call->name} depends on `{$name}`, which is declared in another test file");
+                }
+                if ($this->headingGroup !== null && $matches !== []) {
+                    throw new LogicException("{$call->name} depends on `{$name}`, which is not in heading group `{$this->headingGroup}`: a dependency must sit in the same H2 group");
                 }
                 if ($this->filter !== null) {
                     return "it depends on `{$name}`, which the filter left out";

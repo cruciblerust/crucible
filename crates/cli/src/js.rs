@@ -355,6 +355,8 @@ pub struct Start<'a> {
     pub runner: &'a crucible_js::Runner,
     pub root: &'a Path,
     pub filter: Option<&'a str>,
+    /// `--exclude-filter` patterns, read like `filter`.
+    pub exclude_filter: &'a [String],
     /// The external worker script; none means Crucible's own runner.
     pub script: Option<&'a str>,
     /// The `node` binary that starts the pool.
@@ -379,6 +381,8 @@ pub struct Start<'a> {
     pub stop_on_failure: bool,
     /// The JavaScript result cache, when this run reuses clean results.
     pub result_cache: Option<std::sync::Arc<JsResultCache>>,
+    /// Say on stderr why each file's result was or was not stored.
+    pub explain_cache: bool,
 }
 
 /// Write the merged frontmatter context per JavaScript test file for the
@@ -416,6 +420,12 @@ impl Start<'_> {
             None => self.runner.worker(self.node(), self.root, self.filter),
         };
         command.env("NODE_COMPILE_CACHE", &self.compile_cache);
+        if !self.exclude_filter.is_empty() {
+            command.env(
+                "CRUCIBLE_EXCLUDE_FILTER",
+                self.exclude_filter.join("\u{1f}"),
+            );
+        }
         if let Some(dir) = &self.coverage {
             command.env("CRUCIBLE_JS_COVERAGE", dir);
         }
@@ -451,6 +461,8 @@ pub fn start(start: &Start<'_>, files: Vec<String>, jobs: usize) -> mpsc::Receiv
     let parts = Parts::of(start);
     thread::spawn(move || {
         let finished = std::sync::Mutex::new(BTreeMap::<String, Vec<CachedTest>>::new());
+        let left_out = std::sync::Mutex::new(BTreeMap::<String, u64>::new());
+        let explain = parts.explain_cache;
         let cache = parts.result_cache.clone();
         pool::run(
             || parts.command(),
@@ -459,6 +471,24 @@ pub fn start(start: &Start<'_>, files: Vec<String>, jobs: usize) -> mpsc::Receiv
             |said| {
                 let message = match said {
                     Said::Event(frame) => {
+                        if cache.is_some()
+                            && frame.event == "suite:finish"
+                            && let (Some(file), Some(count)) = (
+                                frame
+                                    .payload
+                                    .get("file")
+                                    .and_then(serde_json::Value::as_str),
+                                frame
+                                    .payload
+                                    .get("left_out")
+                                    .and_then(serde_json::Value::as_u64),
+                            )
+                        {
+                            left_out
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .insert(file.to_owned(), count);
+                        }
                         if let Some(cache) = cache.as_ref()
                             && frame.event == "test:finish"
                             && let (Some(id), Some(outcome)) = (
@@ -497,7 +527,19 @@ pub fn start(start: &Start<'_>, files: Vec<String>, jobs: usize) -> mpsc::Receiv
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .remove(&file)
                                 .unwrap_or_default();
-                            cache.save_clean(&file, code, &stderr, tests);
+                            let left = left_out
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .remove(&file)
+                                .unwrap_or(0);
+                            if explain && cache.knows(&file) {
+                                let reason = cache.why_not_stored(&file, code, &stderr, &tests);
+                                eprintln!(
+                                    "crucible: cache: {file}: {}",
+                                    reason.unwrap_or("stored")
+                                );
+                            }
+                            cache.save_clean(&file, code, &stderr, tests, left);
                         }
                         Message::Ended { file, code, stderr }
                     }
@@ -514,6 +556,7 @@ struct Parts {
     runner: crucible_js::Runner,
     root: PathBuf,
     filter: Option<String>,
+    exclude_filter: Vec<String>,
     script: Option<String>,
     node: String,
     compile_cache: PathBuf,
@@ -526,6 +569,7 @@ struct Parts {
     stop_on_failure: bool,
     shard: Option<(usize, usize)>,
     result_cache: Option<std::sync::Arc<JsResultCache>>,
+    explain_cache: bool,
 }
 
 impl Parts {
@@ -534,6 +578,7 @@ impl Parts {
             runner: start.runner.clone(),
             root: start.root.to_owned(),
             filter: start.filter.map(str::to_owned),
+            exclude_filter: start.exclude_filter.to_vec(),
             script: start.script.map(str::to_owned),
             node: start.node.to_owned(),
             compile_cache: start.compile_cache.clone(),
@@ -546,6 +591,7 @@ impl Parts {
             stop_on_failure: start.stop_on_failure,
             shard: start.shard,
             result_cache: start.result_cache.clone(),
+            explain_cache: start.explain_cache,
         }
     }
 
@@ -554,6 +600,7 @@ impl Parts {
             runner: &self.runner,
             root: &self.root,
             filter: self.filter.as_deref(),
+            exclude_filter: &self.exclude_filter,
             script: self.script.as_deref(),
             node: &self.node,
             compile_cache: self.compile_cache.clone(),
@@ -566,6 +613,7 @@ impl Parts {
             stop_on_failure: self.stop_on_failure,
             shard: self.shard,
             result_cache: None,
+            explain_cache: false,
         }
         .command()
     }

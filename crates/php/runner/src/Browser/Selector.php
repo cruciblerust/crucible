@@ -7,7 +7,8 @@ namespace Crucible2\Runner\Browser;
 /**
  * How a test names an element, read into a Playwright selector: `@name` is the element
  * whose `data-test` is that name; CSS, or the name of an HTML element, stays CSS; anything
- * else is the element showing that text. A form field named by a bare word is the element
+ * else is the element showing that text. A Playwright engine selector (`role=button[name="Save"]`,
+ * `text=`, `css=`, `xpath=`) and a chain (`form >> role=button`) pass through as written. A form field named by a bare word is the element
  * with that `name`, else that `id`, else that `data-test`.
  */
 final class Selector
@@ -27,6 +28,9 @@ final class Selector
     {
         if (preg_match('/^@([\w-]+)$/', $target, $name) === 1) {
             return '[data-test="' . $name[1] . '"]';
+        }
+        if (preg_match('/^(role|text|css|xpath|id|data-testid)=|\s>>\s/', $target) === 1) {
+            return $target;
         }
         if (in_array(strtolower($target), self::ELEMENTS, true) || preg_match('/^[.#\[]|[>~+:\[\]]/', $target) === 1) {
             return $target;
