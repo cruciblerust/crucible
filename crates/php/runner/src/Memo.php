@@ -41,7 +41,7 @@ final class Memo
         try {
             // Fast path: a finished value needs no lock.
             if (($cached = self::read($file)) !== null) {
-                return $cached;
+                return $cached['value'];
             }
             if (!flock($lock, LOCK_EX)) {
                 throw new RuntimeException("cannot lock the memo key for {$key}");
@@ -49,7 +49,7 @@ final class Memo
             try {
                 // Another worker may have written it while this one waited.
                 if (($cached = self::read($file)) !== null) {
-                    return $cached;
+                    return $cached['value'];
                 }
                 $value = $compute();
                 $tmp   = "{$file}." . getmypid() . '.' . bin2hex(random_bytes(4)) . '.tmp';
@@ -68,7 +68,8 @@ final class Memo
         }
     }
 
-    private static function read(string $file): mixed
+    /** @return ?array{value: mixed} */
+    private static function read(string $file): ?array
     {
         if (!is_file($file)) {
             return null;
@@ -82,6 +83,6 @@ final class Memo
             return null;
         }
 
-        return $value['value'];
+        return $value;
     }
 }

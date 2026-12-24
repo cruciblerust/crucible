@@ -9,6 +9,7 @@ fn memo_and_fixtures_compute_once_across_parallel_workers() {
     let root = common::root("memo", "shared", &["tests"]);
     let fixture_count = root.join("fixture-count");
     let memo_count = root.join("memo-count");
+    let null_count = root.join("null-count");
     let fixture_path = fixture_count.display().to_string();
     std::fs::write(
         root.join("tests/crucible.md"),
@@ -18,6 +19,7 @@ fn memo_and_fixtures_compute_once_across_parallel_workers() {
     )
     .unwrap();
     let memo_path = format!("'{}'", memo_count.display());
+    let null_path = format!("'{}'", null_count.display());
     for name in ["A", "B"] {
         std::fs::write(
             root.join(format!("tests/{name}.crucible.md")),
@@ -36,6 +38,11 @@ it('computes a memo once', function (): void {{
         return 42;
     }});
     expect($value)->toBe(42);
+    $empty = memo('empty', function () {{
+        file_put_contents({null_path}, 'x', FILE_APPEND);
+        return null;
+    }});
+    expect($empty)->toBe(null);
 }});
 ```
 "#
@@ -47,11 +54,13 @@ it('computes a memo once', function (): void {{
     let said = said(&output);
     let fixture_runs = std::fs::read_to_string(&fixture_count).unwrap_or_default();
     let memo_runs = std::fs::read_to_string(&memo_count).unwrap_or_default();
+    let null_runs = std::fs::read_to_string(&null_count).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&root);
     says(&said, &["4 tests in 2 files", "4 pass"]);
     assert_eq!(Some(0), output.status.code(), "{said}");
     assert_eq!("x", fixture_runs, "fixture command ran more than once");
     assert_eq!("x", memo_runs, "memo closure ran more than once");
+    assert_eq!("x", null_runs, "null memo closure ran more than once");
 }
 
 #[test]
