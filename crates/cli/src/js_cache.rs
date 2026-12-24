@@ -168,7 +168,7 @@ impl JsResultCache {
         {
             return;
         }
-        let _ = result_cache::save_in(&self.dir, file, &fingerprint, tests);
+        let _ = result_cache::save_in(&self.dir, file, &fingerprint, tests, 0);
     }
 
     /// Whether the cache plan knows `file` (so its events may be recorded).

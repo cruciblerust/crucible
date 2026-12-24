@@ -19,6 +19,9 @@ Added:
   `[php.browser] backend = "cdp"`. Playwright remains the default; the native backend
   does not yet match all Playwright selectors and interactions.
 
+- PHP runs with `--filter`, `--exclude-filter` or a line now use the per-file result cache,
+  keyed by that filter, and a reused result keeps its "tests left out by the filter" count. The
+  JavaScript cache is unchanged and stays off for such runs.
 - `--explain-cache` reports on stderr, for each PHP file, whether its result was stored,
   reused or left out and why, and why the cache is off for the whole run.
 - `Markdown::plan()` reads a document as an H2 group / H3 step plan with stable ids, and

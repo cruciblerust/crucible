@@ -1159,7 +1159,10 @@ fn run() -> Result<u8, String> {
     // are: the selection is part of the key, and a browser run also hashes
     // the project's frontend assets. Filters keep their own left-out counts,
     // so they stay uncached.
-    let cache_enabled = !options.no_cache
+    // A filter or a line narrows what runs, so it is part of a PHP entry's key
+    // (the stored run keeps its left-out count); the JavaScript cache does not
+    // key on it and stays off for such runs.
+    let php_cache_enabled = !options.no_cache
         && !options.update_snapshots
         && options.shard.is_none()
         && !options.stop_on_failure
@@ -1168,13 +1171,20 @@ fn run() -> Result<u8, String> {
         && !options.coverage
         && !options.observe
         && !options.watch
-        && options.filter.is_none()
-        && options.exclude_filter.is_empty()
         && options.run_ids.is_empty()
         && options.test_files_file.is_none()
-        && options.line.is_none()
         && options.order.by.is_none();
-    if options.explain_cache && !cache_enabled {
+    let narrowed =
+        options.filter.is_some() || !options.exclude_filter.is_empty() || options.line.is_some();
+    let cache_enabled = php_cache_enabled && !narrowed;
+    let variation = format!(
+        "{}\0{}\0{}\0{}",
+        selection_json.as_deref().unwrap_or(""),
+        options.filter.as_deref().unwrap_or(""),
+        options.exclude_filter.join("\u{1f}"),
+        options.line.map_or(String::new(), |line| line.to_string()),
+    );
+    if options.explain_cache && !php_cache_enabled {
         let mut why = Vec::new();
         for (on, name) in [
             (options.no_cache, "--no-cache"),
@@ -1186,11 +1196,8 @@ fn run() -> Result<u8, String> {
             (options.coverage, "--coverage"),
             (options.observe, "--observe-types"),
             (options.watch, "--watch"),
-            (options.filter.is_some(), "--filter"),
-            (!options.exclude_filter.is_empty(), "--exclude-filter"),
             (!options.run_ids.is_empty(), "test ids"),
             (options.test_files_file.is_some(), "a test-files list"),
-            (options.line.is_some(), "a line"),
             (options.order.by.is_some(), "--order-by"),
         ] {
             if on {
@@ -1209,8 +1216,8 @@ fn run() -> Result<u8, String> {
         &declared,
         &files,
         &php_version,
-        selection_json.as_deref().unwrap_or(""),
-        cache_enabled,
+        &variation,
+        php_cache_enabled,
     ));
     let memo_dir = cache.join("memo").join(format!(
         "{}-{}",
@@ -1423,7 +1430,7 @@ fn run() -> Result<u8, String> {
     let cached_js_rx = {
         let (tx, rx) = mpsc::channel();
         for (file, tests) in cached_js {
-            emit_cached(&tx, &file, tests, options.lock_timeout);
+            emit_cached(&tx, &file, tests, 0, options.lock_timeout);
         }
         rx
     };
@@ -2080,7 +2087,13 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
         if *explain_cache {
             eprintln!("crucible: cache: {file}: reused, its inputs are unchanged");
         }
-        emit_cached(tx, &file, tests, *lock_timeout);
+        emit_cached(
+            tx,
+            &file,
+            tests,
+            result_cache.left_out(&file),
+            *lock_timeout,
+        );
         return false;
     }
     let artifact = coverage.map(|dir| coverage::artifact(dir, &file));
@@ -2141,6 +2154,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
 
     let stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
     let mut finished_for_cache: Vec<result_cache::CachedTest> = Vec::new();
+    let mut left_out = 0;
     for line in stdout.split(b'\n') {
         let Ok(line) = line else { break };
         let line = String::from_utf8_lossy(&line).into_owned();
@@ -2155,6 +2169,13 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
                 continue;
             }
             Ok(frame) => {
+                if frame.event == "suite:finish" {
+                    left_out = frame
+                        .payload
+                        .get("left_out")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                }
                 if frame.event == "test:finish"
                     && let (Some(id), Some(outcome)) = (
                         frame.payload.get("id").and_then(Value::as_str),
@@ -2215,7 +2236,7 @@ fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>) -> bool {
             .all(|test| matches!(test.outcome.as_str(), "pass" | "skip"))
         && result_cache.unchanged(&file, fp)
     {
-        let _ = result_cache.save(&file, fp, finished_for_cache);
+        let _ = result_cache.save(&file, fp, finished_for_cache, left_out);
     }
     let _ = tx.send(Message::Ended { file, code, stderr });
     alone
@@ -2256,6 +2277,7 @@ fn emit_cached(
     tx: &mpsc::Sender<Message>,
     file: &str,
     tests: Vec<result_cache::CachedTest>,
+    left_out: u64,
     _lock_timeout: Duration,
 ) {
     let frame = |event: &str, payload: Map<String, Value>| {
@@ -2299,7 +2321,7 @@ fn emit_cached(
                 .collect(),
         ),
     );
-    suite.insert("left_out".to_owned(), Value::from(0));
+    suite.insert("left_out".to_owned(), Value::from(left_out));
     let _ = tx.send(frame("suite:finish", suite));
     let _ = tx.send(Message::Ended {
         file: file.to_owned(),

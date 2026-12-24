@@ -148,8 +148,14 @@ impl ResultCache {
         file: &str,
         fingerprint: &str,
         tests: Vec<CachedTest>,
+        left_out: u64,
     ) -> Result<(), String> {
-        save_in(&self.dir, file, fingerprint, tests)
+        save_in(&self.dir, file, fingerprint, tests, left_out)
+    }
+
+    /// The tests a filter left out of the stored run of `file`.
+    pub fn left_out(&self, file: &str) -> u64 {
+        left_out_in(&self.dir, file)
     }
 }
 
@@ -184,12 +190,22 @@ pub(crate) fn load_valid_in(dir: &Path, file: &str, fingerprint: &str) -> Option
     (has_pass && clean).then_some(tests)
 }
 
+/// How many tests the stored run of `file` left out by its filter.
+pub(crate) fn left_out_in(dir: &Path, file: &str) -> u64 {
+    fs::read_to_string(entry_path(dir, file))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|stored| stored["left_out"].as_u64())
+        .unwrap_or(0)
+}
+
 /// Store a clean result for `file` under `dir`, atomically.
 pub(crate) fn save_in(
     dir: &Path,
     file: &str,
     fingerprint: &str,
     tests: Vec<CachedTest>,
+    left_out: u64,
 ) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let tests: Vec<Value> = tests
@@ -206,6 +222,7 @@ pub(crate) fn save_in(
         "version": VERSION,
         "fingerprint": fingerprint,
         "tests": tests,
+        "left_out": left_out,
     });
     let text = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())? + "\n";
     cache::replace(&entry_path(dir, file), &text)

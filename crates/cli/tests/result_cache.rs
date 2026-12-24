@@ -137,7 +137,32 @@ fn explain_cache_says_why_a_file_is_stored_reused_or_left_out() {
         &second,
         &["Cached.crucible.md: reused, its inputs are unchanged"],
     );
-    let filtered = said_of(&["--jobs", "1", "--explain-cache", "--filter", "runs"]);
-    says(&filtered, &["cache: off for this run: --filter"]);
+    let off = said_of(&["--jobs", "1", "--explain-cache", "--coverage"]);
+    says(&off, &["cache: off for this run: --coverage"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_filtered_run_is_cached_under_its_own_filter_and_keeps_its_left_out_count() {
+    let root = common::root("result-cache", "filtered", &["tests"]);
+    let marker = root.join("marker");
+    let path = marker.display().to_string().replace('\\', "/");
+    std::fs::write(
+        root.join("tests/Two.crucible.md"),
+        format!(
+            "# Two\n\n```php\nit('alpha', function (): void {{ file_put_contents('{path}', 'x', FILE_APPEND); expect(1)->toBe(1); }});\nit('beta', function (): void {{ file_put_contents('{path}', 'y', FILE_APPEND); expect(1)->toBe(1); }});\n```\n"
+        ),
+    )
+    .unwrap();
+    let run = |filter: &str| said(&crucible(&root, &["--jobs", "1", "--filter", filter]));
+
+    says(&run("alpha"), &["1 pass", "1 tests left out by the filter"]);
+    let again = run("alpha");
+    says(&again, &["1 cached", "1 tests left out by the filter"]);
+    assert_eq!("x", std::fs::read_to_string(&marker).unwrap());
+    // Another filter is another entry, so it runs; the unfiltered run does too.
+    says(&run("beta"), &["1 pass"]);
+    assert_eq!("xy", std::fs::read_to_string(&marker).unwrap());
+    says(&said(&crucible(&root, &["--jobs", "1"])), &["2 pass"]);
     let _ = std::fs::remove_dir_all(&root);
 }

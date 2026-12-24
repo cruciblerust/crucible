@@ -990,7 +990,7 @@ version and PHP version.
 Cached tests are reported as `cached`, not `pass`; only files whose tests all passed or skipped
 (and at least one passed) are stored, and runs with filters, selection criteria, `path:line`,
 coverage, observe-types, snapshots update, ordering or a browser are never cached. Frontmatter
-`crucible.cache: false` opts a document out; `--no-cache` reads and writes nothing. A run that does not use the cache at all (coverage, `--filter`, retries and the like) and a file whose runner failed or wrote to stderr are not stored; `--explain-cache` says which, per file. The cache lives under
+`crucible.cache: false` opts a document out; `--no-cache` reads and writes nothing. A PHP run with `--filter`, `--exclude-filter` or a line is cached under that filter (another filter is another entry, and the stored run keeps its left-out count); the JavaScript cache stays off for such runs. A run that does not use the cache at all (coverage, retries, shards and the like) and a file whose runner failed or wrote to stderr are not stored; `--explain-cache` says which, per file. The cache lives under
 `.crucible.cache/file-results/`.
 
 Before a test file runs, its worker takes an advisory lock in `.crucible.cache/locks/`. A second
