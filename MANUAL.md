@@ -882,7 +882,7 @@ Shared keys and the side tables:
 | `[php] bootstrap` | the PHP file loaded before each test file; one not there refuses the run |
 | `[php] declare` | the foreign names the runner answers (`phpunit`, D-065) |
 | `[php] source` | the folders of code the project owns, which arch rules and `--observe-types` read |
-| `[php] ini` | the PHP settings each test file's `php` starts with; a TOML table of name = value |
+| `[php] ini` | the PHP settings each test file's `php` starts with; a TOML table of name = value; to reuse compiled code across the per-file processes, set `"opcache.enable_cli" = true` and `"opcache.file_cache" = ".temp/opcache"` (a folder of your own, not shared between PHP versions). It only pays off for large vendor trees; measure first, and leave `opcache.jit` off (it clashes with coverage drivers) |
 | `[php] environment` | files the application reads as its environment; a change to one runs everything |
 | `[php] coverage` | the targets `--coverage` judges, by name: `[php.coverage.Auth]` with `path = "app/Auth"` and `min = 100` |
 | `[php] documentPlan` | `true` (default) runs a document by its heading plan, `false` opts out; see the heading plan in H2-H3-PLAN.md |
