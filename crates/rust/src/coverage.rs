@@ -35,7 +35,7 @@ pub fn lcov_lines(lcov: &str) -> Option<Lines> {
     let count = hits.len() as u64;
     let covered = hits.values().filter(|ran| **ran).count() as u64;
 
-    (count > 0).then(|| Lines {
+    (count > 0).then_some(Lines {
         count,
         covered,
         percent: 100.0 * covered as f64 / count as f64,
