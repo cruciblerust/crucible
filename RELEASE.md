@@ -1,8 +1,18 @@
 # Crucible — Released
 
-## v1.5.0 — Unreleased
+## v1.6.0 — Unreleased
 
 These changes are on the repository's main branch, not yet in a crates.io release.
+
+Fixed:
+
+- PHP `memo()` reads back cached `null` values instead of treating them as a miss, so a memo
+  whose closure returns `null` runs once across parallel workers.
+
+## v1.5.0 — 2026-12-23
+
+`cargo-crucible` 1.5.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-ui`, `crucible-php`, `crucible-js` and `crucible-rust`, all 1.5.0.
 
 Added:
 
