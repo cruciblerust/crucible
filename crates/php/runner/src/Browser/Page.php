@@ -198,6 +198,183 @@ final class Page
         return $this;
     }
 
+    /**
+     * Runs the accessibility rules and returns `violations` and `incomplete` findings.
+     * Options: `rules` (only these rule ids), `exclude` (skip these rule ids).
+     *
+     * @param array{rules?: list<string>, exclude?: list<string>, includeIncomplete?: bool} $options
+     *
+     * @return array{violations: list<array<string, mixed>>, incomplete: list<array<string, mixed>>}
+     */
+    public function auditAccessibility(array $options = []): array
+    {
+        $result = $this->call('frame', 'auditAccessibility', ['options' => $options]);
+
+        return [
+            'violations' => is_array($result['violations'] ?? null) ? array_values($result['violations']) : [],
+            'incomplete' => is_array($result['incomplete'] ?? null) ? array_values($result['incomplete']) : [],
+        ];
+    }
+
+    /**
+     * Fails when the page has an accessibility violation. With `includeIncomplete`, findings
+     * that need a person to judge them also fail.
+     *
+     * @param array{rules?: list<string>, exclude?: list<string>, includeIncomplete?: bool} $options
+     */
+    public function assertAccessible(array $options = []): self
+    {
+        $report = $this->auditAccessibility($options);
+        $failures = $report['violations'];
+        if (($options['includeIncomplete'] ?? false) === true) {
+            $failures = [...$failures, ...$report['incomplete']];
+        }
+        if ($failures !== []) {
+            $lines = [];
+            foreach ($failures as $finding) {
+                $rule = (string) ($finding['id'] ?? 'rule');
+                $impact = (string) ($finding['impact'] ?? 'moderate');
+                $criteria = isset($finding['wcag']) && is_array($finding['wcag']) ? ' (' . implode(', ', array_map('strval', $finding['wcag'])) . ')' : '';
+                $selector = (string) ($finding['selector'] ?? '');
+                $message = (string) ($finding['message'] ?? '');
+                $html = (string) ($finding['html'] ?? '');
+                $lines[] = "  - [{$impact}] {$rule}{$criteria} at {$selector}: {$message}" . ($html !== '' ? "\n    {$html}" : '');
+            }
+            throw new AssertionFailed('Expected the page to have no accessibility violations, and it had ' . count($failures) . ":\n" . implode("\n", $lines));
+        }
+        Assertions::$count++;
+
+        return $this;
+    }
+
+    /** The accessible name Chrome's accessibility tree gives the first matching element. */
+    public function accessibleName(string $target): string
+    {
+        $result = $this->call('frame', 'accessibleName', ['selector' => Selector::element($target)]);
+
+        return is_string($result['name'] ?? null) ? $result['name'] : '';
+    }
+
+    public function assertAccessibleName(string $target, string $expected): self
+    {
+        $actual = $this->accessibleName($target);
+        if ($actual !== $expected) {
+            throw new AssertionFailed('Expected the accessible name of ' . $target . ' to be ' . json_encode($expected) . ', got ' . json_encode($actual) . '.');
+        }
+        Assertions::$count++;
+
+        return $this;
+    }
+
+    /** The accessibility tree as `{role, name, description, properties, children}` nodes. */
+    public function accessibilityTree(): array
+    {
+        $result = $this->call('page', 'accessibilityTree', []);
+
+        return is_array($result['tree'] ?? null) ? $result['tree'] : [];
+    }
+
+    /** A readable role-and-name snapshot of the accessibility tree, one node per line. */
+    public function ariaSnapshot(): string
+    {
+        $result = $this->call('page', 'ariaSnapshot', []);
+
+        return is_string($result['snapshot'] ?? null) ? $result['snapshot'] : '';
+    }
+
+    /**
+     * Emulates CSS media features, for example `['prefers-reduced-motion' => 'reduce']`
+     * or `['forced-colors' => 'active']`. Native CDP backend only.
+     *
+     * @param array<string, string> $features
+     */
+    public function emulateMedia(array $features): self
+    {
+        $list = [];
+        foreach ($features as $name => $value) {
+            $list[] = ['name' => (string) $name, 'value' => (string) $value];
+        }
+        $this->call('page', 'emulateMedia', ['features' => $list]);
+
+        return $this;
+    }
+
+    /** Fails when the page scrolls horizontally at its current viewport. */
+    public function assertNoHorizontalOverflow(): self
+    {
+        $overflow = $this->horizontalOverflow();
+        if ($overflow > 1) {
+            throw new AssertionFailed("Expected the page not to scroll horizontally, and it overflowed by {$overflow}px.");
+        }
+        Assertions::$count++;
+
+        return $this;
+    }
+
+    /** Fails when the page scrolls horizontally at a 320px-wide viewport (WCAG reflow). */
+    public function assertReflows(int $width = 320): self
+    {
+        $current = $this->script('[window.innerWidth, window.innerHeight]');
+        $restoreWidth = is_array($current) && is_numeric($current[0] ?? null) ? (int) $current[0] : 1280;
+        $restoreHeight = is_array($current) && is_numeric($current[1] ?? null) ? (int) $current[1] : 720;
+        $this->resize($width, max(1, $restoreHeight));
+        try {
+            $overflow = $this->horizontalOverflow();
+        } finally {
+            $this->resize(max(1, $restoreWidth), max(1, $restoreHeight));
+        }
+        if ($overflow > 1) {
+            throw new AssertionFailed("Expected the page to reflow at {$width}px without horizontal scrolling, and it overflowed by {$overflow}px.");
+        }
+        Assertions::$count++;
+
+        return $this;
+    }
+
+    /**
+     * The keyboard focus stops reached by pressing Tab, each with its selector, role, name,
+     * and whether focus visibly changed its computed style. Native CDP backend only.
+     *
+     * @return array{trail: list<array<string, mixed>>, focusable: int}
+     */
+    public function focusTrail(int $limit = 100): array
+    {
+        $result = $this->call('page', 'focusTrail', ['limit' => $limit]);
+
+        return [
+            'trail' => is_array($result['trail'] ?? null) ? array_values($result['trail']) : [],
+            'focusable' => is_numeric($result['focusable'] ?? null) ? (int) $result['focusable'] : 0,
+        ];
+    }
+
+    /** Fails when a keyboard focus stop has no visible focus indicator. Native CDP backend only. */
+    public function assertFocusVisible(int $limit = 100): self
+    {
+        $trail = $this->focusTrail($limit)['trail'];
+        $missing = array_values(array_filter($trail, static fn (mixed $step): bool => is_array($step) && ($step['visibleFocus'] ?? false) !== true));
+        if ($missing !== []) {
+            $stops = array_map(static function (array $step): string {
+                $selector = (string) ($step['selector'] ?? '');
+                $role = (string) ($step['role'] ?? '');
+                $name = (string) ($step['name'] ?? '');
+                $label = $name !== '' ? " ({$role} \"{$name}\")" : ($role !== '' ? " ({$role})" : '');
+
+                return $selector . $label;
+            }, $missing);
+            throw new AssertionFailed('Expected every keyboard focus stop to show a visible focus indicator, and these did not: ' . implode(', ', $stops));
+        }
+        Assertions::$count++;
+
+        return $this;
+    }
+
+    private function horizontalOverflow(): int
+    {
+        $value = $this->script('Math.max(0, Math.ceil(document.documentElement.scrollWidth - document.documentElement.clientWidth))');
+
+        return is_numeric($value) ? (int) $value : 0;
+    }
+
     /** The Inertia component named by the page's data-page attribute. */
     public function assertInertiaComponent(string $component): self
     {

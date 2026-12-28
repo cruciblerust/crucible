@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use crate::browser_a11y;
 use crate::browser_cdp;
 use crate::declared::BrowserBackend;
 /// How long the driver may take to answer one call.
@@ -424,8 +425,30 @@ impl Inner {
                 } else {
                     text("page")
                 };
+                let method = text("method");
                 let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
-                let result = driver.connection.call(&target, &text("method"), params)?;
+                if method == "emulateMedia" || method == "focusTrail" {
+                    return Err(format!(
+                        "{method} needs the native CDP browser backend (backend = \"cdp\")"
+                    ));
+                }
+                if let Some(expression) = browser_a11y::fallback_expression(&method, &params)? {
+                    let result = driver.connection.call(
+                        &target,
+                        "evaluateExpression",
+                        json!({
+                            "expression": expression,
+                            "isFunction": false,
+                            "arg": {"value": {"v": "undefined"}, "handles": []},
+                        }),
+                    )?;
+                    let value = result
+                        .get("value")
+                        .map(browser_a11y::decode_playwright_value)
+                        .unwrap_or(Value::Null);
+                    return Ok(json!({"result": value}));
+                }
+                let result = driver.connection.call(&target, &method, params)?;
                 Ok(json!({"result": result}))
             }
             "idle" => {

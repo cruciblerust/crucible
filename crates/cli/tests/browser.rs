@@ -37,6 +37,11 @@ final class Handler implements RequestHandler
             '/broken' => HttpResponse::html('<script>throw new Error("the page broke")</script>'),
             '/rejected' => HttpResponse::html('<script>Promise.reject(new Error("the promise broke"))</script>'),
             '/interact' => HttpResponse::html('<input name="name" onclick="window.clickedInput = true" onkeydown="window.lastKey = event.key + event.altKey"><select name="choice"><option value="a">Alpha</option><option value="b">Beta</option></select><button data-test="save" onclick="document.querySelector(\'#result\').textContent = document.querySelector(\'input\').value + document.querySelector(\'select\').value">Save</button><p id="result"></p>'),
+            '/selectors' => HttpResponse::html('<main id="selectors"><div data-test="toolbar"><button data-test="save" onclick="window.saved = (window.saved ?? 0) + 1">Save changes</button><span role="status">ready</span></div><div data-test="panel"><button aria-label="Close dialog" onclick="window.closed = true">x</button></div><label for="email">Email address</label><input id="email" name="email"><div role="heading" aria-level="2">Details</div><input type="checkbox" aria-label="Accept terms"><button disabled>Disabled action</button><div hidden><button>Hidden action</button></div><div data-x="a >> b"><span>trap</span></div></main>'),
+            '/a11y-good' => HttpResponse::html('<html lang="en"><head><title>Accessible</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><h1>Accessible page</h1><p>Plain text</p><label for="email">Email</label><input id="email" type="text"><button type="button">Save</button><div role="dialog" aria-label="Details"><p>Details</p></div><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Pixel" width="10" height="10"></main></body></html>'),
+            '/a11y-bad' => HttpResponse::html('<html lang="en"><head><title>Audit</title><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"></head><body><main><h1>Audit</h1><h3>Skipped</h3><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10"><button style="width:24px;height:24px"></button><input id="unlabeled" type="text"><div role="dialog">Unnamed dialog</div><div style="color:#cccccc;background:#ffffff">Low contrast</div><div role="bogus">Bad role</div><div aria-labelledby="missing">Missing reference</div><div id="duplicate">One</div><div id="duplicate">Two</div><a href="/here"><button type="button">Nested</button></a><div aria-hidden="true"><button type="button">Hidden focusable</button></div><div tabindex="2">Positive order</div></main></body></html>'),
+            '/a11y-focus-good' => HttpResponse::html('<html lang="en"><head><title>Focus</title></head><body><main><h1>Focus</h1><button type="button">Save</button></main></body></html>'),
+            '/a11y-focus-bad' => HttpResponse::html('<html lang="en"><head><title>Focus</title></head><body><main><h1>Focus</h1><button type="button" style="outline:none;box-shadow:none">No ring</button></main></body></html>'),
             '/fails' => throw new \RuntimeException('the handler failed'),
             default => HttpResponse::notFound(),
         };
@@ -104,6 +109,27 @@ fn project(test: &str, browser: bool) -> PathBuf {
     root
 }
 
+fn cdp_project(test: &str) -> PathBuf {
+    let root = project(test, true);
+    common::write_config(
+        &root,
+        &serde_json::json!({"php": {"bootstrap":"boot.php", "browser": {"requestHandler":"App\\Handler", "backend":"cdp"}}}),
+    );
+    root
+}
+
+fn run_cdp_document(test: &str, document: &str) -> (String, Option<i32>) {
+    let root = cdp_project(test);
+    std::fs::remove_file(root.join("tests/Pages.crucible.md")).unwrap();
+    std::fs::remove_file(root.join("tests/Other.crucible.md")).unwrap();
+    std::fs::write(root.join("tests/Browser.crucible.md"), document).unwrap();
+    let output = crucible(&root, &[]);
+    let text = said(&output);
+    let code = output.status.code();
+    std::fs::remove_dir_all(&root).unwrap();
+    (text, code)
+}
+
 #[test]
 fn a_visit_in_a_run_that_declares_no_browser_errors_and_says_how_to_declare_one() {
     let root = project("undeclared", false);
@@ -145,23 +171,15 @@ fn pages_load_from_the_test_s_own_process_and_their_assertions_hold() {
 #[test]
 #[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
 fn native_cdp_pages_have_the_same_oracle_outcomes() {
-    let root = project("cdp-oracle", true);
-    common::write_config(
-        &root,
-        &serde_json::json!({"php": {"bootstrap":"boot.php", "browser": {"requestHandler":"App\\Handler", "backend":"cdp"}}}),
-    );
-    assert_browser_oracle(root);
+    assert_browser_oracle(cdp_project("cdp-oracle"));
 }
 
 #[test]
 #[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
 fn native_cdp_interactions_run_in_a_php_document() {
-    let root = project("cdp-actions", true);
-    common::write_config(
-        &root,
-        &serde_json::json!({"php": {"bootstrap":"boot.php", "browser": {"requestHandler":"App\\Handler", "backend":"cdp"}}}),
-    );
-    std::fs::write(root.join("tests/Actions.crucible.md"), r##"# Actions
+    let (text, code) = run_cdp_document(
+        "cdp-actions",
+        r##"# Actions
 
 ```php
 use LucianoPereira\Crucible\Browser\Browsing;
@@ -180,11 +198,148 @@ it('uses browser actions', function (): void {
     expect($other->script('localStorage.getItem("probe")'))->toBe(null);
 });
 ```
-"##).unwrap();
-    let output = crucible(&root, &["--filter", "uses browser actions"]);
-    let text = said(&output);
-    std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(Some(0), output.status.code(), "{text}");
+"##,
+    );
+    assert_eq!(Some(0), code, "{text}");
+}
+
+#[test]
+#[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
+fn native_cdp_supports_selector_chains_and_roles() {
+    let (text, code) = run_cdp_document(
+        "cdp-selectors",
+        r##"# Selectors
+
+```php
+use LucianoPereira\Crucible\Browser\Browsing;
+
+it('supports chains and roles in the native browser', function (): void {
+    $page = Browsing::visit('/selectors')
+        ->assertPresent('role=button[name="Save changes"]')
+        ->assertPresent('role=button[name=/Save/]')
+        ->assertPresent('role=button[name*="Save"]')
+        ->assertPresent('role=checkbox[name="Accept terms"][checked=false]')
+        ->assertPresent('role=heading[level=2][name="Details"]')
+        ->assertPresent('role=textbox[name="Email address"]')
+        ->assertPresent('role=checkbox[name="Accept terms"]')
+        ->assertPresent('role=button[name="Disabled action"][disabled]')
+        ->assertPresent('role=button[name="Hidden action"][include-hidden]')
+        ->assertNotPresent('role=button[name="Hidden action"]')
+        ->assertPresent('@toolbar >> role=button[name="Save changes"]')
+        ->assertPresent('@toolbar >> @save')
+        ->assertPresent('@toolbar >> Save changes')
+        ->assertPresent('@save >> text=Save changes')
+        ->assertPresent('@panel >> role=button[name="Close dialog"]')
+        ->assertNotPresent('@toolbar >> role=button[name="Close dialog"]')
+        ->assertPresent('[data-x="a >> b"] >> span')
+        ->click('role=button[name="Save changes"]')
+        ->click('@toolbar >> Save changes')
+        ->fill('role=textbox[name="Email address"]', 'a@b.test')
+        ->waitFor('role=textbox[name="Email address"]');
+    expect($page->script('window.saved'))->toBe(2)
+        ->and($page->script('document.querySelector("#email").value'))->toBe('a@b.test');
+});
+```
+"##,
+    );
+    assert_eq!(Some(0), code, "{text}");
+}
+
+#[test]
+#[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
+fn native_cdp_accessibility_uses_chrome_ax_tree_and_audits_pages() {
+    let (text, code) = run_cdp_document(
+        "cdp-a11y",
+        r##"# Accessibility
+
+```php
+use LucianoPereira\Crucible\Browser\Browsing;
+
+it('reads roles and names from Chrome accessibility tree', function (): void {
+    $page = Browsing::visit('/selectors');
+    expect($page->ariaSnapshot())
+        ->toContain('- main')
+        ->toContain('- button "Save changes"')
+        ->toContain('- heading "Details" [level=2]');
+    $tree = $page->accessibilityTree();
+    expect($tree['role'] ?? null)->toBe('rootwebarea');
+    $page->assertAccessibleName('role=textbox[name="Email address"]', 'Email address');
+});
+
+it('passes an accessible page and checks reflow and media', function (): void {
+    $page = Browsing::visit('/a11y-good')
+        ->assertAccessible()
+        ->assertReflows(320)
+        ->assertNoHorizontalOverflow()
+        ->emulateMedia(['prefers-reduced-motion' => 'reduce']);
+    expect($page->script('matchMedia("(prefers-reduced-motion: reduce)").matches'))->toBe(true);
+    $trail = Browsing::visit('/a11y-focus-good')->focusTrail();
+    expect(count($trail['trail']))->toBe(1)
+        ->and($trail['trail'][0]['name'] ?? null)->toBe('Save')
+        ->and($trail['trail'][0]['visibleFocus'] ?? false)->toBe(true);
+    Browsing::visit('/a11y-focus-good')->assertFocusVisible();
+});
+
+it('reports accessibility violations', function (): void {
+    $report = Browsing::visit('/a11y-bad')->auditAccessibility();
+    $ids = array_column($report['violations'], 'id');
+    foreach (['image-alt', 'button-name', 'label', 'aria-valid-role', 'aria-valid-attr-value', 'heading-order', 'duplicate-id', 'nested-interactive', 'meta-viewport', 'color-contrast', 'aria-hidden-focus', 'positive-tabindex'] as $rule) {
+        expect(in_array($rule, $ids, true))->toBe(true);
+    }
+});
+```
+"##,
+    );
+    assert_eq!(Some(0), code, "{text}");
+}
+
+#[test]
+#[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
+fn native_cdp_assert_accessible_formats_violations() {
+    let (text, code) = run_cdp_document(
+        "cdp-a11y-fail",
+        r##"# Accessibility failures
+
+```php
+use LucianoPereira\Crucible\Browser\Browsing;
+
+it('fails with the rule report', function (): void {
+    Browsing::visit('/a11y-bad')->assertAccessible(['rules' => ['button-name']]);
+});
+```
+"##,
+    );
+    assert!(
+        text.contains("Expected the page to have no accessibility violations"),
+        "{text}"
+    );
+    assert!(text.contains("[critical] button-name"), "{text}");
+    assert!(text.contains("4.1.2"), "{text}");
+    assert_eq!(Some(1), code, "{text}");
+}
+
+#[test]
+#[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
+fn native_cdp_assert_focus_visible_reports_missing_indicator() {
+    let (text, code) = run_cdp_document(
+        "cdp-a11y-focus",
+        r##"# Accessibility focus
+
+```php
+use LucianoPereira\Crucible\Browser\Browsing;
+
+it('reports a missing focus indicator', function (): void {
+    Browsing::visit('/a11y-focus-bad')->assertFocusVisible();
+});
+```
+"##,
+    );
+    assert!(
+        text.contains("Expected every keyboard focus stop to show a visible focus indicator"),
+        "{text}"
+    );
+    assert!(text.contains("No ring"), "{text}");
+    assert_eq!(Some(1), code, "{text}");
 }
 
 fn assert_browser_oracle(root: PathBuf) {

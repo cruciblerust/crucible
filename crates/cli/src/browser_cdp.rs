@@ -15,6 +15,8 @@ use crate::browser::lock;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+pub(crate) const SELECTOR_JS: &str = include_str!("browser_selectors.js");
+
 #[derive(Default)]
 struct Events {
     requests: HashSet<String>,
@@ -170,7 +172,12 @@ impl Driver {
             .ok_or_else(|| format!("Chromium {method} returned no result"))
     }
 
-    fn page_call(&self, page: &Page, method: &str, params: Value) -> Result<Value, String> {
+    pub(crate) fn page_call(
+        &self,
+        page: &Page,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, String> {
         if let Some(failure) = &lock(&page.events).failure {
             return Err(failure.clone());
         }
@@ -270,7 +277,13 @@ impl Driver {
             events,
             listener,
         };
-        for domain in ["Page.enable", "Runtime.enable", "Network.enable"] {
+        for domain in [
+            "Page.enable",
+            "Runtime.enable",
+            "Network.enable",
+            "DOM.enable",
+            "Accessibility.enable",
+        ] {
             self.page_call(&page, domain, json!({}))?;
         }
         self.page_call(
@@ -367,10 +380,34 @@ impl Driver {
                 Ok(json!({"value": encode_value(&result)}))
             }
             "evalOnSelectorAll" => {
-                let selector = serde_json::to_string(field(params, "selector")?)
-                    .map_err(|error| error.to_string())?;
-                let value = self.evaluate(page, &format!("(() => {{ const s = {selector}; return s.startsWith('text=') ? [...document.querySelectorAll('body *')].some(e => e.textContent.includes(s.slice(5))) : document.querySelectorAll(s).length > 0; }})()"))?;
+                let selector_text = field(params, "selector")?;
+                self.prepare_selector(page, selector_text)?;
+                let selector =
+                    serde_json::to_string(selector_text).map_err(|error| error.to_string())?;
+                let value = self.evaluate(
+                    page,
+                    &format!(
+                        "(() => {{ {SELECTOR_JS} return __crucibleSelect({selector}).length > 0; }})()"
+                    ),
+                )?;
                 Ok(json!({"value":encode_value(&value)}))
+            }
+            "auditAccessibility" => crate::browser_a11y::audit(self, page, params),
+            "accessibleName" => crate::browser_a11y::accessible_name(self, page, params),
+            "accessibilityTree" => {
+                let result = crate::browser_a11y::snapshot(self, page)?;
+                Ok(json!({"tree": result["tree"]}))
+            }
+            "ariaSnapshot" => crate::browser_a11y::snapshot(self, page),
+            "focusTrail" => crate::browser_a11y::focus_trail(self, page, params),
+            "emulateMedia" => {
+                let features = params.get("features").cloned().unwrap_or_else(|| json!([]));
+                self.page_call(
+                    page,
+                    "Emulation.setEmulatedMedia",
+                    json!({"features": features}),
+                )?;
+                Ok(json!({}))
             }
             "screenshot" => {
                 let result =
@@ -393,11 +430,14 @@ impl Driver {
                 Ok(json!({}))
             }
             "waitForSelector" => {
-                self.position(page, field(params, "selector")?, false)?;
+                let selector = field(params, "selector")?;
+                self.prepare_selector(page, selector)?;
+                self.position(page, selector, false)?;
                 Ok(json!({}))
             }
             "click" | "hover" | "fill" | "type" | "press" | "selectOption" => {
                 let selector = field(params, "selector")?;
+                self.prepare_selector(page, selector)?;
                 let (x, y) = self.position(page, selector, matches!(method, "click" | "hover"))?;
                 match method {
                     "click" => self.click(page, x, y)?,
@@ -427,10 +467,16 @@ impl Driver {
                 Ok(json!({}))
             }
             "dragAndDrop" => {
-                let (x, y) = self.position(page, field(params, "source")?, true)?;
+                let source = field(params, "source")?;
+                let target = field(params, "target")?;
+                self.prepare_selector(page, source)?;
+                if target != source {
+                    self.prepare_selector(page, target)?;
+                }
+                let (x, y) = self.position(page, source, true)?;
                 self.mouse(page, "mouseMoved", x, y, "none", 0)?;
                 self.mouse(page, "mousePressed", x, y, "left", 1)?;
-                let (to_x, to_y) = match self.position(page, field(params, "target")?, true) {
+                let (to_x, to_y) = match self.position(page, target, true) {
                     Ok(position) => position,
                     Err(error) => {
                         return match self.mouse(page, "mouseReleased", x, y, "left", 0) {
@@ -451,6 +497,13 @@ impl Driver {
                 "native CDP browser does not yet support {other}; use backend = \"playwright\""
             )),
         }
+    }
+
+    fn prepare_selector(&self, page: &Page, selector: &str) -> Result<(), String> {
+        if selector.contains("role=") {
+            crate::browser_a11y::inject_ax(self, page)?;
+        }
+        Ok(())
     }
 
     fn synchronize(&self, page: &Page) -> Result<(), String> {
@@ -507,9 +560,9 @@ impl Driver {
         selector: &str,
         receives_events: bool,
     ) -> Result<(f64, f64), String> {
-        let selector = serde_json::to_string(selector).map_err(|error| error.to_string())?;
+        let encoded = serde_json::to_string(selector).map_err(|error| error.to_string())?;
         let expression = format!(
-            "(() => {{ const s = {selector}; const el = s.startsWith('text=') ? [...document.querySelectorAll('body *')].find(e => e.textContent.includes(s.slice(5)) && ![...e.children].some(c => c.textContent.includes(s.slice(5)))) : document.querySelector(s); if (!el || ({receives_events} && el.disabled)) return null; el.scrollIntoView({{block:'center', inline:'center'}}); const r = el.getBoundingClientRect(); const style = getComputedStyle(el); if (!r.width || !r.height || style.visibility === 'hidden') return null; const x = r.x + r.width / 2, y = r.y + r.height / 2; const hit = document.elementFromPoint(x,y); if ({receives_events} && (!hit || (hit !== el && !el.contains(hit)))) return null; return [x,y]; }})()"
+            "(() => {{ {SELECTOR_JS} const el = __crucibleSelect({encoded})[0]; if (!el || ({receives_events} && el.disabled)) return null; el.scrollIntoView({{block:'center', inline:'center'}}); const r = el.getBoundingClientRect(); const style = getComputedStyle(el); if (!r.width || !r.height || style.visibility === 'hidden') return null; const x = r.x + r.width / 2, y = r.y + r.height / 2; const hit = document.elementFromPoint(x,y); if ({receives_events} && (!hit || (hit !== el && !el.contains(hit)))) return null; return [x,y]; }})()"
         );
         let started = Instant::now();
         loop {
@@ -553,7 +606,7 @@ impl Driver {
     fn fill(&self, page: &Page, selector: &str, value: &str) -> Result<(), String> {
         let selector = serde_json::to_string(selector).map_err(|error| error.to_string())?;
         let value = serde_json::to_string(value).map_err(|error| error.to_string())?;
-        let result = self.evaluate(page, &format!("(() => {{ const el = document.querySelector({selector}); if (!el || el.disabled || el.readOnly || !('value' in el)) return false; el.focus(); const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set; if (!setter) return false; setter.call(el, {value}); el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"))?;
+        let result = self.evaluate(page, &format!("(() => {{ {SELECTOR_JS} const el = __crucibleSelect({selector})[0]; if (!el || el.disabled || el.readOnly || !('value' in el)) return false; el.focus(); const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set; if (!setter) return false; setter.call(el, {value}); el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"))?;
         if result == Value::Bool(true) {
             Ok(())
         } else {
@@ -563,7 +616,7 @@ impl Driver {
 
     fn focus(&self, page: &Page, selector: &str) -> Result<(), String> {
         let selector = serde_json::to_string(selector).map_err(|error| error.to_string())?;
-        let focused = self.evaluate(page, &format!("(() => {{ const el = document.querySelector({selector}); if (!el || el.disabled) return false; el.focus(); return document.activeElement === el; }})()"))?;
+        let focused = self.evaluate(page, &format!("(() => {{ {SELECTOR_JS} const el = __crucibleSelect({selector})[0]; if (!el || el.disabled) return false; el.focus(); return document.activeElement === el; }})()"))?;
         if focused == Value::Bool(true) {
             Ok(())
         } else {
@@ -578,7 +631,7 @@ impl Driver {
             .and_then(Value::as_str)
             .ok_or("no selected option")?;
         let option = serde_json::to_string(option).map_err(|error| error.to_string())?;
-        let selected = self.evaluate(page, &format!("(() => {{ const el = document.querySelector({selector}); if (!(el instanceof HTMLSelectElement) || el.disabled) return false; const option = [...el.options].find(o => o.value === {option} || o.label === {option}); if (!option) return false; el.value = option.value; el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"))?;
+        let selected = self.evaluate(page, &format!("(() => {{ {SELECTOR_JS} const el = __crucibleSelect({selector})[0]; if (!(el instanceof HTMLSelectElement) || el.disabled) return false; const option = [...el.options].find(o => o.value === {option} || o.label === {option}); if (!option) return false; el.value = option.value; el.dispatchEvent(new Event('input', {{bubbles:true}})); el.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }})()"))?;
         if selected == Value::Bool(true) {
             Ok(())
         } else {
@@ -669,7 +722,7 @@ fn encode_value(value: &Value) -> Value {
 }
 
 impl Driver {
-    fn evaluate(&self, page: &Page, expression: &str) -> Result<Value, String> {
+    pub(crate) fn evaluate(&self, page: &Page, expression: &str) -> Result<Value, String> {
         let result = self.page_call(
             page,
             "Runtime.evaluate",

@@ -2138,3 +2138,18 @@ replacements for agents:
   `js.runner` and `js.runners`. `migrate-config` writes the new shape (`[php]`, a named `vc-test`
   runner, `[scan] js`). Old keys fail with errors pointing at `BREAKING-CHANGES.md`.
 
+### D-102: native CDP accessibility reads Chrome's own tree
+
+The native CDP browser backend resolves `role=` selectors, accessible names, snapshots, and audits
+against Chromium's `Accessibility.getFullAXTree`. Each DOM node's AX role, name, description,
+state, and ignored flag are painted into a `WeakMap` keyed by the node, so role, name, and state
+matching agree with assistive technology instead of a DOM approximation. `Page` exposes the tree
+(`accessibilityTree()`), a role/name snapshot (`ariaSnapshot()`), accessible names, reflow and
+horizontal-overflow checks, media emulation (`emulateMedia()`), and a static
+`auditAccessibility()`/`assertAccessible()` suite whose 20 rules report WCAG criteria, selectors,
+and `incomplete` findings for contrast that needs manual review, such as backgrounds with images
+or gradients. `focusTrail()`/`assertFocusVisible()` press real Tab keys and compare computed
+focus styles. The audit, fallback snapshot, and accessible-name scripts also run through the
+Playwright backend's page evaluation; media emulation and real Tab focus traversal require
+`backend = "cdp"`.
+

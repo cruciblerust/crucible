@@ -46,6 +46,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod browser;
+mod browser_a11y;
 mod browser_cdp;
 mod cache;
 mod checks;

@@ -1,6 +1,6 @@
 # Crucible — Manual
 
-**Status:** `1.6.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
+**Status:** `1.7.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
 crates.io. This manual describes what the binary does today, and marks the next decisions
 separately. It is the document the website renders. Sections 3 to 8 are the Rust side, section 9
 the PHP and JavaScript sides, section 10 what every side shares.
@@ -904,9 +904,30 @@ from Rust instead of using the project's Playwright. Crucible looks for Chrome o
 Each visit gets an isolated browser context and uses the same PHP request handler. The browser
 is started headless and closed with the run.
 
-The CDP backend is experimental, not a Playwright-compatible replacement: selectors and
-interactions have not reached Playwright's actionability and keyboard coverage, and unsupported
-keys report an error. Use the default `backend = "playwright"` where those semantics matter.
+The CDP backend is experimental, not a Playwright-compatible replacement: interactions have not
+reached Playwright's actionability and keyboard coverage, and unsupported keys report an error.
+Its own selector engine reads CSS, `text=`, `role=` with ARIA roles and accessible names (for
+example `role=button[name="Save"]`, `role=checkbox[checked]`, `role=heading[level=2]`), and `>>`
+chains (`form >> role=button[name="Save"]`). Role and name matching reads Chromium's own
+accessibility tree, so selectors agree with what assistive technology sees. Use the default
+`backend = "playwright"` where the rest of Playwright's semantics matter.
+
+Accessibility checks are available on a `Page`: `auditAccessibility()` returns `violations` and
+`incomplete` findings, and `assertAccessible()` fails with the rule id, WCAG criterion, selector,
+message, and HTML for each violation. Options are `rules` (only these rule ids), `exclude`, and
+`includeIncomplete` (make `assertAccessible()` fail on items needing review too). The rules cover
+language and viewport, images, button and link names, field labels, ARIA roles and references,
+`aria-hidden` focus, duplicate ids, nested interactive controls, heading order, dialogs, frames,
+main landmarks, positive `tabindex`, and colour contrast (with background images reported as
+incomplete). `accessibilityTree()` wraps Chromium's AX tree and `ariaSnapshot()` renders it as a
+readable role/name tree; `accessibleName()` and `assertAccessibleName()` read the AX name.
+`assertReflows()` checks horizontal overflow at 320 px, `assertNoHorizontalOverflow()` checks the
+current viewport, and `emulateMedia(['prefers-reduced-motion' => 'reduce'])` sets media features.
+On native CDP, `focusTrail()` walks real Tab stops and `assertFocusVisible()` fails on a stop whose
+computed style shows no indicator. The audit and snapshot scripts also run through the Playwright
+backend for `auditAccessibility()` and `ariaSnapshot()`; `emulateMedia`, `focusTrail`, and
+`assertFocusVisible()` need `backend = "cdp"`.
+
 Chrome's sandbox stays enabled unless `CRUCIBLE_CHROME_NO_SANDBOX=1` is explicitly set; disabling
 it is unsafe for untrusted pages. Browser speed gains have not been established for Crucible.
 
@@ -1194,7 +1215,11 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
   `--coverage-openclover`, `--coverage-cobertura` and `--coverage-crap4j` write their XML from
   the same merged coverage lines/map.
 - **Browser helpers**: `Page` includes `waitForNetworkIdle()`, `assertInertiaComponent()`,
-  `assertInertiaProp()`, `wireClick()` and `assertWireSet()` beside its DOM interactions.
+  `assertInertiaProp()`, `wireClick()` and `assertWireSet()` beside its DOM interactions, plus the
+  accessibility helpers (`auditAccessibility()`, `assertAccessible()`, `accessibilityTree()`,
+  `ariaSnapshot()`, `accessibleName()`, `assertAccessibleName()`, `assertReflows()`,
+  `assertNoHorizontalOverflow()`, `emulateMedia()`, `focusTrail()` and `assertFocusVisible()`)
+  described under Experimental native browser.
 
 ### Checks, browser and JavaScript
 
@@ -1379,6 +1404,7 @@ The decisions live in `DESIGN.md`:
 - **D-099** — self-selected `types` fences, root `crucible.md` legacy-key warning, custom JS `include`, JS snapshot update.
 - **D-100** — JS workers read `[js]` directly from `crucible.toml`; include/exclude cover Markdown; JS snapshots use Vitest format.
 - **D-101** — namespaced side-owned TOML (`[php]`, `[js]`, `[rust]`), `[scan]` discovery, named JS runners and per-document `crucible.js_runner`, namespaced frontmatter (`crucible:`, `meta:`), JSON Schema validation served by CLI/MCP and published with the site; see BREAKING-CHANGES.md.
+- **D-102** — native CDP accessibility reads Chrome's accessibility tree for roles, names, snapshots, audits, reflow, media emulation and focus traversal.
 
 ## 12. Current limits and next decisions
 

@@ -1,5 +1,23 @@
 # Crucible — Released
 
+## v1.7.0 — 2026-12-28
+
+`cargo-crucible` 1.7.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-ui`, `crucible-php`, `crucible-js` and `crucible-rust`, all 1.7.0.
+
+Added:
+
+- PHP browser tests using the native CDP backend support Playwright-style selector chains with
+  `>>` and explicit selector engines including `role=`, matching roles, accessible names, and
+  states from Chromium's accessibility tree (D-102).
+- PHP browser pages expose accessibility checks built into the browser tier:
+  `auditAccessibility()`/`assertAccessible()`, `accessibilityTree()`, `ariaSnapshot()`,
+  `accessibleName()`/`assertAccessibleName()`, `assertReflows()`,
+  `assertNoHorizontalOverflow()`, `emulateMedia()`, and native-CDP `focusTrail()`/
+  `assertFocusVisible()`. The audit covers 20 rules and reports `incomplete` findings for manual
+  review, such as contrast over images or gradients. The audit, snapshot, tree, and
+  accessible-name helpers also run through the Playwright backend (D-102).
+
 ## v1.6.0 — 2026-12-27
 
 `cargo-crucible` 1.6.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
