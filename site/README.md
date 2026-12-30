@@ -1,12 +1,13 @@
 # Crucible — site
 
-The landing page (`index.html`) and the docs shell (`docs.html`) for
+The landing page (`index.html`), the docs shell (`docs.html`) and the changelog
+(`changelog.html`) for
 [cruciblerust.github.io/crucible](https://cruciblerust.github.io/crucible/).
 
-The docs shell reads the Markdown from this repository's raw `main` files —
-`README.md`, `MANUAL.md`, `HELP.md`, `DESIGN.md`, `RELEASE.md` — through
-`assets/docs.js` (`data-repo` / `data-source` on `docs.html`). There is no second
-copy of the documentation in the site.
+The docs shell and the changelog read the Markdown from this repository's raw
+`main` files — `README.md`, `MANUAL.md`, `HELP.md`, `DESIGN.md`, `RELEASE.md` —
+through `assets/docs.js` (`data-repo` / `data-source` on `docs.html`) and
+`assets/changelog.js`. There is no second copy of the documentation in the site.
 
 ## Local preview
 
