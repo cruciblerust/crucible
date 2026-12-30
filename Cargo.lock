@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-crucible"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "cdp-lite",
  "crucible-events",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-events"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "crucible-rules",
  "serde_json",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-js"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "crucible-events",
  "crucible-rules",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-php"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "crucible-events",
  "crucible-rules",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-report"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "crucible-events",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-rules"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -826,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-rust"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-ui"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "libc",

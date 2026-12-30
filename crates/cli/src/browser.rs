@@ -213,7 +213,7 @@ struct Driver {
 }
 
 impl Driver {
-    fn start(root: &Path) -> Result<Self, String> {
+    fn start(root: &Path, headed: bool, devtools: bool) -> Result<Self, String> {
         let binary = root.join("node_modules/.bin/playwright");
         if !binary.is_file() {
             return Err(format!(
@@ -252,7 +252,11 @@ impl Driver {
         let launched = connection.call(
             &chromium,
             "launch",
-            json!({"timeout": LAUNCH_MS, "headless": true}),
+            json!({
+                "timeout": LAUNCH_MS,
+                "headless": !headed,
+                "devtools": devtools,
+            }),
         )?;
         let browser = launched
             .pointer("/browser/guid")
@@ -281,22 +285,58 @@ pub struct Browsers {
     root: PathBuf,
     driver: Mutex<Option<Result<Arc<Driver>, String>>>,
     backend: BrowserBackend,
+    executable: Option<PathBuf>,
+    headed: bool,
+    devtools: bool,
+    endpoint: Option<String>,
     cdp: Mutex<Option<Result<Arc<browser_cdp::Driver>, String>>>,
 }
 
+fn env_flag(name: &str) -> bool {
+    std::env::var(name).ok().is_some_and(|value| {
+        matches!(
+            value.to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
 impl Browsers {
-    pub fn new(root: &Path, backend: BrowserBackend) -> Self {
+    pub fn new(
+        root: &Path,
+        backend: BrowserBackend,
+        executable: Option<&str>,
+        headed: bool,
+        devtools: bool,
+        endpoint: Option<&str>,
+    ) -> Self {
+        let executable = executable.map(|path| {
+            let path = Path::new(path);
+            if path.is_absolute() || path.components().count() == 1 {
+                path.to_owned()
+            } else {
+                root.join(path)
+            }
+        });
+        let devtools = devtools || env_flag("CRUCIBLE_BROWSER_DEVTOOLS");
+        let headed = headed || devtools || env_flag("CRUCIBLE_BROWSER_HEADED");
         Self {
             root: root.to_owned(),
             driver: Mutex::new(None),
             backend,
+            executable,
+            headed,
+            devtools,
+            endpoint: endpoint.map(str::to_owned),
             cdp: Mutex::new(None),
         }
     }
 
     fn driver(&self) -> Result<Arc<Driver>, String> {
         lock(&self.driver)
-            .get_or_insert_with(|| Driver::start(&self.root).map(Arc::new))
+            .get_or_insert_with(|| {
+                Driver::start(&self.root, self.headed, self.devtools).map(Arc::new)
+            })
             .clone()
     }
 
@@ -307,7 +347,15 @@ impl Browsers {
 
     fn cdp(&self) -> Result<Arc<browser_cdp::Driver>, String> {
         lock(&self.cdp)
-            .get_or_insert_with(|| browser_cdp::Driver::start().map(Arc::new))
+            .get_or_insert_with(|| {
+                browser_cdp::Driver::start(
+                    self.executable.as_deref(),
+                    self.headed,
+                    self.devtools,
+                    self.endpoint.as_deref(),
+                )
+                .map(Arc::new)
+            })
             .clone()
     }
 }
@@ -413,6 +461,17 @@ impl Inner {
                 .unwrap_or_default()
                 .to_owned()
         };
+        if text("op") == "pause" {
+            let milliseconds = payload
+                .get("milliseconds")
+                .and_then(Value::as_u64)
+                .ok_or("pause needs a non-negative integer number of milliseconds")?;
+            if milliseconds > 300_000 {
+                return Err("pause is capped at 300000 ms".to_owned());
+            }
+            thread::sleep(Duration::from_millis(milliseconds));
+            return Ok(json!({}));
+        }
         if self.browsers.backend == BrowserBackend::Cdp {
             return self.answer_cdp(payload);
         }
@@ -427,7 +486,7 @@ impl Inner {
                 };
                 let method = text("method");
                 let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
-                if method == "emulateMedia" || method == "focusTrail" {
+                if method == "emulateMedia" || method == "focusTrail" || method == "keyboardPress" {
                     return Err(format!(
                         "{method} needs the native CDP browser backend (backend = \"cdp\")"
                     ));
@@ -458,6 +517,14 @@ impl Inner {
                     .and_then(Value::as_f64)
                     .unwrap_or(5.0);
                 self.idle(&text("page"), quiet, timeout)
+            }
+            "wait" => {
+                let expression = text("expression");
+                let timeout = payload
+                    .get("timeout")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(5_000);
+                self.wait_for_script(&text("page"), &expression, timeout)
             }
             "errors" => {
                 let (driver, page) = self.page(&text("page"))?;
@@ -532,6 +599,18 @@ impl Inner {
                     .and_then(Value::as_f64)
                     .unwrap_or(5.0);
                 driver.idle(&page, quiet, timeout)?;
+                Ok(json!({}))
+            }
+            "wait" => {
+                let expression = payload
+                    .get("expression")
+                    .and_then(Value::as_str)
+                    .ok_or("wait needs an expression")?;
+                let timeout = payload
+                    .get("timeout")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(5_000);
+                driver.wait_for_script(&page, expression, timeout)?;
                 Ok(json!({}))
             }
             _ => Err(format!("crucible drives no browser call named {op:?}")),
@@ -614,6 +693,40 @@ impl Inner {
                 ));
             }
             thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Polls an expression on the page until it is truthy or the time runs out.
+    fn wait_for_script(&self, page: &str, expression: &str, timeout_ms: u64) -> Reply {
+        let (driver, page) = self.page(page)?;
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(timeout_ms);
+        let expression = format!("Boolean(({expression}))");
+        loop {
+            let result = driver.connection.call(
+                &page.frame,
+                "evaluateExpression",
+                json!({
+                    "expression": expression.clone(),
+                    "isFunction": false,
+                    "arg": {"value": {"v": "undefined"}, "handles": []},
+                }),
+            )?;
+            let value = result
+                .get("value")
+                .map(browser_a11y::decode_playwright_value)
+                .unwrap_or(Value::Null);
+            if value == Value::Bool(true) {
+                return Ok(json!({}));
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(format!(
+                    "condition did not hold within {:.1} s",
+                    timeout_ms as f64 / 1000.0
+                ));
+            }
+            thread::sleep((deadline - now).min(Duration::from_millis(25)));
         }
     }
 

@@ -1,5 +1,27 @@
 # Crucible — Released
 
+## v1.8.0 — 2026-12-30
+
+`cargo-crucible` 1.8.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-ui`, `crucible-php`, `crucible-js` and `crucible-rust`, all 1.8.0.
+
+Added:
+
+- The experimental native CDP browser backend supports a full keyboard grammar (letters, digits,
+  punctuation, named keys, function and numpad keys, and `Alt`/`Control`/`Meta`/`Shift` modifiers)
+  with real key events, contenteditable `fill()`, `Page::press()`, condition waits
+  (`waitForScript()`, `waitForLoadState()`, `waitForReady()`), selector wait states, navigation
+  `waitUntil` modes, and `pause()`/`waitForTimeout()` that keep serving page requests.
+- Native CDP performance and correctness: one isolated execution world per document, condition
+  variables instead of event polling, in-page selector waits, batched accessibility calls, and
+  accessibility metadata cached by DOM mutation version.
+- Native CDP selectors add `label=`, `placeholder=`, `alt=`, `title=`, `testid=`, `xpath=`,
+  `text-is=`, `text-matches=` and `has-text=`, and traverse open shadow roots.
+- `[php.browser]` accepts `executable` for a specific Chromium-based browser (Chrome, Chromium,
+  Edge, Brave, Vivaldi or Opera), `headed`/`devtools` for a visible preview window, and `endpoint`
+  for a remote CDP websocket; `CRUCIBLE_BROWSER_HEADED`, `CRUCIBLE_BROWSER_DEVTOOLS` and
+  `CRUCIBLE_CDP_ENDPOINT` override them (D-103).
+
 ## v1.7.0 — 2026-12-28
 
 `cargo-crucible` 1.7.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,

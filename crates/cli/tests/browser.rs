@@ -37,7 +37,10 @@ final class Handler implements RequestHandler
             '/broken' => HttpResponse::html('<script>throw new Error("the page broke")</script>'),
             '/rejected' => HttpResponse::html('<script>Promise.reject(new Error("the promise broke"))</script>'),
             '/interact' => HttpResponse::html('<input name="name" onclick="window.clickedInput = true" onkeydown="window.lastKey = event.key + event.altKey"><select name="choice"><option value="a">Alpha</option><option value="b">Beta</option></select><button data-test="save" onclick="document.querySelector(\'#result\').textContent = document.querySelector(\'input\').value + document.querySelector(\'select\').value">Save</button><p id="result"></p>'),
+            '/keyboard' => HttpResponse::html('<input id="key" name="key" onkeydown="window.events = window.events || []; window.events.push([event.key, event.code, event.altKey, event.ctrlKey, event.shiftKey, event.metaKey])"><div id="editable" contenteditable="true"></div>'),
+            '/delayed' => HttpResponse::html('<script>setTimeout(() => { const p = document.createElement("p"); p.id = "late"; p.textContent = "ready"; document.body.append(p); }, 120); setTimeout(() => fetch("/data").then((r) => r.text()).then((t) => { window.fetched = t; }), 150)</script>'),
             '/selectors' => HttpResponse::html('<main id="selectors"><div data-test="toolbar"><button data-test="save" onclick="window.saved = (window.saved ?? 0) + 1">Save changes</button><span role="status">ready</span></div><div data-test="panel"><button aria-label="Close dialog" onclick="window.closed = true">x</button></div><label for="email">Email address</label><input id="email" name="email"><div role="heading" aria-level="2">Details</div><input type="checkbox" aria-label="Accept terms"><button disabled>Disabled action</button><div hidden><button>Hidden action</button></div><div data-x="a >> b"><span>trap</span></div></main>'),
+            '/selectors-extra' => HttpResponse::html('<main id="extra"><label for="user">Username</label><input id="user" placeholder="Your name"><img alt="Crucible logo" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><button title="Close panel">X</button><button data-testid="save-button">Save</button><p id="copy">Hello <strong>world</strong></p><div id="host"></div><script>const host = document.querySelector(\'#host\'); const root = host.attachShadow({mode: "open"}); root.innerHTML = `<button data-test="shadow-button" onclick="window.shadowClicked = true">Inside shadow</button><span>shadow text</span>`;</script></main>'),
             '/a11y-good' => HttpResponse::html('<html lang="en"><head><title>Accessible</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><h1>Accessible page</h1><p>Plain text</p><label for="email">Email</label><input id="email" type="text"><button type="button">Save</button><div role="dialog" aria-label="Details"><p>Details</p></div><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Pixel" width="10" height="10"></main></body></html>'),
             '/a11y-bad' => HttpResponse::html('<html lang="en"><head><title>Audit</title><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"></head><body><main><h1>Audit</h1><h3>Skipped</h3><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10"><button style="width:24px;height:24px"></button><input id="unlabeled" type="text"><div role="dialog">Unnamed dialog</div><div style="color:#cccccc;background:#ffffff">Low contrast</div><div role="bogus">Bad role</div><div aria-labelledby="missing">Missing reference</div><div id="duplicate">One</div><div id="duplicate">Two</div><a href="/here"><button type="button">Nested</button></a><div aria-hidden="true"><button type="button">Hidden focusable</button></div><div tabindex="2">Positive order</div></main></body></html>'),
             '/a11y-focus-good' => HttpResponse::html('<html lang="en"><head><title>Focus</title></head><body><main><h1>Focus</h1><button type="button">Save</button></main></body></html>'),
@@ -147,7 +150,7 @@ fn a_browser_declared_as_anything_but_its_handler_refuses_the_run() {
     let root = project("refused", false);
     common::write_config(
         &root,
-        &serde_json::json!({"php": {"browser": {"requestHandler": "App\\Handler", "headed": true}}}),
+        &serde_json::json!({"php": {"browser": {"requestHandler": "App\\Handler", "recorded": true}}}),
     );
     let output = crucible(&root, &[]);
     std::fs::remove_dir_all(&root).unwrap();
@@ -238,6 +241,40 @@ it('supports chains and roles in the native browser', function (): void {
         ->waitFor('role=textbox[name="Email address"]');
     expect($page->script('window.saved'))->toBe(2)
         ->and($page->script('document.querySelector("#email").value'))->toBe('a@b.test');
+});
+```
+"##,
+    );
+    assert_eq!(Some(0), code, "{text}");
+}
+
+#[test]
+#[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
+fn native_cdp_supports_more_selector_engines_and_shadow_dom() {
+    let (text, code) = run_cdp_document(
+        "cdp-selectors-extra",
+        r##"# More selectors
+
+```php
+use LucianoPereira\Crucible\Browser\Browsing;
+
+it('supports label, placeholder, alt, title, testid, xpath, text and shadow selectors', function (): void {
+    $page = Browsing::visit('/selectors-extra')
+        ->assertPresent('label=Username')
+        ->assertPresent('label="Username"')
+        ->assertPresent('placeholder="Your name"')
+        ->assertPresent('alt=Crucible')
+        ->assertPresent('title=Close panel')
+        ->assertPresent('testid=save-button')
+        ->assertPresent('xpath=//button[@data-testid="save-button"]')
+        ->assertPresent('has-text=Hello')
+        ->assertPresent('text-is=Hello world')
+        ->assertPresent('text-matches=/^Hello\\s+world$/')
+        ->assertPresent('css=#host >> css=button')
+        ->assertPresent('css=#host >> text=Inside shadow')
+        ->assertPresent('css=#host >> role=button[name="Inside shadow"]')
+        ->click('testid=shadow-button');
+    expect($page->script('window.shadowClicked'))->toBe(true);
 });
 ```
 "##,
@@ -340,6 +377,67 @@ it('reports a missing focus indicator', function (): void {
     );
     assert!(text.contains("No ring"), "{text}");
     assert_eq!(Some(1), code, "{text}");
+}
+
+#[test]
+#[ignore = "needs Chrome or Chromium; set CRUCIBLE_CHROME if not on PATH"]
+fn native_cdp_keyboard_waits_and_readiness() {
+    let (text, code) = run_cdp_document(
+        "cdp-keyboard-waits",
+        r##"# Keyboard and waits
+
+```php
+use LucianoPereira\Crucible\Browser\Browsing;
+
+it('presses keys, chords and types with real key events', function (): void {
+    $page = Browsing::visit('/keyboard')->click('#key');
+    $page->press('KeyA')
+        ->press('Shift+KeyB')
+        ->press('Control+KeyC')
+        ->press('?')
+        ->press('ArrowLeft')
+        ->press('Home')
+        ->press('Delete')
+        ->press('Backspace')
+        ->press('F1')
+        ->press('Space')
+        ->press('Enter');
+    $events = $page->script('window.events.filter((e) => !["Shift", "Control", "Alt", "Meta"].includes(e[0]))');
+    expect($events[0])->toBe(['a', 'KeyA', false, false, false, false])
+        ->and($events[1])->toBe(['B', 'KeyB', false, false, true, false])
+        ->and($events[2])->toBe(['c', 'KeyC', false, true, false, false])
+        ->and($events[3])->toBe(['?', 'Slash', false, false, true, false])
+        ->and($events[4])->toBe(['ArrowLeft', 'ArrowLeft', false, false, false, false])
+        ->and($events[5])->toBe(['Home', 'Home', false, false, false, false])
+        ->and($events[6])->toBe(['Delete', 'Delete', false, false, false, false])
+        ->and($events[7])->toBe(['Backspace', 'Backspace', false, false, false, false])
+        ->and($events[8])->toBe(['F1', 'F1', false, false, false, false])
+        ->and($events[9])->toBe([' ', 'Space', false, false, false, false])
+        ->and($events[10])->toBe(['Enter', 'Enter', false, false, false, false]);
+    $page->fill('key', '')->typeSlowly('key', 'Hi!', 1);
+    expect($page->script('document.querySelector("#key").value'))->toBe('Hi!')
+        ->and($page->script('window.events.some((e) => e[0] === "H" && e[1] === "KeyH" && e[4] === true)'))->toBe(true);
+    $page->fill('#editable', 'contenteditable text');
+    expect($page->script('document.querySelector("#editable").textContent'))->toBe('contenteditable text');
+});
+
+it('waits for selectors, scripts, readiness and pauses', function (): void {
+    $page = Browsing::visit('/delayed')->waitFor('#late', 'visible', 2000);
+    expect($page->script('document.querySelector("#late").textContent'))->toBe('ready');
+    $page->waitForScript('document.querySelector("#late").textContent === "ready"', 2000)
+        ->waitForReady(3000)
+        ->waitFor('#absent', 'detached', 1000)
+        ->pause(25)
+        ->waitForTimeout(10);
+    expect($page->script('window.fetched'))->toBe('nothing');
+    $page->script('const b = document.createElement("button"); b.setAttribute("role", "button"); b.setAttribute("aria-label", "Later"); document.body.append(b);');
+    $page->assertPresent('role=button[name="Later"]');
+    Browsing::visit('/interact')->navigate('/delayed', 'domcontentloaded', 2000)->waitFor('#late', 'visible', 2000);
+});
+```
+"##,
+    );
+    assert_eq!(Some(0), code, "{text}");
 }
 
 fn assert_browser_oracle(root: PathBuf) {

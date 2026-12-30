@@ -65,53 +65,90 @@ fn ax_node(node: &Value) -> AxNode {
     }
 }
 
+const AX_VERSION_JS: &str = r#"(() => {
+  if (!globalThis.__crucibleAXObserver) {
+    globalThis.__crucibleAXVersion = 0;
+    const bump = () => { globalThis.__crucibleAXVersion = (globalThis.__crucibleAXVersion || 0) + 1; };
+    const observer = new MutationObserver(bump);
+    observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    globalThis.__crucibleAXObserver = observer;
+  }
+  const pending = globalThis.__crucibleAXObserver.takeRecords();
+  if (pending.length > 0) {
+    globalThis.__crucibleAXVersion = (globalThis.__crucibleAXVersion || 0) + 1;
+  }
+  return globalThis.__crucibleAXVersion || 0;
+})()"#;
+
 pub(crate) fn inject_ax(driver: &Driver, page: &Page) -> Result<(), String> {
+    let version = driver.evaluate(page, AX_VERSION_JS)?.as_u64().unwrap_or(0);
+    if page.ax_version() == Some(version) {
+        return Ok(());
+    }
     let result = driver.page_call(page, "Accessibility.getFullAXTree", json!({}))?;
     let nodes = result
         .get("nodes")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let mut entries = Vec::new();
     for node in nodes {
         let Some(backend) = node.get("backendDOMNodeId").and_then(Value::as_u64) else {
             continue;
         };
         let ax = ax_node(&node);
-        let metadata = json!({
-            "role": ax.role,
-            "name": ax.name,
-            "description": ax.description,
-            "ignored": ax.ignored,
-            "properties": ax.properties,
-        });
-        let resolved = match driver.page_call(
-            page,
-            "DOM.resolveNode",
-            json!({"backendNodeId": backend, "objectGroup": "crucible-ax"}),
-        ) {
-            Ok(resolved) => resolved,
-            Err(_) => continue,
+        if ax.role.is_empty()
+            || matches!(
+                ax.role.as_str(),
+                "statictext" | "inlinetextbox" | "linebreak" | "text"
+            )
+        {
+            continue;
+        }
+        entries.push((backend, ax));
+    }
+    let resolve_calls = entries
+        .iter()
+        .map(|(backend, _)| {
+            (
+                "DOM.resolveNode".to_owned(),
+                json!({"backendNodeId": backend, "objectGroup": "crucible-ax"}),
+            )
+        })
+        .collect();
+    let resolved = driver.call_many_on(page, resolve_calls);
+    let mut paint = Vec::new();
+    for ((_, ax), resolved) in entries.into_iter().zip(resolved) {
+        let Ok(resolved) = resolved else {
+            continue;
         };
         let Some(object_id) = resolved.pointer("/object/objectId").and_then(Value::as_str) else {
             continue;
         };
-        let _ = driver.page_call(
-            page,
-            "Runtime.callFunctionOn",
+        paint.push((
+            "Runtime.callFunctionOn".to_owned(),
             json!({
                 "objectId": object_id,
                 "functionDeclaration": "function(data) { const store = globalThis.__crucibleAX ||= new WeakMap(); if (this && (typeof this === 'object' || typeof this === 'function')) store.set(this, data); }",
-                "arguments": [{"value": metadata}],
+                "arguments": [{"value": json!({
+                    "role": ax.role,
+                    "name": ax.name,
+                    "description": ax.description,
+                    "ignored": ax.ignored,
+                    "properties": ax.properties,
+                })}],
                 "silent": true,
                 "returnByValue": true,
             }),
-        );
+        ));
     }
+    let _ = driver.call_many_on(page, paint);
     let _ = driver.page_call(
         page,
         "Runtime.releaseObjectGroup",
         json!({"objectGroup": "crucible-ax"}),
     );
+    page.set_ax_version(Some(version));
     Ok(())
 }
 

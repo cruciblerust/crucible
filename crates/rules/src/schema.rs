@@ -363,7 +363,7 @@ mod tests {
                 "environment": [".env"],
                 "coverage": {"App": {"path": "app", "min": 90}},
                 "impact": {"resources": ["tests/Browser"]},
-                "browser": {"requestHandler": "App\\Handler", "backend": "cdp"}
+                "browser": {"requestHandler": "App\\Handler", "backend": "cdp", "executable": "/usr/bin/chromium", "headed": false, "devtools": false, "endpoint": "ws://127.0.0.1:9222/devtools/browser/test"}
             },
             "js": {
                 "runner": "vc-test",

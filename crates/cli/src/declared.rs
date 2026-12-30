@@ -11,7 +11,8 @@
 //!   project's own folders, which arch rules read), `ini` (PHP settings),
 //!   `environment` (files a change to selects every test), `coverage` (targets
 //!   by name with `path` and `min`), `impact` (test paths a change selects),
-//!   `browser` (`{requestHandler = "..."}`).
+//!   `browser` (`{requestHandler = "...", backend = "playwright"|"cdp"}` plus
+//!   optional `executable`, `headed`, `devtools` and `endpoint`).
 //! - `[js]`: the JavaScript side's runner (`built-in`, the default, or a name
 //!   declared under `[js.runners.<name>]` with `script` and optional `node`),
 //!   optional `node`, and its test options (`setupFiles`, `globals`,
@@ -60,6 +61,14 @@ pub struct Declared {
     pub browser: Option<String>,
     /// The browser transport: Playwright by default, or native CDP.
     pub browser_backend: BrowserBackend,
+    /// A Chromium-based browser executable for the native CDP backend, over CRUCIBLE_CHROME's fallback.
+    pub browser_executable: Option<String>,
+    /// Run the browser with a visible window instead of headless.
+    pub browser_headed: bool,
+    /// Open browser developer tools for the page window (implies headed).
+    pub browser_devtools: bool,
+    /// A remote CDP websocket endpoint to drive instead of starting a browser.
+    pub browser_endpoint: Option<String>,
     /// The process plugins, by name (the lib's, `crucible_report::plugins`).
     pub plugins: BTreeMap<String, crucible_report::plugins::Plugin>,
     /// Explicit legacy discovery patterns (`[scan]`).
@@ -471,9 +480,17 @@ fn parse_php(declared: &mut Declared, value: &Value) -> Result<(), String> {
             "browser" => {
                 let handler = match value {
                     Value::Object(fields)
-                        if fields
-                            .keys()
-                            .all(|key| matches!(key.as_str(), "requestHandler" | "backend")) =>
+                        if fields.keys().all(|key| {
+                            matches!(
+                                key.as_str(),
+                                "requestHandler"
+                                    | "backend"
+                                    | "executable"
+                                    | "headed"
+                                    | "devtools"
+                                    | "endpoint"
+                            )
+                        }) =>
                     {
                         fields.get("requestHandler").and_then(Value::as_str)
                     }
@@ -489,6 +506,32 @@ fn parse_php(declared: &mut Declared, value: &Value) -> Result<(), String> {
                         Some("cdp") => BrowserBackend::Cdp,
                         _ => return Err("crucible.toml declares `php.browser.backend` as \"playwright\" or \"cdp\"".to_owned()),
                     };
+                }
+                if let Some(executable) = value.get("executable") {
+                    match executable.as_str() {
+                        Some(path) if !path.is_empty() => {
+                            declared.browser_executable = Some(path.to_owned());
+                        }
+                        _ => return Err("crucible.toml declares `php.browser.executable` as a non-empty path to a Chromium-based browser".to_owned()),
+                    }
+                }
+                if let Some(headed) = value.get("headed") {
+                    declared.browser_headed = headed
+                        .as_bool()
+                        .ok_or("crucible.toml declares `php.browser.headed` as true or false")?;
+                }
+                if let Some(devtools) = value.get("devtools") {
+                    declared.browser_devtools = devtools
+                        .as_bool()
+                        .ok_or("crucible.toml declares `php.browser.devtools` as true or false")?;
+                }
+                if let Some(endpoint) = value.get("endpoint") {
+                    match endpoint.as_str() {
+                        Some(url) if !url.is_empty() => {
+                            declared.browser_endpoint = Some(url.to_owned());
+                        }
+                        _ => return Err("crucible.toml declares `php.browser.endpoint` as a non-empty ws:// or wss:// URL".to_owned()),
+                    }
                 }
             }
             unknown => {
@@ -905,11 +948,24 @@ mod tests {
     fn browser_backend_defaults_to_playwright_and_accepts_cdp() {
         let default = declared("[php.browser]\nrequestHandler = 'Handler'\n").unwrap();
         assert_eq!(default.browser_backend, BrowserBackend::Playwright);
-        let cdp = declared("[php.browser]\nrequestHandler = 'Handler'\nbackend = 'cdp'\n").unwrap();
+        let cdp = declared(
+            "[php.browser]\nrequestHandler = 'Handler'\nbackend = 'cdp'\nexecutable = '/opt/chrome'\nheaded = true\ndevtools = true\nendpoint = 'ws://127.0.0.1:9222/devtools/browser/x'\n",
+        )
+        .unwrap();
         assert_eq!(cdp.browser_backend, BrowserBackend::Cdp);
+        assert_eq!(cdp.browser_executable.as_deref(), Some("/opt/chrome"));
+        assert!(cdp.browser_headed);
+        assert!(cdp.browser_devtools);
+        assert_eq!(
+            cdp.browser_endpoint.as_deref(),
+            Some("ws://127.0.0.1:9222/devtools/browser/x")
+        );
         assert!(
             declared("[php.browser]\nrequestHandler = 'Handler'\nbackend = 'unknown'\n").is_err()
         );
+        assert!(declared("[php.browser]\nrequestHandler = 'Handler'\nexecutable = ''\n").is_err());
+        assert!(declared("[php.browser]\nrequestHandler = 'Handler'\nheaded = 'yes'\n").is_err());
+        assert!(declared("[php.browser]\nrequestHandler = 'Handler'\nendpoint = ''\n").is_err());
     }
 
     #[test]

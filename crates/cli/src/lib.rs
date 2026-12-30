@@ -1214,6 +1214,10 @@ fn run() -> Result<u8, String> {
             Arc::new(browser::Browsers::new(
                 &options.root,
                 declared.browser_backend,
+                declared.browser_executable.as_deref(),
+                declared.browser_headed,
+                declared.browser_devtools,
+                declared.browser_endpoint.as_deref(),
             ))
         }),
         memo: memo_dir.clone(),

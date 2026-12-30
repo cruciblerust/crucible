@@ -19,6 +19,61 @@ const __crucibleSelect = (() => {
     .trim();
   const fold = (value) => normalize(value).toLowerCase();
 
+  function descendants(scope) {
+    const found = [];
+    const visit = (node) => {
+      for (const child of node.children || []) {
+        found.push(child);
+        if (child.shadowRoot) visit(child.shadowRoot);
+        visit(child);
+      }
+    };
+    if (scope.nodeType === 1 && scope.shadowRoot) visit(scope.shadowRoot);
+    visit(scope);
+    return found;
+  }
+
+  function withSelf(scope) {
+    return scope.nodeType === 1 ? [scope, ...descendants(scope)] : descendants(scope);
+  }
+
+  function queryCss(scope, selector) {
+    const found = [];
+    const visit = (root) => {
+      for (const element of root.querySelectorAll(selector)) found.push(element);
+      const scan = (node) => {
+        for (const child of node.children || []) {
+          if (child.shadowRoot) visit(child.shadowRoot);
+          scan(child);
+        }
+      };
+      scan(root);
+    };
+    if (scope.nodeType === 1 && scope.shadowRoot) visit(scope.shadowRoot);
+    visit(scope);
+    return [...new Set(found)];
+  }
+
+  function labelText(element) {
+    const parts = [];
+    if (element.labels) {
+      for (const label of element.labels) parts.push(textFromContents(label));
+    }
+    const ariaLabel = element.getAttribute('aria-label');
+    if (ariaLabel) parts.push(ariaLabel);
+    const labelledBy = element.getAttribute('aria-labelledby');
+    if (labelledBy) {
+      const root = element.getRootNode ? element.getRootNode() : document;
+      const lookup = (id) => root.getElementById ? root.getElementById(id) : document.getElementById(id);
+      for (const id of labelledBy.trim().split(/\s+/)) {
+        if (!id) continue;
+        const reference = lookup(id);
+        if (reference) parts.push(textFromContents(reference));
+      }
+    }
+    return normalize(parts.join(' '));
+  }
+
   function axInfo(element) {
     const store = globalThis.__crucibleAX;
     if (!store || typeof store.get !== 'function') return undefined;
@@ -89,9 +144,7 @@ const __crucibleSelect = (() => {
     return exact ? actual === value : actual.toLowerCase().includes(value);
   }
 
-  function queryText(scope, body) {
-    const { value, exact } = parseText(body);
-    const wanted = exact ? normalize(value) : fold(value);
+  function queryTextBy(scope, matches) {
     const found = [];
     const seen = new Set();
     const remove = (element) => {
@@ -99,9 +152,8 @@ const __crucibleSelect = (() => {
       const index = found.indexOf(element);
       if (index !== -1) found.splice(index, 1);
     };
-    const elements = scope.nodeType === 1 ? [scope, ...scope.querySelectorAll('*')] : [...scope.querySelectorAll('*')];
-    for (const element of elements) {
-      if (ignored.has(element.tagName) || !textMatches(element, wanted, exact)) continue;
+    for (const element of withSelf(scope)) {
+      if (ignored.has(element.tagName) || !matches(element)) continue;
       for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
         remove(ancestor);
         if (ancestor === scope) break;
@@ -110,6 +162,88 @@ const __crucibleSelect = (() => {
         seen.add(element);
         found.push(element);
       }
+    }
+    return found;
+  }
+
+  function queryText(scope, body) {
+    const { value, exact } = parseText(body);
+    const wanted = exact ? normalize(value) : fold(value);
+    return queryTextBy(scope, (element) => textMatches(element, wanted, exact));
+  }
+
+  function queryTextIs(scope, body) {
+    const { value } = parseText(body);
+    const wanted = normalize(value);
+    return queryTextBy(scope, (element) => normalize(element.textContent) === wanted);
+  }
+
+  function queryTextMatches(scope, body) {
+    const raw = body.trim();
+    let pattern;
+    try {
+      const slash = /^\/(.*)\/([dgimsuvy]*)$/.exec(raw);
+      pattern = slash ? new RegExp(slash[1], slash[2]) : new RegExp(raw, 'i');
+    } catch (error) {
+      throw new Error(`invalid selector: text-matches=${body}: ${error.message}`);
+    }
+    return queryTextBy(scope, (element) => {
+      pattern.lastIndex = 0;
+      return pattern.test(normalize(element.textContent));
+    });
+  }
+
+  function queryLabel(scope, body) {
+    const { value, exact } = parseText(body);
+    const wanted = exact ? normalize(value) : fold(value);
+    return descendants(scope).filter((element) => {
+      const actual = labelText(element);
+      if (!actual) return false;
+      return exact ? actual === wanted : actual.toLowerCase().includes(wanted);
+    });
+  }
+
+  function queryAttributeText(scope, attribute, body) {
+    const { value, exact } = parseText(body);
+    const wanted = exact ? normalize(value) : fold(value);
+    return descendants(scope).filter((element) => {
+      const raw = element.getAttribute(attribute);
+      if (raw === null) return false;
+      const actual = normalize(raw);
+      return exact ? actual === wanted : actual.toLowerCase().includes(wanted);
+    });
+  }
+
+  function queryTestId(scope, body) {
+    const { value } = parseText(body);
+    const wanted = normalize(value);
+    return descendants(scope).filter((element) =>
+      ['data-testid', 'data-test', 'data-test-id'].some(
+        (attribute) => normalize(element.getAttribute(attribute) || '') === wanted,
+      ),
+    );
+  }
+
+  function queryXpath(scope, body) {
+    const expression = body.trim();
+    if (!expression) throw new Error('xpath= needs an expression');
+    const document = scope.ownerDocument || (scope.nodeType === 9 ? scope : globalThis.document);
+    let snapshot;
+    try {
+      snapshot = document.evaluate(
+        expression,
+        scope,
+        null,
+        XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+        null,
+      );
+    } catch (error) {
+      throw new Error(`invalid selector: xpath=${body}: ${error.message}`);
+    }
+    const found = [];
+    for (let index = 0; index < snapshot.snapshotLength; index++) {
+      const node = snapshot.snapshotItem(index);
+      if (node && node.nodeType === 1) found.push(node);
     }
     return found;
   }
@@ -457,7 +591,7 @@ const __crucibleSelect = (() => {
       }
     }
     const result = [];
-    for (const element of scope.querySelectorAll('*')) {
+    for (const element of descendants(scope)) {
       if (roleOf(element) !== parsed.role) continue;
       if (!options.includeHidden && hiddenForAria(element)) continue;
       let matched = true;
@@ -476,13 +610,22 @@ const __crucibleSelect = (() => {
   }
 
   function byAttribute(scope, attribute, value) {
-    return [...scope.querySelectorAll('*')].filter((element) => element.getAttribute(attribute) === value);
+    return descendants(scope).filter((element) => element.getAttribute(attribute) === value);
   }
 
   function queryPart(part, scope) {
-    if (part.name === 'css') return [...scope.querySelectorAll(part.body)];
+    if (part.name === 'css') return queryCss(scope, part.body);
     if (part.name === 'text') return queryText(scope, part.body);
+    if (part.name === 'text-is') return queryTextIs(scope, part.body);
+    if (part.name === 'text-matches') return queryTextMatches(scope, part.body);
+    if (part.name === 'has-text') return queryText(scope, part.body);
     if (part.name === 'role') return queryRole(scope, part.body);
+    if (part.name === 'label') return queryLabel(scope, part.body);
+    if (part.name === 'placeholder') return queryAttributeText(scope, 'placeholder', part.body);
+    if (part.name === 'alt') return queryAttributeText(scope, 'alt', part.body);
+    if (part.name === 'title') return queryAttributeText(scope, 'title', part.body);
+    if (part.name === 'testid' || part.name === 'test-id') return queryTestId(scope, part.body);
+    if (part.name === 'xpath') return queryXpath(scope, part.body);
     if (part.name === 'id') return byAttribute(scope, 'id', part.body.trim());
     if (part.name === 'data-test' || part.name === 'data-testid' || part.name === 'data-test-id') {
       return byAttribute(scope, part.name, part.body.trim());
@@ -519,6 +662,7 @@ const __crucibleSelect = (() => {
     hiddenForAria,
     textFromContents,
     labelsText,
+    labelText,
     accessibleName,
     stateOf,
     parseRole,

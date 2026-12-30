@@ -25,9 +25,15 @@ final class Page
 
     public function __construct(public readonly string $guid) {}
 
-    public function navigate(string $url): self
+    public function navigate(string $url, string $waitUntil = 'load', int $timeoutMs = self::TIMEOUT): self
     {
-        $this->frame('goto', ['url' => $url, 'waitUntil' => 'load']);
+        if (!str_contains($url, '://')) {
+            $resolved = $this->script('new URL(' . json_encode($url) . ', location.href).href');
+            if (is_string($resolved) && $resolved !== '') {
+                $url = $resolved;
+            }
+        }
+        $this->frame('goto', ['url' => $url, 'waitUntil' => $waitUntil, 'timeout' => $timeoutMs]);
 
         return $this;
     }
@@ -47,6 +53,28 @@ final class Page
         }
 
         return $this;
+    }
+
+    /** Presses a key or chord on whatever has focus: "Enter", "Escape", "Shift+Tab", "Control+KeyA". Native CDP only. */
+    public function press(string $key): self
+    {
+        $this->call('page', 'keyboardPress', ['key' => $key]);
+
+        return $this;
+    }
+
+    /** Sleeps while the page keeps being served; prefer a condition wait when one fits. */
+    public function pause(int $milliseconds): self
+    {
+        Binary::browser('pause', ['page' => $this->guid, 'milliseconds' => $milliseconds]);
+
+        return $this;
+    }
+
+    /** Alias of pause(), for tests written against Playwright's name. */
+    public function waitForTimeout(int $milliseconds): self
+    {
+        return $this->pause($milliseconds);
     }
 
     /** Sets the field's value, what it held first gone. */
@@ -143,11 +171,42 @@ final class Page
         return $this;
     }
 
-    public function waitFor(string $target): self
+    /**
+     * Waits for the target to reach a state: `attached`, `detached`, `visible` (default), or `hidden`.
+     */
+    public function waitFor(string $target, string $state = 'visible', int $timeoutMs = self::TIMEOUT): self
     {
-        $this->frame('waitForSelector', ['selector' => Selector::element($target)]);
+        $this->frame('waitForSelector', ['selector' => Selector::element($target), 'state' => $state, 'timeout' => $timeoutMs]);
 
         return $this;
+    }
+
+    /** Waits until a JavaScript expression in the page is truthy, or fails after `$timeoutMs`. */
+    public function waitForScript(string $expression, int $timeoutMs = self::TIMEOUT): self
+    {
+        Binary::browser('wait', ['page' => $this->guid, 'expression' => $expression, 'timeout' => $timeoutMs]);
+
+        return $this;
+    }
+
+    /** Waits for `load`, `domcontentloaded`, or `networkidle` on the current page. */
+    public function waitForLoadState(string $state = 'load', int $timeoutMs = self::TIMEOUT): self
+    {
+        return match (strtolower($state)) {
+            'load' => $this->waitForScript('document.readyState === "complete"', $timeoutMs),
+            'domcontentloaded' => $this->waitForScript('document.readyState !== "loading"', $timeoutMs),
+            'networkidle' => $this->waitForNetworkIdle(0.5, $timeoutMs / 1000),
+            default => throw new ProtocolError("waitForLoadState state must be load, domcontentloaded or networkidle, got {$state}"),
+        };
+    }
+
+    /** Waits until the document, fonts and network are settled, with the same request serving as other waits. */
+    public function waitForReady(int $timeoutMs = self::TIMEOUT): self
+    {
+        $this->waitForLoadState('load', $timeoutMs);
+        $this->waitForScript('!document.fonts || document.fonts.status === "loaded"', $timeoutMs);
+
+        return $this->waitForNetworkIdle(0.25, $timeoutMs / 1000);
     }
 
     /**
@@ -452,7 +511,7 @@ final class Page
      */
     private function frame(string $method, array $params): array
     {
-        return $this->call('frame', $method, [...$params, 'timeout' => self::TIMEOUT]);
+        return $this->call('frame', $method, $params + ['timeout' => self::TIMEOUT]);
     }
 
     /**

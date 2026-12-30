@@ -116,7 +116,11 @@
           "required": ["requestHandler"],
           "properties": {
             "requestHandler": { "type": "string", "minLength": 1 },
-            "backend": { "type": "string", "enum": ["playwright", "cdp"], "description": "Browser controller: Playwright (default) or native Chromium CDP." }
+            "backend": { "type": "string", "enum": ["playwright", "cdp"], "description": "Browser controller: Playwright (default) or native Chromium CDP." },
+            "executable": { "type": "string", "minLength": 1, "description": "Path to a Chromium-based browser for the native CDP backend; CRUCIBLE_CHROME overrides it." },
+            "headed": { "type": "boolean", "description": "Run the browser with a visible window for preview instead of headless; CRUCIBLE_BROWSER_HEADED=1 overrides it." },
+            "devtools": { "type": "boolean", "description": "Open developer tools for the page window, implying headed; CRUCIBLE_BROWSER_DEVTOOLS=1 overrides it." },
+            "endpoint": { "type": "string", "minLength": 1, "description": "Remote Chromium CDP websocket endpoint to drive instead of starting a browser; CRUCIBLE_CDP_ENDPOINT overrides it." }
           }
         }
       }

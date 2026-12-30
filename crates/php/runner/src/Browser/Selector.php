@@ -27,6 +27,7 @@ final class Selector
     /** Selector engines that keep their own syntax instead of being read as text. */
     private const array ENGINES = [
         'css', 'text', 'role', 'id', 'xpath', 'data-test', 'data-testid', 'data-test-id',
+        'label', 'placeholder', 'alt', 'title', 'testid', 'test-id',
         'nth', 'visible', 'has-text', 'text-is', 'text-matches',
     ];
 

@@ -1,6 +1,6 @@
 # Crucible — Manual
 
-**Status:** `1.7.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
+**Status:** `1.8.0`. One tool for PHP, Rust and JavaScript: `cargo-crucible`, published on
 crates.io. This manual describes what the binary does today, and marks the next decisions
 separately. It is the document the website renders. Sections 3 to 8 are the Rust side, section 9
 the PHP and JavaScript sides, section 10 what every side shares.
@@ -886,7 +886,7 @@ Shared keys and the side tables:
 | `[php] environment` | files the application reads as its environment; a change to one runs everything |
 | `[php] coverage` | the targets `--coverage` judges, by name: `[php.coverage.Auth]` with `path = "app/Auth"` and `min = 100` |
 | `[php] impact` | a folder or file the class graph cannot see, and the test paths a change under it selects: `[php.impact] resources = ["tests/Browser"]` |
-| `[php] browser` | drive Chromium with Playwright (default) or the experimental native CDP backend; a page's requests are answered by this class in the test's process: `[php.browser] requestHandler = "Tests\\Browser\\Handler"` (D-067) |
+| `[php] browser` | drive a Chromium-based browser with Playwright (default) or the experimental native CDP backend; a page's requests are answered by this class in the test's process: `[php.browser] requestHandler = "Tests\\Browser\\Handler"`; `backend = "cdp"` selects native CDP, optional `executable` names the browser binary, `headed = true` shows its window, `devtools = true` opens developer tools (implying headed), and `endpoint` names a remote `ws://`/`wss://` CDP endpoint (D-067, D-103) |
 | `[js]` | run the `js`/`ts` fences in `*.crucible.md` on Crucible's own runner (`runner = "built-in"`, the default) or a named worker (`runner = "vc-test"` with `[js.runners.vc-test] script = "scripts/vc-test/cli.mjs"`, optional `node`) (D-081, D-101); its test options are in the table below |
 | `[rust]` | the Rust side's `[rust.laravel]` ignore list and `[rust.runners.<name>]` Markdown block runners |
 
@@ -898,19 +898,41 @@ stderr, pointing to `crucible.toml`; the keys are no longer read as run configur
 
 ### Experimental native browser
 
-Set `backend = "cdp"` in `[php.browser]` to drive an installed Chrome or Chromium directly
-from Rust instead of using the project's Playwright. Crucible looks for Chrome or Chromium on
-`PATH` (and in `/Applications` on macOS); `CRUCIBLE_CHROME` names a specific executable.
-Each visit gets an isolated browser context and uses the same PHP request handler. The browser
-is started headless and closed with the run.
+Set `backend = "cdp"` in `[php.browser]` to drive an installed Chromium-based browser
+(Chrome, Chromium, Edge, Brave, Vivaldi or Opera) directly from Rust instead of using the
+project's Playwright. Crucible looks for those browsers on `PATH` (and in `/Applications` on
+macOS); `[php.browser] executable` names a specific binary (a relative path is resolved from the
+project root), and `CRUCIBLE_CHROME` overrides it. Firefox removed CDP support, so it needs a
+different transport. Each visit gets an isolated browser context and uses the same PHP request
+handler. The browser runs headless and is closed with the run unless `[php.browser] headed = true`
+(or `CRUCIBLE_BROWSER_HEADED=1`) shows its window for preview; `devtools = true` (or
+`CRUCIBLE_BROWSER_DEVTOOLS=1`) also opens developer tools and implies headed. `[php.browser]
+endpoint` (or `CRUCIBLE_CDP_ENDPOINT`) drives an already-running Chromium-family browser over its
+CDP websocket instead of starting one, which also suits containers and browser grids.
 
-The CDP backend is experimental, not a Playwright-compatible replacement: interactions have not
-reached Playwright's actionability and keyboard coverage, and unsupported keys report an error.
-Its own selector engine reads CSS, `text=`, `role=` with ARIA roles and accessible names (for
+The CDP backend is experimental, not a Playwright-compatible replacement: actionability remains
+simpler than Playwright's (it checks visibility, enablement and hit-testing, but not full
+stability or obscured-element checks), and unsupported keys report an error. Its own selector
+engine reads CSS, `text=`, `text-is=`, `text-matches=`, `has-text=`, `label=`, `placeholder=`,
+`alt=`, `title=`, `testid=`/`test-id=` (matching `data-testid`, `data-test` and `data-test-id`),
+`id=`, `data-test=`, `data-testid=`, `xpath=`, `role=` with ARIA roles and accessible names (for
 example `role=button[name="Save"]`, `role=checkbox[checked]`, `role=heading[level=2]`), and `>>`
-chains (`form >> role=button[name="Save"]`). Role and name matching reads Chromium's own
-accessibility tree, so selectors agree with what assistive technology sees. Use the default
-`backend = "playwright"` where the rest of Playwright's semantics matter.
+chains (`form >> role=button[name="Save"]`). CSS, text, role, label and other selectors also
+traverse open shadow roots. Role and name matching reads Chromium's own accessibility tree, so
+selectors agree with what assistive technology sees. Use the default `backend = "playwright"`
+where the rest of Playwright's semantics matter.
+
+Keyboard input covers letters, digits, punctuation, named keys (`Enter`, `Tab`, `Escape`,
+`Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, arrow keys, `F1`–`F24`,
+and numpad keys), and modifiers (`Alt`, `Control`/`Ctrl`, `Meta`, `Shift`, `ControlOrMeta`).
+`Page::keys()` and `Page::typeSlowly()` dispatch real key events; `Page::press()` presses a key
+or chord on whatever has focus (native CDP only). `Page::fill()` sets inputs, textareas and
+contenteditable elements. `Page::navigate()` accepts `waitUntil` (`commit`, `domcontentloaded`,
+`load` or `networkidle`) and a timeout; `Page::waitFor()` accepts `attached`, `detached`,
+`visible` or `hidden` and a timeout; `Page::waitForScript()`, `Page::waitForLoadState()`,
+`Page::waitForReady()` and `Page::waitForNetworkIdle()` wait on conditions instead of fixed
+sleeps. `Page::pause()` and its Playwright-named alias `Page::waitForTimeout()` remain available
+for the rare case no condition fits, and keep serving the page's requests while they sleep.
 
 Accessibility checks are available on a `Page`: `auditAccessibility()` returns `violations` and
 `incomplete` findings, and `assertAccessible()` fails with the rule id, WCAG criterion, selector,
@@ -1214,8 +1236,10 @@ The PHP runner grows the Pest/PHPUnit surface the other Crucible carries:
 - **Coverage outputs**: `--min PERCENT` judges the total line coverage; `--coverage-clover`,
   `--coverage-openclover`, `--coverage-cobertura` and `--coverage-crap4j` write their XML from
   the same merged coverage lines/map.
-- **Browser helpers**: `Page` includes `waitForNetworkIdle()`, `assertInertiaComponent()`,
-  `assertInertiaProp()`, `wireClick()` and `assertWireSet()` beside its DOM interactions, plus the
+- **Browser helpers**: `Page` includes `waitForNetworkIdle()`, `waitForScript()`,
+  `waitForLoadState()`, `waitForReady()`, `press()`, `pause()`/`waitForTimeout()`,
+  `assertInertiaComponent()`, `assertInertiaProp()`, `wireClick()` and `assertWireSet()` beside its
+  DOM interactions, plus the
   accessibility helpers (`auditAccessibility()`, `assertAccessible()`, `accessibilityTree()`,
   `ariaSnapshot()`, `accessibleName()`, `assertAccessibleName()`, `assertReflows()`,
   `assertNoHorizontalOverflow()`, `emulateMedia()`, `focusTrail()` and `assertFocusVisible()`)

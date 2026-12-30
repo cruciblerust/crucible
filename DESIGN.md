@@ -2153,3 +2153,26 @@ focus styles. The audit, fallback snapshot, and accessible-name scripts also run
 Playwright backend's page evaluation; media emulation and real Tab focus traversal require
 `backend = "cdp"`.
 
+### D-103: native CDP keyboard, waits and performance
+
+The native CDP backend parses a full key grammar into CDP key events: letters, digits,
+punctuation (with the Shift it implies), named keys from `Enter` and arrows through `F1`–`F24`
+and the numpad, and `Alt`/`Control`/`Meta`/`Shift` modifiers, dispatched as real modifier and
+key down/up events. `Page::press()` sends a chord to the focused element (native CDP only), and
+`fill()` also handles contenteditable elements. `navigate()` honors `commit`,
+`domcontentloaded`, `load` and `networkidle` with a timeout; `waitFor()` accepts selector states
+`attached`, `detached`, `visible` and `hidden`; `waitForScript()`, `waitForLoadState()`,
+`waitForReady()` and `pause()`/`waitForTimeout()` round out condition-based waits. Native
+selector and position waits run as one in-page promise rather than repeated CDP polling.
+
+The driver keeps one isolated execution world per document until navigation, waits on a
+condition variable for event barriers and network idle instead of polling, caches accessibility
+metadata by a DOM mutation version, skips non-element AX roles, and resolves and paints AX
+metadata with batched CDP calls. `[php.browser] executable` selects a specific Chromium-based
+browser (with `CRUCIBLE_CHROME` overriding it); `headed`/`devtools` show the browser window and
+developer tools for preview, and `endpoint` drives a remote CDP websocket instead of launching a
+local browser. The native selector engine adds `label=`, `placeholder=`, `alt=`, `title=`,
+`testid=`/`test-id=`, `xpath=`, `text-is=`, `text-matches=` and `has-text=`, and traverses open
+shadow roots for CSS, text, role and label matching. The CDP transport remains Chromium-only
+because modern Firefox no longer speaks CDP.
+
