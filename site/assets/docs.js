@@ -45,7 +45,7 @@
     { name: 'MANUAL', label: 'Manual' },
     { name: 'HELP', label: 'Options' },
     { name: 'DESIGN', label: 'Design record' },
-    { name: 'RELEASE', label: 'Released' },
+    { name: 'RELEASE', label: 'Changelog' },
   ];
 
   /** GitHub's slug rule, closely enough that every in-file `#anchor` in these documents resolves. */
@@ -402,7 +402,7 @@
 
   function fetchPage(name) {
     if (cache[name]) return cache[name];
-    cache[name] = fetch(SOURCE + name + '.md').then(function (res) {
+    cache[name] = fetch(SOURCE + name + '.md', { cache: 'no-store' }).then(function (res) {
       if (!res.ok) throw new Error(res.status + ' ' + name);
       return res.text();
     });

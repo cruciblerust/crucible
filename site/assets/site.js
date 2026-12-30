@@ -372,7 +372,10 @@
                 /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)]+)\)/g,
                 (whole, code, bold, linkText) => code ?? bold ?? linkText ?? whole
               );
-            const res = await fetch('changelog.md', { cache: 'no-store' });
+            const res = await fetch(
+              'https://raw.githubusercontent.com/cruciblerust/crucible/main/RELEASE.md',
+              { cache: 'no-store' },
+            );
             const lines = (await res.text()).replace(/\r\n/g, '\n').split('\n');
             const items = [];
             let n = 0;
