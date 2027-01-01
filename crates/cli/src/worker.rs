@@ -107,6 +107,7 @@ pub(super) fn start(
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str()))
                 .collect();
+            let excluded: Vec<&str> = exclude_filter.iter().map(String::as_str).collect();
             let worker = Worker {
                 runner: &runner,
                 php: &php,
@@ -119,7 +120,7 @@ pub(super) fn start(
                     browser: declared.browser.as_deref(),
                 },
                 filter: asks.filter.as_deref(),
-                exclude_filter: &exclude_filter,
+                exclude: &excluded,
                 update_snapshots,
                 coverage: asks.coverage.as_deref(),
                 observe: asks.observe.as_deref(),
@@ -223,7 +224,7 @@ pub(super) struct Worker<'a> {
     bootstrap: Option<&'a Path>,
     declarations: Declarations<'a>,
     filter: Option<&'a str>,
-    exclude_filter: &'a [String],
+    exclude: &'a [&'a str],
     update_snapshots: bool,
     coverage: Option<&'a Path>,
     observe: Option<&'a Path>,
@@ -256,7 +257,7 @@ pub(super) fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>
         bootstrap,
         declarations,
         filter,
-        exclude_filter,
+        exclude,
         update_snapshots,
         coverage,
         observe,
@@ -302,15 +303,14 @@ pub(super) fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>
     if let Some(fp) = fingerprint.as_deref()
         && let Some(tests) = result_cache.load_valid(&file, fp)
     {
-        emit_cached(tx, &file, tests, *lock_timeout);
+        emit_cached(tx, &file, tests);
         return false;
     }
     let artifact = coverage.map(|dir| coverage::artifact(dir, &file));
     let observed = observe.map(|dir| coverage::artifact(dir, &file));
-    let excluded: Vec<&str> = exclude_filter.iter().map(String::as_str).collect();
     let asked = Asked {
         filter: *filter,
-        exclude: &excluded,
+        exclude,
         coverage: artifact.as_deref(),
         observe: observed.as_deref(),
         memo: Some(memo),
@@ -364,7 +364,7 @@ pub(super) fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>
     let mut finished_for_cache: Vec<result_cache::CachedTest> = Vec::new();
     for line in stdout.split(b'\n') {
         let Ok(line) = line else { break };
-        let line = String::from_utf8_lossy(&line).into_owned();
+        let line = String::from_utf8_lossy(&line);
         let message = match Frame::parse(&line) {
             // The browser's traffic is the runner's and crucible's alone.
             Ok(frame) if frame.event.starts_with("browser:") => {
@@ -376,7 +376,8 @@ pub(super) fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>
                 continue;
             }
             Ok(frame) => {
-                if frame.event == "test:finish"
+                if fingerprint.is_some()
+                    && frame.event == "test:finish"
                     && let (Some(id), Some(outcome)) = (
                         frame.payload.get("id").and_then(Value::as_str),
                         frame.payload.get("outcome").and_then(Value::as_str),
@@ -399,7 +400,7 @@ pub(super) fn run_file(worker: &Worker, file: String, tx: &mpsc::Sender<Message>
             }
             Err(_) => Message::Stray {
                 file: file.clone(),
-                line,
+                line: line.into_owned(),
             },
         };
         let _ = tx.send(message);
@@ -435,7 +436,6 @@ pub(super) fn emit_cached(
     tx: &mpsc::Sender<Message>,
     file: &str,
     tests: Vec<result_cache::CachedTest>,
-    _lock_timeout: Duration,
 ) {
     let frame = |event: &str, payload: Map<String, Value>| {
         Message::Event(Frame {
@@ -578,29 +578,29 @@ pub(super) fn list_tests(
 ) -> Result<u8, String> {
     let (names, source, ini) = declared_lists(declared);
     let excluded: Vec<&str> = options.exclude_filter.iter().map(String::as_str).collect();
+    let asked = Asked {
+        filter: options.filter.as_deref(),
+        exclude: &excluded,
+        coverage: None,
+        observe: None,
+        memo: None,
+        selection,
+        repeat: 1,
+        retries: 0,
+        stop_on_failure: false,
+        shard: None,
+        list_only: true,
+        line: options.line,
+        ini: &[],
+    };
+    let declarations = Declarations {
+        names: &names,
+        source: &source,
+        ini: &ini,
+        browser: declared.browser.as_deref(),
+    };
     let mut entries: Vec<Value> = Vec::new();
     for file in files {
-        let asked = Asked {
-            filter: options.filter.as_deref(),
-            exclude: &excluded,
-            coverage: None,
-            observe: None,
-            memo: None,
-            selection,
-            repeat: 1,
-            retries: 0,
-            stop_on_failure: false,
-            shard: None,
-            list_only: true,
-            line: options.line,
-            ini: &[],
-        };
-        let declarations = Declarations {
-            names: &names,
-            source: &source,
-            ini: &ini,
-            browser: declared.browser.as_deref(),
-        };
         let output = runner
             .command(
                 &options.php,
@@ -727,27 +727,12 @@ pub(super) struct Tally {
 }
 
 impl Tally {
-    pub(super) fn event(&mut self, frame: Frame) {
-        if frame.event == "suite:finish" {
-            self.left_out += frame
-                .payload
-                .get("left_out")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            return;
-        }
-        if frame.event != "test:finish" {
-            return;
-        }
-        let text = |field: &str| {
-            frame
-                .payload
-                .get(field)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        self.finished(text("id"), text("outcome"), text("message"));
+    pub(super) fn suite_finish(&mut self, frame: &Frame) {
+        self.left_out += frame
+            .payload
+            .get("left_out")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
     }
 
     pub(super) fn finished(&mut self, id: String, outcome: String, message: String) {

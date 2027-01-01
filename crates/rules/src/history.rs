@@ -52,8 +52,15 @@ impl History {
 
     /// The history as its file holds it, at this format's version.
     pub fn text(&self) -> serde_json::Result<String> {
-        let mut saved = self.clone();
-        saved.version = VERSION;
+        #[derive(Serialize)]
+        struct Saved<'a> {
+            version: u32,
+            tests: &'a BTreeMap<String, Entry>,
+        }
+        let saved = Saved {
+            version: VERSION,
+            tests: &self.tests,
+        };
         Ok(serde_json::to_string_pretty(&saved)? + "\n")
     }
 
@@ -79,16 +86,12 @@ impl History {
             return 0.0;
         };
         let rules = rules();
-        let mut weight = 1.0;
-        let mut score = 0.0;
-        for outcome in entry.outcomes.iter().take(rules.history.limit) {
-            let severity = rules
-                .outcome(rules_word(outcome))
-                .map_or(0.0, |outcome| f64::from(outcome.severity));
-            score += weight * severity;
-            weight *= rules.history.decay;
-        }
-        score
+        rules.defect_score(
+            entry
+                .outcomes
+                .iter()
+                .filter_map(|outcome| rules.outcome(rules_word(outcome))),
+        )
     }
 
     /// `id`'s last duration, in seconds; 0 for one never measured.

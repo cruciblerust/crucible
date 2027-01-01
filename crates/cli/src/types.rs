@@ -33,6 +33,7 @@ pub fn run(
     runner: &Runner,
     php: &str,
     root: &Path,
+    cache_dir: &Path,
     paths: &[String],
     phpstan: Option<&str>,
     memory_limit: Option<&str>,
@@ -50,7 +51,7 @@ pub fn run(
     }
     docs.sort();
     docs.dedup();
-    let compiled_root = root.join(".crucible.cache/type-tests");
+    let compiled_root = cache_dir.join("type-tests");
     let _ = fs::create_dir_all(&compiled_root);
     let mut compiled_files: BTreeSet<String> = BTreeSet::new();
     let mut compiled_to_doc: BTreeMap<String, String> = BTreeMap::new();
@@ -79,9 +80,13 @@ pub fn run(
             });
         }
         let compiled_name = format!("{}.php", crate::cache::sha256::hex(doc.as_bytes()));
-        let compiled_rel = format!(".crucible.cache/type-tests/{compiled_name}");
-        compiled_files.insert(compiled_name);
-        let compiled_path = root.join(&compiled_rel);
+        compiled_files.insert(compiled_name.clone());
+        let compiled_path = compiled_root.join(&compiled_name);
+        let compiled_rel = compiled_path
+            .strip_prefix(root)
+            .unwrap_or(&compiled_path)
+            .to_string_lossy()
+            .replace('\\', "/");
         if let Some(parent) = compiled_path.parent()
             && fs::create_dir_all(parent).is_err()
         {
@@ -134,7 +139,7 @@ pub fn run(
             type_files,
         );
     }
-    let wrapper = root.join(".crucible.cache/phpstan-types.neon");
+    let wrapper = cache_dir.join("phpstan-types.neon");
     let user_config = phpstan.unwrap_or("phpstan.neon");
     let user_path = if Path::new(user_config).is_absolute() {
         PathBuf::from(user_config)

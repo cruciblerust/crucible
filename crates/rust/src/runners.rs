@@ -135,6 +135,96 @@ pub fn configured(metadata: &serde_json::Value) -> Result<BTreeMap<String, Runne
     Ok(runners)
 }
 
+/// `cargo metadata`'s JSON parsed once, with its packages' canonical
+/// directories ready for repeated runner lookups.
+pub struct Configured {
+    document: serde_json::Value,
+    packages: Vec<(PathBuf, usize)>,
+}
+
+impl Configured {
+    pub fn new(metadata: &str) -> Result<Self> {
+        let document: serde_json::Value =
+            serde_json::from_str(metadata).context("cargo metadata is not JSON")?;
+        let packages = document["packages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(index, package)| {
+                let directory = package["manifest_path"]
+                    .as_str()
+                    .and_then(|manifest| Path::new(manifest).parent())?;
+                let directory = directory
+                    .canonicalize()
+                    .unwrap_or_else(|_| directory.to_path_buf());
+                Some((directory, index))
+            })
+            .collect();
+        Ok(Self { document, packages })
+    }
+
+    /// The report sources the workspace's table and each selected package's
+    /// table configure, each with the directory it runs in.
+    pub fn report_sources(
+        &self,
+        root: &Path,
+        directories: &[PathBuf],
+    ) -> Result<Vec<(PathBuf, Runner)>> {
+        let mut sources = configured(&self.document["metadata"])?
+            .into_values()
+            .filter(|runner| !runner.stdin)
+            .map(|runner| (root.to_path_buf(), runner))
+            .collect::<Vec<_>>();
+
+        for (directory, index) in &self.packages {
+            if !directories.contains(directory) {
+                continue;
+            }
+            let package = &self.document["packages"][*index];
+            for runner in configured(&package["metadata"])?.into_values() {
+                if !runner.stdin {
+                    sources.push((directory.clone(), runner));
+                }
+            }
+        }
+
+        Ok(sources)
+    }
+
+    /// The names of every runner the workspace's and its packages' tables
+    /// configure: suites a selection can name (D-046).
+    pub fn names(&self) -> Result<Vec<String>> {
+        let mut names = configured(&self.document["metadata"])?
+            .into_keys()
+            .collect::<Vec<_>>();
+        for package in self.document["packages"].as_array().into_iter().flatten() {
+            names.extend(configured(&package["metadata"])?.into_keys());
+        }
+        names.sort();
+        names.dedup();
+        Ok(names)
+    }
+
+    /// The runners for the package whose manifest sits in `directory`: the
+    /// workspace's table, then the package's, which replaces a workspace
+    /// runner for the same tag.
+    pub fn for_package(&self, directory: &Path) -> Result<Vec<Runner>> {
+        let canonical = directory
+            .canonicalize()
+            .unwrap_or_else(|_| directory.to_path_buf());
+        let mut runners = configured(&self.document["metadata"])?;
+        if let Some((_, index)) = self
+            .packages
+            .iter()
+            .find(|(package, _)| *package == canonical)
+        {
+            runners.extend(configured(&self.document["packages"][*index]["metadata"])?);
+        }
+        Ok(runners.into_values().collect())
+    }
+}
+
 /// The report sources the workspace's table and each selected package's
 /// table configure, each with the directory it runs in.
 pub fn report_sources(
@@ -142,81 +232,13 @@ pub fn report_sources(
     root: &Path,
     directories: &[PathBuf],
 ) -> Result<Vec<(PathBuf, Runner)>> {
-    let document: serde_json::Value =
-        serde_json::from_str(metadata).context("cargo metadata is not JSON")?;
-    let mut sources = configured(&document["metadata"])?
-        .into_values()
-        .filter(|runner| !runner.stdin)
-        .map(|runner| (root.to_path_buf(), runner))
-        .collect::<Vec<_>>();
-
-    for package in document["packages"].as_array().into_iter().flatten() {
-        let Some(directory) = package["manifest_path"]
-            .as_str()
-            .and_then(|manifest| Path::new(manifest).parent())
-        else {
-            continue;
-        };
-        let directory = directory
-            .canonicalize()
-            .unwrap_or_else(|_| directory.to_path_buf());
-        if !directories.contains(&directory) {
-            continue;
-        }
-        for runner in configured(&package["metadata"])?.into_values() {
-            if !runner.stdin {
-                sources.push((directory.clone(), runner));
-            }
-        }
-    }
-
-    Ok(sources)
+    Configured::new(metadata)?.report_sources(root, directories)
 }
 
 /// The names of every runner the workspace's and its packages' tables configure:
 /// suites a selection can name (D-046).
 pub fn names(metadata: &str) -> Result<Vec<String>> {
-    let metadata: serde_json::Value =
-        serde_json::from_str(metadata).context("cargo metadata is not JSON")?;
-    let mut names = configured(&metadata["metadata"])?
-        .into_keys()
-        .collect::<Vec<_>>();
-    for package in metadata["packages"].as_array().into_iter().flatten() {
-        names.extend(configured(&package["metadata"])?.into_keys());
-    }
-    names.sort();
-    names.dedup();
-    Ok(names)
-}
-
-/// The runners for the package whose manifest sits in `directory`, from
-/// `cargo metadata`'s JSON: the workspace's table, then the package's, which
-/// replaces a workspace runner for the same tag.
-pub fn for_package(metadata: &str, directory: &Path) -> Result<Vec<Runner>> {
-    let metadata: serde_json::Value =
-        serde_json::from_str(metadata).context("cargo metadata is not JSON")?;
-    let mut runners = configured(&metadata["metadata"])?;
-
-    let package = metadata["packages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|package| {
-            package["manifest_path"]
-                .as_str()
-                .and_then(|manifest| Path::new(manifest).parent())
-                .is_some_and(|parent| {
-                    parent
-                        .canonicalize()
-                        .unwrap_or_else(|_| parent.to_path_buf())
-                        == directory
-                })
-        });
-    if let Some(package) = package {
-        runners.extend(configured(&package["metadata"])?);
-    }
-
-    Ok(runners.into_values().collect())
+    Configured::new(metadata)?.names()
 }
 
 /// Whether a runner's exit is a failure its tests do not explain: it exited
@@ -828,7 +850,10 @@ mod tests {
             }],
         });
 
-        let runners = for_package(&metadata.to_string(), &root).expect("runners");
+        let runners = Configured::new(&metadata.to_string())
+            .expect("metadata")
+            .for_package(&root)
+            .expect("runners");
 
         assert_eq!(
             vec![("js", "package"), ("py", "py")],

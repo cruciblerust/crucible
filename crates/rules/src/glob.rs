@@ -7,13 +7,26 @@ use std::borrow::Cow;
 /// `/`: `app/**/*.php` gives `app/`, `**/*.test.*` gives `""`. Discovery
 /// starts its walk there instead of scanning the whole project.
 pub fn root_prefix(pattern: &str) -> String {
-    let normalized = pattern.replace('\\', "/");
-    let pattern = normalized.strip_prefix("./").unwrap_or(&normalized);
-    let end = pattern.find(['*', '?', '[', '{']).unwrap_or(pattern.len());
-    let literal = &pattern[..end];
+    let normalized = normalize(pattern);
+    let end = normalized
+        .find(['*', '?', '[', '{'])
+        .unwrap_or(normalized.len());
+    let literal = &normalized[..end];
     match literal.rfind('/') {
         Some(at) => literal[..=at].to_owned(),
         None => String::new(),
+    }
+}
+
+fn normalize(pattern: &str) -> Cow<'_, str> {
+    let normalized: Cow<'_, str> = if pattern.contains('\\') {
+        Cow::Owned(pattern.replace('\\', "/"))
+    } else {
+        Cow::Borrowed(pattern)
+    };
+    match normalized.strip_prefix("./") {
+        Some(rest) => Cow::Owned(rest.to_owned()),
+        None => normalized,
     }
 }
 
@@ -30,9 +43,8 @@ pub struct Glob {
 impl Glob {
     /// Compiles `pattern`; patterns starting with `./` are normalized.
     pub fn new(pattern: &str) -> Self {
-        let normalized = pattern.replace('\\', "/");
-        let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
-        let mut patterns = vec![normalized.to_owned()];
+        let normalized = normalize(pattern);
+        let mut patterns = vec![normalized.into_owned()];
         expand_braces(&mut patterns);
         expand_optional(&mut patterns);
         let alternatives: Vec<Vec<Token>> = patterns
@@ -93,7 +105,6 @@ fn expand_braces(patterns: &mut Vec<String>) {
     };
     let pattern = patterns.swap_remove(open);
     if patterns.len() >= MAX_GLOBS {
-        patterns.push(pattern.clone());
         patterns.push(pattern);
         return;
     }

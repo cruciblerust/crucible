@@ -12,6 +12,7 @@
 
 pub mod clover;
 pub mod coverage_xml;
+mod escape;
 mod pdf;
 pub mod plugins;
 pub mod run;
@@ -21,6 +22,8 @@ use std::io::Write;
 use std::time::SystemTime;
 
 use crucible_events::timestamp;
+
+use escape::xml;
 
 /// A reader of the run's tests.
 pub trait Reader: Send {
@@ -56,6 +59,31 @@ fn kind(outcome: &str) -> Kind {
         "incomplete" => Kind::Incomplete,
         "risky" => Kind::Risky,
         _ => Kind::Other,
+    }
+}
+
+#[derive(Default)]
+struct Counts {
+    pass: usize,
+    fail: usize,
+    error: usize,
+    skip: usize,
+    incomplete: usize,
+    risky: usize,
+    other: usize,
+}
+
+impl Counts {
+    fn add(&mut self, kind: Kind) {
+        match kind {
+            Kind::Pass => self.pass += 1,
+            Kind::Fail => self.fail += 1,
+            Kind::Error => self.error += 1,
+            Kind::Skip => self.skip += 1,
+            Kind::Incomplete => self.incomplete += 1,
+            Kind::Risky => self.risky += 1,
+            Kind::Other => self.other += 1,
+        }
     }
 }
 
@@ -152,15 +180,6 @@ pub fn pretty(name: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or(sentence)
-}
-
-fn xml(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
 }
 
 /// TeamCity service messages: a `flowId` on every message, a suite per
@@ -359,6 +378,8 @@ pub struct TestDox {
     flaky: bool,
 }
 
+type Sections = Vec<(String, Vec<(String, Kind)>)>;
+
 impl TestDox {
     pub fn new(targets: TestDoxTargets) -> Self {
         Self {
@@ -375,43 +396,45 @@ impl TestDox {
         self
     }
 
-    /// The tests by section, in the order each section first ran.
-    fn sections(&self) -> Vec<(String, Vec<(String, Kind)>)> {
-        let mut sections: Vec<(String, Vec<(String, Kind)>)> = Vec::new();
+    /// The tests by section, in the order each section first ran, and their
+    /// outcome counts.
+    fn model(&self) -> (Sections, Counts) {
+        let mut sections: Sections = Vec::new();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut counts = Counts::default();
         for (name, outcome) in &self.tests {
             let (section, test) = placed(&self.locations, name);
             let kind = kind(outcome);
-            match sections.iter_mut().find(|(known, _)| *known == section) {
-                Some((_, tests)) => tests.push((test, kind)),
-                None => sections.push((section, vec![(test, kind)])),
+            counts.add(kind);
+            let pretty = pretty(&test);
+            match index.get(&section) {
+                Some(&at) => sections[at].1.push((pretty, kind)),
+                None => {
+                    index.insert(section.clone(), sections.len());
+                    sections.push((section, vec![(pretty, kind)]));
+                }
             }
         }
-        sections
+        (sections, counts)
     }
 
-    fn summary(&self, seconds: f64) -> String {
-        let count = |wanted: &[Kind]| {
-            self.tests
-                .iter()
-                .filter(|(_, outcome)| wanted.contains(&kind(outcome)))
-                .count()
-        };
+    fn summary(&self, counts: &Counts, seconds: f64) -> String {
         format!(
             "Tests: {}. Passed: {}, Failed: {}, Errors: {}, Skipped: {}, Incomplete: {}, Risky: {}. Time: {seconds:.3}s\n",
             self.tests.len(),
-            count(&[Kind::Pass]),
-            count(&[Kind::Fail, Kind::Other]),
-            count(&[Kind::Error]),
-            count(&[Kind::Skip]),
-            count(&[Kind::Incomplete]),
-            count(&[Kind::Risky]),
+            counts.pass,
+            counts.fail + counts.other,
+            counts.error,
+            counts.skip,
+            counts.incomplete,
+            counts.risky,
         )
     }
 
-    fn text(&self) -> String {
+    fn text(sections: &Sections) -> String {
         let mut text = String::new();
-        for (section, tests) in self.sections() {
-            text.push_str(&section);
+        for (section, tests) in sections {
+            text.push_str(section);
             text.push('\n');
             for (test, kind) in tests {
                 // A risky test ran its body to the end, so it reads as run.
@@ -420,18 +443,15 @@ impl TestDox {
                 } else {
                     ' '
                 };
-                text.push_str(&format!(" [{mark}] {}\n", pretty(&test)));
+                text.push_str(&format!(" [{mark}] {test}\n"));
             }
             text.push('\n');
         }
         text
     }
 
-    fn html(&self, seconds: f64) -> String {
-        let failed = self
-            .tests
-            .iter()
-            .any(|(_, outcome)| matches!(kind(outcome), Kind::Fail | Kind::Error | Kind::Other));
+    fn html(&self, sections: &Sections, counts: &Counts, seconds: f64) -> String {
+        let failed = counts.fail + counts.error + counts.other > 0;
         let (tone, verdict) = if failed {
             ("danger", "FAILED")
         } else if self.flaky {
@@ -440,8 +460,8 @@ impl TestDox {
             ("success", "OK")
         };
         let mut body = String::new();
-        for (section, tests) in self.sections() {
-            body.push_str(&format!("<h2>{}</h2>\n<ul>\n", xml(&section)));
+        for (section, tests) in sections {
+            body.push_str(&format!("<h2>{}</h2>\n<ul>\n", xml(section)));
             for (test, kind) in tests {
                 let (class, mark) = match kind {
                     Kind::Pass => ("passed", "✔"),
@@ -452,14 +472,14 @@ impl TestDox {
                 };
                 body.push_str(&format!(
                     "  <li class=\"{class}\"><span class=\"mark\">{mark}</span> {}</li>\n",
-                    xml(&pretty(&test))
+                    xml(test)
                 ));
             }
             body.push_str("</ul>\n");
         }
         format!(
             "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><title>Crucible test documentation</title><style>{STYLE}</style></head>\n<body>\n<h1>Test documentation <span class=\"badge {tone}\">{verdict}</span></h1>\n{body}<pre>{}</pre>\n</body>\n</html>\n",
-            xml(&self.summary(seconds))
+            xml(&self.summary(counts, seconds))
         )
     }
 }
@@ -486,9 +506,14 @@ impl Reader for TestDox {
     }
 
     fn finish(&mut self, _now: SystemTime, seconds: f64) {
-        let text = self.targets.text.is_some().then(|| self.text());
-        let html = self.targets.html.is_some().then(|| self.html(seconds));
-        let summary = self.summary(seconds);
+        let (sections, counts) = self.model();
+        let text = self.targets.text.is_some().then(|| Self::text(&sections));
+        let html = self
+            .targets
+            .html
+            .is_some()
+            .then(|| self.html(&sections, &counts, seconds));
+        let summary = self.summary(&counts, seconds);
         for (target, content) in [
             (&mut self.targets.text, text),
             (&mut self.targets.html, html),

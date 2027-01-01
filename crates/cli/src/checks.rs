@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use crucible_php::Runner;
 use serde_json::Value;
 
-use crate::declared::{Check, Declared};
+use crate::declared::Check;
 
 /// How many findings a failed check lists: a wall of them buries the count.
 const SHOWN: usize = 20;
@@ -48,7 +48,7 @@ pub fn run<'a>(
     php_version: &str,
     cache_dir: &Path,
     cache_enabled: bool,
-    declared: &Declared,
+    project_php: Option<&str>,
 ) -> Vec<Finished> {
     thread::scope(|scope| {
         let running: Vec<_> = checks
@@ -71,7 +71,7 @@ pub fn run<'a>(
                             php_version,
                             cache_dir,
                             cache_enabled,
-                            declared,
+                            project_php,
                         ),
                         Check::Phpcpd {
                             settings, clones, ..
@@ -230,7 +230,7 @@ fn phpstan(
     php_version: &str,
     cache_dir: &Path,
     cache_enabled: bool,
-    declared: &Declared,
+    project_php: Option<&str>,
 ) -> (&'static str, String) {
     let binary = root.join("vendor/bin/phpstan");
     if !binary.is_file() {
@@ -249,7 +249,7 @@ fn phpstan(
             root.join(path)
         }
     };
-    let wrapper = root.join(".crucible.cache/phpstan.neon");
+    let wrapper = cache_dir.join("phpstan.neon");
     let extension = runner.dir().join("phpstan/extension.neon");
     let config = match (
         user.is_file(),
@@ -274,7 +274,7 @@ fn phpstan(
         }
         _ => user.clone(),
     };
-    let fingerprint = cache_enabled.then(|| {
+    let fingerprint = (cache_enabled && project_php.is_some()).then(|| {
         phpstan_fingerprint(
             php_version,
             root,
@@ -284,7 +284,7 @@ fn phpstan(
             runner,
             memory_limit,
             cache_dir,
-            declared,
+            project_php.unwrap_or_default(),
         )
     });
     let cache_file = fingerprint.as_ref().map(|fingerprint| {
@@ -386,7 +386,7 @@ fn phpstan_fingerprint(
     runner: &Runner,
     memory_limit: Option<&str>,
     cache_dir: &Path,
-    declared: &Declared,
+    project_php: &str,
 ) -> String {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(crate::cache::WRITER.as_bytes());
@@ -432,9 +432,7 @@ fn phpstan_fingerprint(
     }
     bytes.push(0);
     // Analyzed source and data, exactly as PHP's result cache hashes it.
-    bytes.extend_from_slice(
-        crate::result_cache::project_php(root, &declared.source, false).as_bytes(),
-    );
+    bytes.extend_from_slice(project_php.as_bytes());
     crate::cache::sha256::hex(&bytes)
 }
 

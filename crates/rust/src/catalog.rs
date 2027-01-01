@@ -385,13 +385,14 @@ pub fn target_tests(
         .into_iter()
         .map(|test| (test.name.clone(), test))
         .collect::<BTreeMap<_, _>>();
+    let ignored: std::collections::BTreeSet<&str> = ignored.iter().map(String::as_str).collect();
 
     names
         .iter()
         .map(|name| {
             let source = found.get(name);
             let mut marks = source.map(|test| test.marks.clone()).unwrap_or_default();
-            if marks.ignored.is_none() && ignored.contains(name) {
+            if marks.ignored.is_none() && ignored.contains(name.as_str()) {
                 marks.ignored = Some(String::new());
             }
             Test {
@@ -441,18 +442,26 @@ pub fn listing_json(tests: &[Test]) -> String {
 
 /// The tests declared on the last test line at or above `line` in `file`.
 pub fn at_line<'a>(tests: &'a [Test], file: &str, line: usize) -> Vec<&'a Test> {
-    let declared = tests
-        .iter()
-        .filter(|test| test.file.as_deref() == Some(file))
-        .filter_map(|test| test.line)
-        .filter(|declared| *declared <= line)
-        .max();
-    tests
-        .iter()
-        .filter(|test| {
-            test.file.as_deref() == Some(file) && test.line.is_some() && test.line == declared
-        })
-        .collect()
+    let mut declared: Option<usize> = None;
+    let mut found = Vec::new();
+    for test in tests {
+        if test.file.as_deref() != Some(file) {
+            continue;
+        }
+        let Some(at) = test.line.filter(|at| *at <= line) else {
+            continue;
+        };
+        match declared {
+            Some(best) if at < best => {}
+            Some(best) if at == best => found.push(test),
+            _ => {
+                declared = Some(at);
+                found.clear();
+                found.push(test);
+            }
+        }
+    }
+    found
 }
 
 /// `src/cart.rs:42` as a file and a line, when `argument` is no path as given
@@ -541,36 +550,50 @@ impl Selector {
             ));
         }
 
+        let suites: std::collections::BTreeSet<&str> =
+            self.suites.iter().map(String::as_str).collect();
+        let exclude_suites: std::collections::BTreeSet<&str> =
+            self.exclude_suites.iter().map(String::as_str).collect();
+        let groups: std::collections::BTreeSet<&str> =
+            self.groups.iter().map(String::as_str).collect();
+        let exclude_groups: std::collections::BTreeSet<&str> =
+            self.exclude_groups.iter().map(String::as_str).collect();
+        let ids: std::collections::BTreeSet<&str> = self.ids.iter().map(String::as_str).collect();
+        let files: std::collections::BTreeSet<&str> =
+            self.files.iter().map(String::as_str).collect();
         let selected = tests
             .iter()
             .filter(|test| !matches!(test.target, Target::Runner(_)))
             .filter(|test| {
                 let suite = test.target.suite();
-                (self.suites.is_empty() || self.suites.contains(&suite))
-                    && !self.exclude_suites.contains(&suite)
+                (suites.is_empty() || suites.contains(suite.as_str()))
+                    && !exclude_suites.contains(suite.as_str())
             })
             .filter(|test| {
-                self.groups.is_empty()
+                groups.is_empty()
                     || test
                         .marks
                         .groups
                         .iter()
-                        .any(|group| self.groups.contains(group))
+                        .any(|group| groups.contains(group.as_str()))
             })
             .filter(|test| {
                 !test
                     .marks
                     .groups
                     .iter()
-                    .any(|group| self.exclude_groups.contains(group))
+                    .any(|group| exclude_groups.contains(group.as_str()))
             })
-            .filter(|test| self.ids.is_empty() || self.ids.contains(&test.id()))
             .filter(|test| {
-                self.files.is_empty()
+                let id = (!ids.is_empty()).then(|| test.id());
+                ids.is_empty() || id.is_some_and(|id| ids.contains(id.as_str()))
+            })
+            .filter(|test| {
+                files.is_empty()
                     || test
                         .file
-                        .as_ref()
-                        .is_some_and(|file| self.files.contains(file))
+                        .as_deref()
+                        .is_some_and(|file| files.contains(file))
             })
             .filter(|test| {
                 self.filter
@@ -584,13 +607,13 @@ impl Selector {
             .runners
             .iter()
             .filter(|runner| {
-                if self.suites.is_empty() {
+                if suites.is_empty() {
                     rust_only.is_none()
                 } else {
-                    self.suites.contains(runner)
+                    suites.contains(runner.as_str())
                 }
             })
-            .filter(|runner| !self.exclude_suites.contains(runner))
+            .filter(|runner| !exclude_suites.contains(runner.as_str()))
             .cloned()
             .collect();
 

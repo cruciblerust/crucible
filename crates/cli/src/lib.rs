@@ -73,7 +73,8 @@ mod watch;
 mod worker;
 use args::{parse, test_ids_filter};
 use commands::{
-    migrate_config, mutate, mutation_index, print_config, print_schema, root_from_args, tree_stamp,
+    cache_directory, migrate_config, mutate, mutation_index, print_config, print_schema,
+    root_from_args, tree_stamp,
 };
 use declared::Declared;
 use watch::Watch;
@@ -243,7 +244,8 @@ pub fn main() -> ExitCode {
     loop {
         let code = run();
         let root = root_from_args(&args);
-        let before = tree_stamp(&root);
+        let cache = cache_directory(&root, &args);
+        let before = tree_stamp(&root, Some(&cache));
         let exit = match &code {
             Ok(code) => *code,
             Err(why) => {
@@ -256,7 +258,7 @@ pub fn main() -> ExitCode {
         }
         loop {
             thread::sleep(Duration::from_millis(300));
-            if tree_stamp(&root) != before {
+            if tree_stamp(&root, Some(&cache)) != before {
                 break;
             }
         }
@@ -271,6 +273,209 @@ fn finish(result: Result<u8, String>) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Writes the run report, when the command line asks for one.
+fn write_report(
+    options: &Options,
+    declared: &Declared,
+    steps: Vec<crucible_report::run::Step>,
+) -> Result<(), String> {
+    if !options.report.any() {
+        return Ok(());
+    }
+    let report = run_report::report(steps);
+    run_report::write(
+        &options.report,
+        &report,
+        &options.root,
+        &declared.plugins,
+        &mut io::stdout(),
+    )
+}
+
+/// `run:start` followed by every check's result.
+fn emit_run_header<W: Write>(
+    stream: &mut Option<Writer<W>>,
+    files: usize,
+    jobs: usize,
+    declared: &Declared,
+    checked: &[checks::Finished],
+) -> Result<(), String> {
+    emit(
+        stream,
+        "run:start",
+        run_start_payload(files, jobs, declared),
+    )?;
+    for check in checked {
+        emit(stream, "check:finish", check_payload(check))?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_type_tests<W: Write>(
+    options: &Options,
+    runner: &Runner,
+    declared: &Declared,
+    paths: &[PathBuf],
+    cache: &Path,
+    stream: &mut Option<Writer<W>>,
+    readers: &mut readers::Readers,
+    history: &mut crucible_rules::history::History,
+    tally: &mut Tally,
+) -> Result<usize, String> {
+    let type_paths: Vec<String> = paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    let phpstan = declared.checks.values().find_map(|check| match check {
+        crate::declared::Check::Phpstan {
+            configuration,
+            memory_limit,
+            ..
+        } => Some((configuration.as_str(), memory_limit.as_deref())),
+        _ => None,
+    });
+    let (results, counted) = types::run(
+        runner,
+        &options.php,
+        &options.root,
+        cache,
+        &type_paths,
+        phpstan.map(|(configuration, _)| configuration),
+        phpstan.and_then(|(_, memory_limit)| memory_limit),
+    );
+    if counted == 0 && results.is_empty() {
+        return Ok(0);
+    }
+    let mut type_counts: BTreeMap<&str, u64> = BTreeMap::new();
+    emit(stream, "suite:start", [("file", Value::from("types"))])?;
+    for result in results {
+        let id = result.id;
+        emit(stream, "test:start", [("id", Value::from(id.clone()))])?;
+        emit(
+            stream,
+            "test:finish",
+            [
+                ("id", Value::from(id.clone())),
+                ("outcome", Value::from(result.outcome)),
+                ("duration", Value::from(0.0)),
+                ("message", Value::from(result.message.clone())),
+            ],
+        )?;
+        readers.test(&id, result.outcome);
+        history.record(&id, result.outcome, Some(0.0), false);
+        *type_counts.entry(result.outcome).or_default() += 1;
+        tally.finished(id, result.outcome.to_owned(), result.message);
+    }
+    let counts: Map<String, Value> = type_counts
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), Value::from(v)))
+        .collect();
+    emit_suite_finish(stream, "types", counts, 0)?;
+    Ok(counted)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_test_summary(
+    options: &Options,
+    tally: &mut Tally,
+    checked: &[checks::Finished],
+    checks_failed: u8,
+    files: usize,
+    duration: f64,
+    flaky_seen: bool,
+) -> Result<(u8, bool, Vec<u8>), String> {
+    let mut said = Vec::new();
+    tally
+        .report(&mut said, files, duration)
+        .map_err(|e| e.to_string())?;
+    let mut code = tally.exit_code().max(checks_failed);
+    let mut tests_failed = tally.exit_code() == 1;
+    if (options.fail_on_skipped || options.fail_on_all_issues)
+        && tally.counts.get("skip").copied().unwrap_or(0) > 0
+    {
+        code = code.max(1);
+        tests_failed = true;
+        writeln!(said, "selected tests were skipped").map_err(|e| e.to_string())?;
+    }
+    if (options.fail_on_flaky || options.fail_on_all_issues) && flaky_seen {
+        code = code.max(1);
+        tests_failed = true;
+        writeln!(said, "tests passed after a retry").map_err(|e| e.to_string())?;
+    }
+    if !options.no_fail_on_empty && tally.counts.is_empty() {
+        code = code.max(1);
+        tests_failed = true;
+        writeln!(said, "no tests ran").map_err(|e| e.to_string())?;
+    }
+    if checks_failed == 1 {
+        let failed = checked
+            .iter()
+            .filter(|check| check.outcome != "pass")
+            .count();
+        writeln!(said, "{failed} of {} checks did not pass", checked.len())
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(filter) = &options.filter
+        && tally.counts.is_empty()
+    {
+        writeln!(said, "No test matches the filter {filter:?}.").map_err(|e| e.to_string())?;
+        if !options.no_fail_on_empty {
+            code = code.max(1);
+            tests_failed = true;
+        }
+    }
+    Ok((code, tests_failed, said))
+}
+
+fn run_coverage_step(
+    options: &Options,
+    declared: &Declared,
+    cache: &Path,
+    files: &[String],
+    js_files: &[String],
+) -> Result<(bool, Vec<u8>), String> {
+    let dir = cache.join("coverage.tmp");
+    let mut said = Vec::new();
+    js::coverage_artifacts(&dir, &options.root, js_files, &declared.source)?;
+    let covered: Vec<String> = files.iter().chain(js_files).cloned().collect();
+    let met = match coverage::Merged::read(&dir, &covered) {
+        Ok(merged) => {
+            merged.write(cache, &options.root)?;
+            merged
+                .write_reports(&options.coverage_outputs, &options.root)
+                .map_err(|e| e.to_string())?;
+            cache::index(cache)?;
+            let mut met = merged
+                .report(&mut said, &options.root, declared)
+                .map_err(|e| e.to_string())?;
+            if let Some(min) = options.coverage_min {
+                let (hit, all) = merged.totals();
+                let total = if all == 0 {
+                    0.0
+                } else {
+                    (hit as f64 * 10_000.0 / all as f64).floor() / 100.0
+                };
+                if total < min {
+                    met = false;
+                    writeln!(
+                        said,
+                        "  total          {total:>7.2}%  under --min {min:.2}%"
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            met
+        }
+        Err(why) => {
+            writeln!(said, "Coverage: {why}").map_err(|e| e.to_string())?;
+            false
+        }
+    };
+    let _ = fs::remove_dir_all(&dir);
+    Ok((met, said))
 }
 
 fn run() -> Result<u8, String> {
@@ -460,17 +665,37 @@ fn run() -> Result<u8, String> {
         let dir = cache.join("phpstan-runner");
         let _ = fs::remove_dir_all(&dir);
         copy_dir(runner.dir(), &dir).map_err(|e| format!("phpstan-init: {e}"))?;
-        let config =
-            "includes:\n    - .crucible.cache/phpstan-runner/phpstan/extension.neon\n".to_owned();
+        let runner_in_root = cache
+            .strip_prefix(&options.root)
+            .unwrap_or(&cache)
+            .join("phpstan-runner");
+        let runner_in_root = runner_in_root.to_string_lossy().replace('\\', "/");
+        let config = format!("includes:\n    - {runner_in_root}/phpstan/extension.neon\n");
         fs::write(options.root.join("phpstan-crucible.neon"), config)
             .map_err(|e| format!("phpstan-init: {e}"))?;
         say(
             &mut human,
-            "crucible: wrote phpstan-crucible.neon; include it in phpstan.neon and run PHPStan with --autoload-file=.crucible.cache/phpstan-runner/phpstan/autoload.php",
+            &format!(
+                "crucible: wrote phpstan-crucible.neon; include it in phpstan.neon and run PHPStan with --autoload-file={runner_in_root}/phpstan/autoload.php"
+            ),
         )?;
         return Ok(0);
     }
 
+    let has_phpstan = declared
+        .checks
+        .values()
+        .any(|check| matches!(check, crate::declared::Check::Phpstan { .. }));
+    let project_snapshot = (options.list.is_none()
+        && !options.no_cache
+        && (!files.is_empty() || has_phpstan))
+        .then(|| {
+            result_cache::ProjectSnapshot::new(
+                &options.root,
+                &declared.source,
+                declared.browser.is_some(),
+            )
+        });
     let checked = if options.list.is_some() {
         Vec::new()
     } else {
@@ -483,7 +708,9 @@ fn run() -> Result<u8, String> {
             &php_version,
             &cache,
             !options.no_cache,
-            &declared,
+            project_snapshot
+                .as_ref()
+                .map(result_cache::ProjectSnapshot::php),
         )
     };
     checks::report(&mut human, &checked).map_err(|e| e.to_string())?;
@@ -502,17 +729,8 @@ fn run() -> Result<u8, String> {
         say(&mut human, &format!("crucible: {note}"))?;
         if let Some(path) = &options.events {
             let file = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut stream = Writer::new(file);
-            let emit = |writer: &mut Writer<File>, name: &str, payload: Vec<(&str, Value)>| {
-                writer
-                    .emit(name, payload)
-                    .map(drop)
-                    .map_err(|e| format!("the event stream: {e}"))
-            };
-            emit(&mut stream, "run:start", run_start_payload(0, 0, &declared))?;
-            for check in &checked {
-                emit(&mut stream, "check:finish", check_payload(check))?;
-            }
+            let mut stream = Some(Writer::new(file));
+            emit_run_header(&mut stream, 0, 0, &declared, &checked)?;
             emit(
                 &mut stream,
                 "run:finish",
@@ -525,14 +743,7 @@ fn run() -> Result<u8, String> {
         }
         if options.report.any() {
             steps.push(crucible_report::run::Step::skipped("tests", &note, 0));
-            let report = run_report::report(steps);
-            run_report::write(
-                &options.report,
-                &report,
-                &options.root,
-                &declared.plugins,
-                &mut io::stdout(),
-            )?;
+            write_report(&options, &declared, steps)?;
         }
         return Ok(1);
     }
@@ -585,14 +796,7 @@ fn run() -> Result<u8, String> {
             say(&mut human, none)?;
             if options.report.any() {
                 steps.push(crucible_report::run::Step::skipped("tests", none, 0));
-                let report = run_report::report(steps);
-                run_report::write(
-                    &options.report,
-                    &report,
-                    &options.root,
-                    &declared.plugins,
-                    &mut io::stdout(),
-                )?;
+                write_report(&options, &declared, steps)?;
             }
             return Ok(checks_failed);
         }
@@ -693,6 +897,7 @@ fn run() -> Result<u8, String> {
         &php_version,
         selection_json.as_deref().unwrap_or(""),
         cache_enabled,
+        project_snapshot.as_ref(),
     ));
     let memo_dir = cache.join("memo").join(format!(
         "{}-{}",
@@ -799,19 +1004,18 @@ fn run() -> Result<u8, String> {
     let js_to_run: usize = js_groups.iter().map(|group| group.files.len()).sum();
     let (php_jobs, js_jobs) = split_jobs(options.jobs, files.len(), js_to_run);
     let jobs = php_jobs + js_jobs;
-    emit(
+    emit_run_header(
         &mut stream,
-        "run:start",
-        run_start_payload(files.len() + js_files.len(), jobs, &declared),
+        files.len() + js_files.len(),
+        jobs,
+        &declared,
+        &checked,
     )?;
-    for check in &checked {
-        emit(&mut stream, "check:finish", check_payload(check))?;
-    }
 
     // Largest first, which keeps the workers even, unless an order is asked for.
     let size = |file: &String| fs::metadata(options.root.join(file)).map_or(0, |m| m.len());
     let mut queued = files.clone();
-    queued.sort_by_key(|file| std::cmp::Reverse(size(file)));
+    queued.sort_by_cached_key(|file| std::cmp::Reverse(size(file)));
     if let Some(by) = &options.order.by {
         let seed = options.order.seed.unwrap_or_else(|| {
             std::time::SystemTime::now()
@@ -909,7 +1113,7 @@ fn run() -> Result<u8, String> {
     let cached_js_rx = {
         let (tx, rx) = mpsc::channel();
         for (file, tests) in cached_js {
-            emit_cached(&tx, &file, tests, options.lock_timeout);
+            emit_cached(&tx, &file, tests);
         }
         rx
     };
@@ -930,6 +1134,7 @@ fn run() -> Result<u8, String> {
         .collect();
     drop(tx);
     let mut tally = Tally::default();
+    let keep_finished = live.is_some() || options.profile;
     // What the workers say, PHP's and JavaScript's, into the stream and the tally.
     let mut consume = |rx: &mpsc::Receiver<Message>| -> Result<(), String> {
         loop {
@@ -946,12 +1151,17 @@ fn run() -> Result<u8, String> {
             };
             match message {
                 Message::Event(frame) => {
-                    emit(&mut stream, &frame.event, frame.payload.clone())?;
+                    if stream.is_some() {
+                        emit(&mut stream, &frame.event, frame.payload.clone())?;
+                    }
                     let text = |field: &str| frame.payload.get(field).and_then(Value::as_str);
                     if frame.event == "test:start"
                         && let Some(live) = live.as_mut()
                     {
                         live.started(text("id").unwrap_or_default());
+                    }
+                    if frame.event == "suite:finish" {
+                        tally.suite_finish(&frame);
                     }
                     if frame.event == "test:finish" {
                         let event_flaky = frame
@@ -971,13 +1181,16 @@ fn run() -> Result<u8, String> {
                         if let Some(live) = live.as_mut() {
                             live.finished(outcome);
                         }
-                        finished_tests.push((
-                            id.to_owned(),
-                            outcome.to_owned(),
-                            duration.unwrap_or(0.0),
-                        ));
+                        if keep_finished {
+                            finished_tests.push((
+                                id.to_owned(),
+                                outcome.to_owned(),
+                                duration.unwrap_or(0.0),
+                            ));
+                        }
+                        let message = text("message").unwrap_or_default().to_owned();
+                        tally.finished(id.to_owned(), outcome.to_owned(), message);
                     }
-                    tally.event(frame);
                 }
                 Message::Stray { file, line } => tally.strays.push((file, line)),
                 Message::Ended { file, code, stderr } => tally.ended(file, code, stderr),
@@ -996,67 +1209,21 @@ fn run() -> Result<u8, String> {
     // The map comes down before anything else is written.
     let map_shown = live.take().map(crucible_ui::live::Live::close).is_some();
 
-    let mut type_files = 0usize;
-    if options.only.is_empty() || options.only.iter().any(|s| s == "php") {
-        let type_paths: Vec<String> = paths
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
-        let phpstan = declared.checks.values().find_map(|check| match check {
-            crate::declared::Check::Phpstan {
-                configuration,
-                memory_limit,
-                ..
-            } => Some((configuration.as_str(), memory_limit.as_deref())),
-            _ => None,
-        });
-        let (results, counted) = types::run(
+    let type_files = if php_side {
+        run_type_tests(
+            &options,
             &runner,
-            &options.php,
-            &options.root,
-            &type_paths,
-            phpstan.map(|(configuration, _)| configuration),
-            phpstan.and_then(|(_, memory_limit)| memory_limit),
-        );
-        if counted > 0 || !results.is_empty() {
-            type_files = counted;
-            let mut type_counts: BTreeMap<&str, u64> = BTreeMap::new();
-            emit(&mut stream, "suite:start", [("file", Value::from("types"))])?;
-            for result in results {
-                emit(
-                    &mut stream,
-                    "test:start",
-                    [("id", Value::from(result.id.clone()))],
-                )?;
-                emit(
-                    &mut stream,
-                    "test:finish",
-                    [
-                        ("id", Value::from(result.id.clone())),
-                        ("outcome", Value::from(result.outcome)),
-                        ("duration", Value::from(0.0)),
-                        (
-                            "message",
-                            Value::from(if result.message.is_empty() {
-                                String::new()
-                            } else {
-                                result.message.clone()
-                            }),
-                        ),
-                    ],
-                )?;
-                readers.test(&result.id, result.outcome);
-                history.record(&result.id, result.outcome, Some(0.0), false);
-                *type_counts.entry(result.outcome).or_default() += 1;
-                tally.finished(result.id, result.outcome.to_owned(), result.message);
-            }
-            let counts: Map<String, Value> = type_counts
-                .into_iter()
-                .map(|(k, v)| (k.to_owned(), Value::from(v)))
-                .collect();
-            emit_suite_finish(&mut stream, "types", counts, 0)?;
-        }
-    }
+            &declared,
+            &paths,
+            &cache,
+            &mut stream,
+            &mut readers,
+            &mut history,
+            &mut tally,
+        )?
+    } else {
+        0
+    };
     let duration = started.elapsed().as_secs_f64();
     let counts: Map<String, Value> = tally
         .counts
@@ -1078,50 +1245,15 @@ fn run() -> Result<u8, String> {
 
     readers.finish(duration);
     // What the tests came to, said and kept as the `tests` step's detail.
-    let mut said = Vec::new();
-    tally
-        .report(
-            &mut said,
-            files.len() + js_files.len() + type_files,
-            duration,
-        )
-        .map_err(|e| e.to_string())?;
-    let mut code = tally.exit_code().max(checks_failed);
-    let mut tests_failed = tally.exit_code() == 1;
-    if (options.fail_on_skipped || options.fail_on_all_issues)
-        && tally.counts.get("skip").copied().unwrap_or(0) > 0
-    {
-        code = code.max(1);
-        tests_failed = true;
-        writeln!(said, "selected tests were skipped").map_err(|e| e.to_string())?;
-    }
-    if (options.fail_on_flaky || options.fail_on_all_issues) && flaky_seen {
-        code = code.max(1);
-        tests_failed = true;
-        writeln!(said, "tests passed after a retry").map_err(|e| e.to_string())?;
-    }
-    if !options.no_fail_on_empty && tally.counts.is_empty() {
-        code = code.max(1);
-        tests_failed = true;
-        writeln!(said, "no tests ran").map_err(|e| e.to_string())?;
-    }
-    if checks_failed == 1 {
-        let failed = checked
-            .iter()
-            .filter(|check| check.outcome != "pass")
-            .count();
-        writeln!(said, "{failed} of {} checks did not pass", checked.len())
-            .map_err(|e| e.to_string())?;
-    }
-    if let Some(filter) = &options.filter
-        && tally.counts.is_empty()
-    {
-        writeln!(said, "No test matches the filter {filter:?}.").map_err(|e| e.to_string())?;
-        if !options.no_fail_on_empty {
-            code = code.max(1);
-            tests_failed = true;
-        }
-    }
+    let (mut code, tests_failed, said) = finish_test_summary(
+        &options,
+        &mut tally,
+        &checked,
+        checks_failed,
+        files.len() + js_files.len() + type_files,
+        duration,
+        flaky_seen,
+    )?;
     if map_shown {
         // What the map leaves: the passed tree, then the problems and counts,
         // then the verdict, last so it is what is on screen.
@@ -1154,10 +1286,10 @@ fn run() -> Result<u8, String> {
         human.write_all(&said).map_err(|e| e.to_string())?;
     }
     if options.profile && !finished_tests.is_empty() {
-        let mut slowest = finished_tests.clone();
+        let mut slowest: Vec<_> = finished_tests.iter().collect();
         slowest.sort_by(|left, right| right.2.total_cmp(&left.2));
         writeln!(human, "Slowest tests:").map_err(|e| e.to_string())?;
-        for (id, _, duration) in slowest.iter().take(10) {
+        for (id, _, duration) in slowest.into_iter().take(10) {
             writeln!(human, "  {duration:.3}s {id}").map_err(|e| e.to_string())?;
         }
     }
@@ -1169,43 +1301,7 @@ fn run() -> Result<u8, String> {
     ));
 
     if options.coverage {
-        let dir = cache.join("coverage.tmp");
-        let mut said = Vec::new();
-        js::coverage_artifacts(&dir, &options.root, &js_files, &declared.source)?;
-        let covered: Vec<String> = files.iter().chain(&js_files).cloned().collect();
-        let met = match coverage::Merged::read(&dir, &covered) {
-            Ok(merged) => {
-                merged.write(&cache, &options.root)?;
-                merged
-                    .write_reports(&options.coverage_outputs, &options.root)
-                    .map_err(|e| e.to_string())?;
-                cache::index(&cache)?;
-                let mut met = merged
-                    .report(&mut said, &options.root, &declared)
-                    .map_err(|e| e.to_string())?;
-                if let Some(min) = options.coverage_min {
-                    let (hit, all) = merged.totals();
-                    let total = if all == 0 {
-                        0.0
-                    } else {
-                        (hit as f64 * 10_000.0 / all as f64).floor() / 100.0
-                    };
-                    if total < min {
-                        met = false;
-                        writeln!(
-                            said,
-                            "  total          {total:>7.2}%  under --min {min:.2}%"
-                        )
-                        .map_err(|e| e.to_string())?;
-                    }
-                }
-                met
-            }
-            Err(why) => {
-                writeln!(said, "Coverage: {why}").map_err(|e| e.to_string())?;
-                false
-            }
-        };
+        let (met, said) = run_coverage_step(&options, &declared, &cache, &files, &js_files)?;
         if !met {
             code = 1;
         }
@@ -1216,7 +1312,6 @@ fn run() -> Result<u8, String> {
             &String::from_utf8_lossy(&said),
             0.0,
         ));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     if options.observe {
@@ -1245,16 +1340,7 @@ fn run() -> Result<u8, String> {
         )?;
     }
     human.flush().map_err(|e| e.to_string())?;
-    if options.report.any() {
-        let report = run_report::report(steps);
-        run_report::write(
-            &options.report,
-            &report,
-            &options.root,
-            &declared.plugins,
-            &mut io::stdout(),
-        )?;
-    }
+    write_report(&options, &declared, steps)?;
     let _ = fs::remove_dir_all(&memo_dir);
     Ok(code)
 }

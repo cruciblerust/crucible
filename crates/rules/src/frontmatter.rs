@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// The YAML frontmatter block at the top of a Markdown file, if there is one.
 pub fn frontmatter_block(markdown: &str) -> Result<Option<String>, String> {
@@ -307,20 +308,24 @@ pub fn normalize_frontmatter(raw: Map<String, Value>) -> Result<Map<String, Valu
             "frontmatter key `{key}` is not allowed at the top level: custom context belongs under `meta:` — see BREAKING-CHANGES.md"
         ));
     }
-    crate::schema::validate_frontmatter(&Value::Object(raw.clone())).map_err(|why| {
+    let value = Value::Object(raw);
+    crate::schema::validate_frontmatter(&value).map_err(|why| {
         format!(
             "frontmatter does not match the Crucible frontmatter schema: {why} — see BREAKING-CHANGES.md"
         )
     })?;
+    let Value::Object(mut raw) = value else {
+        unreachable!("a mapping was just built")
+    };
     let mut flat = Map::new();
-    if let Some(Value::Object(meta)) = raw.get("meta") {
+    if let Some(Value::Object(meta)) = raw.remove("meta") {
         for (key, value) in meta {
-            flat.insert(key.clone(), value.clone());
+            flat.insert(key, value);
         }
     }
-    if let Some(Value::Object(crucible)) = raw.get("crucible") {
+    if let Some(Value::Object(crucible)) = raw.remove("crucible") {
         for (key, value) in crucible {
-            flat.insert(key.clone(), value.clone());
+            flat.insert(key, value);
         }
     }
     Ok(flat)
@@ -399,7 +404,7 @@ pub fn legacy_declaration_keys(root: &Path) -> Vec<String> {
         Cow::Borrowed(&text)
     };
     let lines: Vec<&str> = normalized.lines().collect();
-    for fence in fences(&text) {
+    for fence in fences(&normalized) {
         if fence.language != "json" || fence.start > lines.len() {
             continue;
         }
@@ -420,7 +425,7 @@ pub fn legacy_declaration_keys(root: &Path) -> Vec<String> {
 /// (`crucible.md`) once instead of once per file.
 pub struct ContextReader {
     root: PathBuf,
-    scopes: HashMap<PathBuf, Option<Map<String, Value>>>,
+    scopes: HashMap<PathBuf, Option<Rc<Map<String, Value>>>>,
 }
 
 impl ContextReader {
@@ -472,12 +477,12 @@ impl ContextReader {
         Ok(meta)
     }
 
-    fn scope(&mut self, path: &Path) -> Result<Option<Map<String, Value>>, String> {
+    fn scope(&mut self, path: &Path) -> Result<Option<Rc<Map<String, Value>>>, String> {
         if let Some(cached) = self.scopes.get(path) {
             return Ok(cached.clone());
         }
         let map = if path.is_file() {
-            read_frontmatter(path)?
+            read_frontmatter(path)?.map(Rc::new)
         } else {
             None
         };
@@ -550,10 +555,11 @@ pub fn fences(markdown: &str) -> Vec<Fence> {
     } else {
         Cow::Borrowed(markdown)
     };
-    let lines: Vec<&str> = normalized.lines().collect();
     let mut found = Vec::new();
     let mut state: Option<(char, usize, usize, String, usize)> = None;
-    for (index, line) in lines.iter().enumerate() {
+    let mut total = 0usize;
+    for (index, line) in normalized.lines().enumerate() {
+        total = index + 1;
         if let Some((ch, len, indent, language, start)) = state.take() {
             if closes_fence(line, ch, len) {
                 found.push(Fence {
@@ -598,7 +604,7 @@ pub fn fences(markdown: &str) -> Vec<Fence> {
             language,
             indent,
             start,
-            end: lines.len(),
+            end: total,
         });
     }
     found

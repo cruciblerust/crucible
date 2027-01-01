@@ -213,6 +213,15 @@ pub struct Tool {
     pub uri: &'static str,
 }
 
+#[derive(Default)]
+struct Counts {
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    errored: usize,
+    missing: usize,
+}
+
 impl Report {
     pub fn new(command: impl Into<String>, tool: Tool) -> Self {
         Self {
@@ -229,18 +238,25 @@ impl Report {
         }
     }
 
+    fn counts(&self) -> Counts {
+        let mut counts = Counts::default();
+        for step in &self.steps {
+            match step.outcome {
+                Outcome::Passed => counts.passed += 1,
+                Outcome::Failed => counts.failed += 1,
+                Outcome::Skipped => counts.skipped += 1,
+                Outcome::Error => counts.errored += 1,
+                Outcome::Missing => counts.missing += 1,
+            }
+        }
+        counts
+    }
+
     pub fn exit_code(&self) -> i32 {
-        if self
-            .steps
-            .iter()
-            .any(|step| matches!(step.outcome, Outcome::Error | Outcome::Missing))
-        {
+        let counts = self.counts();
+        if counts.errored > 0 || counts.missing > 0 {
             2
-        } else if self
-            .steps
-            .iter()
-            .any(|step| step.outcome == Outcome::Failed)
-        {
+        } else if counts.failed > 0 {
             1
         } else {
             0
@@ -506,21 +522,10 @@ impl Report {
     }
 
     fn junit(&self) -> String {
-        let failures = self
-            .steps
-            .iter()
-            .filter(|step| step.outcome == Outcome::Failed)
-            .count();
-        let errors = self
-            .steps
-            .iter()
-            .filter(|step| step.outcome == Outcome::Error)
-            .count();
-        let skipped = self
-            .steps
-            .iter()
-            .filter(|step| step.outcome == Outcome::Skipped)
-            .count();
+        let counts = self.counts();
+        let failures = counts.failed;
+        let errors = counts.errored;
+        let skipped = counts.skipped;
         let total = self.steps.iter().map(|step| step.duration_ms).sum::<u128>() as f64 / 1000.0;
 
         let mut out = String::new();
@@ -754,16 +759,7 @@ impl Report {
     }
 
     fn ndjson(&self) -> String {
-        let failed = self
-            .steps
-            .iter()
-            .filter(|step| step.outcome == Outcome::Failed)
-            .count();
-        let errored = self
-            .steps
-            .iter()
-            .filter(|step| step.outcome == Outcome::Error)
-            .count();
+        let counts = self.counts();
         let mut out = String::new();
 
         let run = serde_json::json!({
@@ -814,11 +810,11 @@ impl Report {
 
         let summary = serde_json::json!({
             "type": "summary",
-            "status": self.status_word(),
+            "status": self.status_word_with(&counts),
             "steps": self.steps.len(),
-            "failed": failed,
-            "errored": errored,
-            "missing": self.count(Outcome::Missing)
+            "failed": counts.failed,
+            "errored": counts.errored,
+            "missing": counts.missing
         });
         let _ = writeln!(
             out,
@@ -829,41 +825,31 @@ impl Report {
         out
     }
 
-    pub(crate) fn status_word(&self) -> &'static str {
-        match self.exit_code() {
-            0 => "passed",
-            1 => "failed",
-            _ if self.count(Outcome::Error) == 0 => "missing",
-            _ => "error",
+    fn status_word_with(&self, counts: &Counts) -> &'static str {
+        if counts.errored > 0 {
+            "error"
+        } else if counts.missing > 0 {
+            "missing"
+        } else if counts.failed > 0 {
+            "failed"
+        } else {
+            "passed"
         }
     }
 
-    fn count(&self, outcome: Outcome) -> usize {
-        self.steps
-            .iter()
-            .filter(|step| step.outcome == outcome)
-            .count()
+    pub(crate) fn status_word(&self) -> &'static str {
+        self.status_word_with(&self.counts())
     }
 
     pub(crate) fn summary(&self) -> String {
-        let failed = self
-            .steps
-            .iter()
-            .filter(|step| step.outcome == Outcome::Failed)
-            .count();
-        let errored = self
-            .steps
-            .iter()
-            .filter(|step| step.outcome == Outcome::Error)
-            .count();
-
+        let counts = self.counts();
         format!(
             "status={} steps={} failed={} errored={} missing={}",
-            self.status_word(),
+            self.status_word_with(&counts),
             self.steps.len(),
-            failed,
-            errored,
-            self.count(Outcome::Missing),
+            counts.failed,
+            counts.errored,
+            counts.missing,
         )
     }
 }
@@ -891,21 +877,7 @@ fn code_fence(value: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
-fn xml_attr(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-fn xml_text(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
+use crate::escape::{xml_attr, xml_text};
 
 fn escape(value: &str) -> String {
     value

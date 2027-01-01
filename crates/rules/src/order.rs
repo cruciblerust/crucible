@@ -72,20 +72,38 @@ pub fn order<T: Ordered>(mut items: Vec<T>, by: &str, seed: u64) -> Result<Vec<T
         ));
     }
     match by {
-        "default" => {}
-        "reverse" => items.reverse(),
-        "random" => shuffle(&mut items, seed),
-        "size" => items.sort_by_key(|item| rules.size_rank(item.size())),
-        "duration" => items.sort_by(|a, b| a.duration().total_cmp(&b.duration())),
+        "default" => Ok(items),
+        "reverse" => {
+            items.reverse();
+            Ok(items)
+        }
+        "random" => {
+            shuffle(&mut items, seed);
+            Ok(items)
+        }
+        "size" => {
+            items.sort_by_cached_key(|item| rules.size_rank(item.size()));
+            Ok(items)
+        }
+        "duration" => {
+            let mut keyed: Vec<(f64, T)> = items
+                .into_iter()
+                .map(|item| (item.duration(), item))
+                .collect();
+            keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+            Ok(keyed.into_iter().map(|(_, item)| item).collect())
+        }
         // The highest score first; a tie runs the shorter first.
-        "defects" => items.sort_by(|a, b| {
-            b.defect_score()
-                .total_cmp(&a.defect_score())
-                .then(a.duration().total_cmp(&b.duration()))
-        }),
-        other => return Err(format!("the order {other:?} has no code here")),
+        "defects" => {
+            let mut keyed: Vec<((f64, f64), T)> = items
+                .into_iter()
+                .map(|item| ((item.defect_score(), item.duration()), item))
+                .collect();
+            keyed.sort_by(|a, b| b.0.0.total_cmp(&a.0.0).then(a.0.1.total_cmp(&b.0.1)));
+            Ok(keyed.into_iter().map(|(_, item)| item).collect())
+        }
+        other => Err(format!("the order {other:?} has no code here")),
     }
-    Ok(items)
 }
 
 #[cfg(test)]

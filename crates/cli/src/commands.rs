@@ -7,29 +7,59 @@ use serde_json::Value;
 
 use super::{Declared, run_config};
 
+/// The value of `--flag VALUE` or `--flag=VALUE` in `args`.
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    let prefix = format!("{flag}=");
+    let mut at = 0;
+    while at < args.len() {
+        let arg = &args[at];
+        if arg == flag {
+            return args.get(at + 1).cloned();
+        }
+        if let Some(value) = arg.strip_prefix(&prefix) {
+            return Some(value.to_owned());
+        }
+        at += 1;
+    }
+    None
+}
+
 pub(super) fn root_from_args(args: &[String]) -> PathBuf {
-    args.iter()
-        .position(|arg| arg == "--root")
-        .and_then(|at| args.get(at + 1))
+    arg_value(args, "--root")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
 }
 
-pub(super) fn tree_stamp(root: &Path) -> Option<u64> {
-    fn walk(dir: &Path, hash: &mut u64) {
+/// The project's configured cache folder, for the offline subcommands.
+pub(super) fn cache_directory(root: &Path, args: &[String]) -> PathBuf {
+    let explicit = arg_value(args, "--config").map(PathBuf::from);
+    let declared = if args.iter().any(|arg| arg == "--no-config") {
+        Declared::default()
+    } else {
+        Declared::read_config(root, explicit.as_deref()).unwrap_or_default()
+    };
+    match declared.cache_directory.as_deref().unwrap_or(super::CACHE) {
+        path if Path::new(path).is_absolute() => PathBuf::from(path),
+        path => root.join(path),
+    }
+}
+
+pub(super) fn tree_stamp(root: &Path, cache: Option<&Path>) -> Option<u64> {
+    fn walk(root: &Path, dir: &Path, cache: Option<&Path>, hash: &mut u64) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
+            let path = entry.path();
             if matches!(
                 name.as_ref(),
                 ".git" | ".crucible.cache" | "target" | "vendor" | "node_modules"
-            ) {
+            ) || cache.is_some_and(|cache| cache == path)
+            {
                 continue;
             }
-            let path = entry.path();
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
@@ -38,17 +68,13 @@ pub(super) fn tree_stamp(root: &Path) -> Option<u64> {
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_nanos() as u64);
-            for byte in path
-                .to_string_lossy()
-                .bytes()
-                .chain(name.bytes())
-                .chain(stamp.to_le_bytes())
-            {
+            let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+            for byte in relative.bytes().chain(stamp.to_le_bytes()) {
                 *hash ^= u64::from(byte);
                 *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
             }
             if meta.is_dir() {
-                walk(&path, hash);
+                walk(root, &path, cache, hash);
             }
         }
     }
@@ -56,7 +82,7 @@ pub(super) fn tree_stamp(root: &Path) -> Option<u64> {
         return None;
     }
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    walk(root, &mut hash);
+    walk(root, root, cache, &mut hash);
     Some(hash)
 }
 
@@ -78,14 +104,7 @@ fn has_js_tests(root: &Path) -> bool {
                 if walk(&path) {
                     return true;
                 }
-            } else if name.ends_with(".test.ts")
-                || name.ends_with(".test.tsx")
-                || name.ends_with(".test.js")
-                || name.ends_with(".test.mjs")
-                || name.ends_with(".spec.ts")
-                || name.ends_with(".spec.js")
-                || name.ends_with(".spec.mjs")
-            {
+            } else if crucible_js::is_test_file(&name) {
                 return true;
             }
         }
@@ -96,11 +115,7 @@ fn has_js_tests(root: &Path) -> bool {
 
 pub(super) fn print_config(args: &[String]) -> ExitCode {
     let root = root_from_args(args);
-    let explicit = args
-        .windows(2)
-        .find(|pair| pair[0] == "--config")
-        .and_then(|pair| pair.get(1))
-        .map(PathBuf::from);
+    let explicit = arg_value(args, "--config").map(PathBuf::from);
     let declared = if args.iter().any(|arg| arg == "--no-config") {
         Ok(Declared::default())
     } else {
@@ -271,9 +286,9 @@ pub(super) fn migrate_config(args: &[String]) -> ExitCode {
 }
 
 pub(super) fn coverage_by_line(
-    root: &Path,
+    cache: &Path,
 ) -> Result<BTreeMap<String, BTreeMap<u64, BTreeSet<String>>>, String> {
-    let path = root.join(".crucible.cache/coverage-lines.json");
+    let path = cache.join("coverage-lines.json");
     let text = fs::read_to_string(&path)
         .map_err(|_| "no coverage-lines.json; run with --coverage first".to_owned())?;
     let value = serde_json::from_str::<Value>(&text)
@@ -315,6 +330,7 @@ pub(super) fn mutate(args: &[String]) -> ExitCode {
         }
     }
     let root = root_from_args(args);
+    let cache = cache_directory(&root, args);
     let mut target: Option<(String, u64)> = None;
     let mut require_detected = false;
     let mut json_path: Option<PathBuf> = None;
@@ -341,7 +357,7 @@ pub(super) fn mutate(args: &[String]) -> ExitCode {
         }
         at += 1;
     }
-    let by_file = match coverage_by_line(&root) {
+    let by_file = match coverage_by_line(&cache) {
         Ok(by_file) => by_file,
         Err(why) => {
             eprintln!("mutate: {why}");
@@ -468,7 +484,8 @@ pub(super) fn mutate(args: &[String]) -> ExitCode {
 
 pub(super) fn mutation_index(args: &[String]) -> ExitCode {
     let root = root_from_args(args);
-    let by_file = match coverage_by_line(&root) {
+    let cache = cache_directory(&root, args);
+    let by_file = match coverage_by_line(&cache) {
         Ok(by_file) => by_file,
         Err(why) => {
             eprintln!("mutation-index: {why}");
@@ -495,12 +512,8 @@ pub(super) fn mutation_index(args: &[String]) -> ExitCode {
             })
             .collect(),
     );
-    if let Some(at) = args
-        .iter()
-        .position(|arg| arg == "--out")
-        .and_then(|at| args.get(at + 1))
-    {
-        if let Err(why) = fs::write(at, serde_json::to_string_pretty(&out).unwrap_or_default()) {
+    if let Some(at) = arg_value(args, "--out") {
+        if let Err(why) = fs::write(&at, serde_json::to_string_pretty(&out).unwrap_or_default()) {
             eprintln!("mutation-index: {why}");
             return ExitCode::from(2);
         }

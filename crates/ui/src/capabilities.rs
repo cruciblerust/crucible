@@ -41,10 +41,9 @@ impl Capabilities {
             .term
             .as_deref()
             .is_none_or(|term| term.is_empty() || matches!(term, "dumb" | "unknown"));
-        let ci = env
-            .ci
-            .as_deref()
-            .is_some_and(|ci| !matches!(ci.to_ascii_lowercase().as_str(), "" | "0" | "false"));
+        let ci = env.ci.as_deref().is_some_and(|ci| {
+            !ci.is_empty() && !ci.eq_ignore_ascii_case("0") && !ci.eq_ignore_ascii_case("false")
+        });
 
         Self {
             color: !env.no_color && !dumb && (env.force_color || env.tty),

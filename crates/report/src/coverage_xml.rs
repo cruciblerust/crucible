@@ -58,9 +58,14 @@ pub fn write(
         for (function, coverage, ran, _) in measured(file, structure) {
             functions += 1;
             tested += u64::from(ran);
-            let span: Vec<u64> = (function.start..=function.end)
-                .filter_map(|line| file.lines.get(&line).copied())
-                .collect();
+            let mut executable_lines = 0usize;
+            let mut executed_lines = 0usize;
+            for line in function.start..=function.end {
+                if let Some(hits) = file.lines.get(&line) {
+                    executable_lines += 1;
+                    executed_lines += usize::from(*hits > 0);
+                }
+            }
             let signature = if function.visibility == "public" {
                 format!("{}()", function.name)
             } else {
@@ -73,8 +78,8 @@ pub fn write(
                 function.start,
                 function.end,
                 report_number(crap(function.complexity, coverage)),
-                span.len(),
-                span.iter().filter(|hits| **hits > 0).count(),
+                executable_lines,
+                executed_lines,
                 report_number(coverage),
             ));
         }
@@ -152,21 +157,7 @@ fn source(text: &str, structure: &dyn Structure) -> String {
 
 /// The hex SHA-1 of `bytes`: PHP's `sha1()`, which names each file's document.
 pub fn sha1(bytes: &[u8]) -> String {
-    let mut state: [u32; 5] = [
-        0x6745_2301,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let mut message = bytes.to_vec();
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&((bytes.len() as u64) * 8).to_be_bytes());
-
-    for block in message.as_chunks::<64>().0 {
+    fn compress(state: &mut [u32; 5], block: &[u8; 64]) {
         let mut words = [0u32; 80];
         for (index, word) in block.as_chunks::<4>().0.iter().enumerate() {
             words[index] = u32::from_be_bytes(*word);
@@ -176,7 +167,7 @@ pub fn sha1(bytes: &[u8]) -> String {
                 (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16])
                     .rotate_left(1);
         }
-        let [mut a, mut b, mut c, mut d, mut e] = state;
+        let [mut a, mut b, mut c, mut d, mut e] = *state;
         for (index, word) in words.iter().enumerate() {
             let (f, k) = match index {
                 0..=19 => ((b & c) | (!b & d), 0x5A82_7999),
@@ -197,7 +188,33 @@ pub fn sha1(bytes: &[u8]) -> String {
         }
     }
 
-    state.iter().map(|word| format!("{word:08x}")).collect()
+    let mut state: [u32; 5] = [
+        0x6745_2301,
+        0xEFCD_AB89,
+        0x98BA_DCFE,
+        0x1032_5476,
+        0xC3D2_E1F0,
+    ];
+    let full = bytes.len() / 64 * 64;
+    for block in bytes[..full].as_chunks::<64>().0 {
+        compress(&mut state, block);
+    }
+    let rest = &bytes[full..];
+    let mut tail = [0u8; 128];
+    tail[..rest.len()].copy_from_slice(rest);
+    tail[rest.len()] = 0x80;
+    let padded = if rest.len() < 56 { 64 } else { 128 };
+    tail[padded - 8..padded].copy_from_slice(&((bytes.len() as u64) * 8).to_be_bytes());
+    for block in tail[..padded].as_chunks::<64>().0 {
+        compress(&mut state, block);
+    }
+
+    let mut out = String::with_capacity(40);
+    use std::fmt::Write as _;
+    for word in state {
+        let _ = write!(&mut out, "{word:08x}");
+    }
+    out
 }
 
 /// PHP's `date('D M j G:i:s T Y')` in UTC.

@@ -7,7 +7,7 @@
 //! of the fingerprint, so filtered/tagged runs reuse only their own entries;
 //! a declared browser also hashes the project's frontend assets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -67,6 +67,7 @@ impl ResultCache {
         php_version: &str,
         variation: &str,
         enabled: bool,
+        project: Option<&ProjectSnapshot>,
     ) -> Self {
         if !enabled || files.is_empty() {
             return Self::disabled(cache_dir);
@@ -80,19 +81,23 @@ impl ResultCache {
         if eligible.is_empty() {
             return Self::disabled(cache_dir);
         }
+        let eligible_set: BTreeSet<&str> = eligible.iter().map(String::as_str).collect();
         let Some(closures) = graph_closures(runner, php, root, bootstrap, &eligible) else {
+            return Self::disabled(cache_dir);
+        };
+        let Some(project) = project else {
             return Self::disabled(cache_dir);
         };
         let coverage_edges = crate::select::coverage_edges(cache_dir);
         let config = format!(
             "{}\0{variation}",
-            config_hash(root, config_path, bootstrap, declared, php_version)
+            config_hash(root, config_path, bootstrap, declared, php_version, project)
         );
         // Each project file is read and hashed once for all test files.
         let mut hashes: BTreeMap<String, String> = BTreeMap::new();
         let mut planned = BTreeMap::new();
         for file in files {
-            if !eligible.contains(file) {
+            if !eligible_set.contains(file.as_str()) {
                 planned.insert(file.clone(), None);
                 continue;
             }
@@ -260,6 +265,7 @@ fn config_hash(
     bootstrap: Option<&Path>,
     declared: &Declared,
     php_version: &str,
+    project: &ProjectSnapshot,
 ) -> String {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(cache::WRITER.as_bytes());
@@ -305,68 +311,81 @@ fn config_hash(
     // any PHP source change invalidates cached files instead of risking a
     // false green. A declared browser also reads the frontend sources and
     // stylesheets its pages load.
-    bytes.extend_from_slice(
-        cache::sha256::hex(
-            project_php(root, &declared.source, declared.browser.is_some()).as_bytes(),
-        )
-        .as_bytes(),
-    );
+    let project = if declared.browser.is_some() {
+        project.with_frontend()
+    } else {
+        project.php()
+    };
+    bytes.extend_from_slice(cache::sha256::hex(project.as_bytes()).as_bytes());
     bytes.push(0);
     cache::sha256::hex(&bytes)
 }
 
-pub(crate) fn project_php(root: &Path, sources: &[String], browser: bool) -> String {
-    fn walk(root: &Path, dir: &Path, sources: &[String], browser: bool, found: &mut Vec<String>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir() {
-                if name.starts_with('.')
-                    || matches!(
-                        name.as_str(),
-                        "vendor" | "node_modules" | "target" | "storage"
-                    )
-                {
-                    continue;
-                }
-                walk(root, &path, sources, browser, found);
-            } else if path.is_file() {
-                let relative = slashed(root, &path);
-                let in_source = sources.iter().any(|source| {
-                    let prefix = source.trim_end_matches('/');
-                    relative == prefix
-                        || relative
-                            .strip_prefix(prefix)
-                            .is_some_and(|rest| rest.starts_with('/'))
-                });
-                let extension = path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                let under_tests = relative.starts_with("tests/")
-                    || relative.starts_with("test/")
-                    || relative.starts_with("spec/");
-                let data = matches!(
-                    extension.as_str(),
-                    "php"
-                        | "inc"
-                        | "phtml"
-                        | "json"
-                        | "yaml"
-                        | "yml"
-                        | "xml"
-                        | "ini"
-                        | "env"
-                        | "sql"
-                        | "csv"
-                        | "txt"
-                );
-                let frontend = browser
-                    && matches!(
+/// The project's PHP, data and (when a browser is declared) frontend files,
+/// each read and hashed once for both the result cache and PHPStan's cache.
+pub(crate) struct ProjectSnapshot {
+    php: String,
+    with_frontend: String,
+}
+
+impl ProjectSnapshot {
+    pub fn new(root: &Path, sources: &[String], browser: bool) -> Self {
+        fn walk(
+            root: &Path,
+            dir: &Path,
+            sources: &[String],
+            browser: bool,
+            found: &mut Vec<String>,
+        ) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    if name.starts_with('.')
+                        || matches!(
+                            name.as_str(),
+                            "vendor" | "node_modules" | "target" | "storage"
+                        )
+                    {
+                        continue;
+                    }
+                    walk(root, &path, sources, browser, found);
+                } else if path.is_file() {
+                    let relative = slashed(root, &path);
+                    let in_source = sources.iter().any(|source| {
+                        let prefix = source.trim_end_matches('/');
+                        relative == prefix
+                            || relative
+                                .strip_prefix(prefix)
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    });
+                    let extension = path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let under_tests = relative.starts_with("tests/")
+                        || relative.starts_with("test/")
+                        || relative.starts_with("spec/");
+                    let data = matches!(
+                        extension.as_str(),
+                        "php"
+                            | "inc"
+                            | "phtml"
+                            | "json"
+                            | "yaml"
+                            | "yml"
+                            | "xml"
+                            | "ini"
+                            | "env"
+                            | "sql"
+                            | "csv"
+                            | "txt"
+                    );
+                    let frontend = matches!(
                         extension.as_str(),
                         "js" | "mjs"
                             | "cjs"
@@ -390,32 +409,115 @@ pub(crate) fn project_php(root: &Path, sources: &[String], browser: bool) -> Str
                             | "woff"
                             | "woff2"
                     );
-                if in_source || under_tests || data || frontend {
-                    found.push(relative);
+                    if in_source || under_tests || data || (browser && frontend) {
+                        found.push(relative);
+                    }
                 }
             }
         }
-    }
-    fn slashed(root: &Path, path: &Path) -> String {
-        path.strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/")
-    }
-    let mut files = Vec::new();
-    walk(root, root, sources, browser, &mut files);
-    files.sort();
-    files.dedup();
-    let mut text = String::new();
-    for file in files {
-        text.push_str(&file);
-        text.push('\0');
-        if let Ok(content) = fs::read(root.join(&file)) {
-            text.push_str(&cache::sha256::hex(&content));
+        fn slashed(root: &Path, path: &Path) -> String {
+            path.strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/")
         }
-        text.push('\n');
+        let mut files = Vec::new();
+        walk(root, root, sources, browser, &mut files);
+        files.sort();
+        files.dedup();
+        let mut php = String::new();
+        let mut with_frontend = String::new();
+        for file in files {
+            let relative = Path::new(&file);
+            let extension = relative
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let base = {
+                let in_source = sources.iter().any(|source| {
+                    let prefix = source.trim_end_matches('/');
+                    file == prefix
+                        || file
+                            .strip_prefix(prefix)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                });
+                let under_tests = file.starts_with("tests/")
+                    || file.starts_with("test/")
+                    || file.starts_with("spec/");
+                let data = matches!(
+                    extension.as_str(),
+                    "php"
+                        | "inc"
+                        | "phtml"
+                        | "json"
+                        | "yaml"
+                        | "yml"
+                        | "xml"
+                        | "ini"
+                        | "env"
+                        | "sql"
+                        | "csv"
+                        | "txt"
+                );
+                in_source || under_tests || data
+            };
+            let content = fs::read(root.join(&file)).ok();
+            let line = |text: &mut String| {
+                text.push_str(&file);
+                text.push('\0');
+                if let Some(content) = &content {
+                    text.push_str(&cache::sha256::hex(content));
+                }
+                text.push('\n');
+            };
+            if base {
+                line(&mut php);
+            }
+            if browser && (base || is_frontend(&extension)) {
+                line(&mut with_frontend);
+            }
+        }
+        if !browser {
+            with_frontend = php.clone();
+        }
+        Self { php, with_frontend }
     }
-    text
+
+    pub fn php(&self) -> &str {
+        &self.php
+    }
+
+    pub fn with_frontend(&self) -> &str {
+        &self.with_frontend
+    }
+}
+
+fn is_frontend(extension: &str) -> bool {
+    matches!(
+        extension,
+        "js" | "mjs"
+            | "cjs"
+            | "jsx"
+            | "ts"
+            | "tsx"
+            | "vue"
+            | "svelte"
+            | "html"
+            | "css"
+            | "scss"
+            | "sass"
+            | "less"
+            | "svg"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "ico"
+            | "woff"
+            | "woff2"
+    )
 }
 
 fn fingerprint_for(

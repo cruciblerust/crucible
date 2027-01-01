@@ -26,6 +26,7 @@ use std::sync::mpsc;
 use std::thread;
 
 use crucible_js::pool::{self, Said};
+use serde_json::Value;
 
 use crate::Message;
 use crate::declared::{Js, JsTest};
@@ -200,8 +201,11 @@ pub(crate) fn configures(file: &str) -> bool {
 }
 
 fn is_module(file: &str) -> bool {
-    file.rsplit_once('.')
-        .is_some_and(|(_, ext)| MODULES.contains(&ext.to_ascii_lowercase().as_str()))
+    file.rsplit_once('.').is_some_and(|(_, ext)| {
+        MODULES
+            .iter()
+            .any(|module| module.eq_ignore_ascii_case(ext))
+    })
 }
 
 /// The files a change runs, of `files`, and what the run says about it.
@@ -322,12 +326,8 @@ pub fn groups_with(
 ) -> Result<Vec<RunnerGroup>, String> {
     let mut groups: BTreeMap<String, RunnerGroup> = BTreeMap::new();
     for file in files {
-        let context = contexts
-            .get(file)
-            .and_then(serde_json::Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let name = match context.get("js_runner") {
+        let context = contexts.get(file).and_then(serde_json::Value::as_object);
+        let name = match context.and_then(|context| context.get("js_runner")) {
             Some(serde_json::Value::String(name)) if !name.trim().is_empty() => name.clone(),
             Some(_) => {
                 return Err(format!(
@@ -409,16 +409,16 @@ pub fn write_meta(
     cache: &Path,
     contexts: &BTreeMap<String, serde_json::Value>,
 ) -> Result<Option<PathBuf>, String> {
-    let map: serde_json::Map<String, serde_json::Value> = contexts
+    let map: BTreeMap<&str, &serde_json::Value> = contexts
         .iter()
         .filter(|(_, context)| context.as_object().is_some_and(|map| !map.is_empty()))
-        .map(|(file, context)| (file.clone(), context.clone()))
+        .map(|(file, context)| (file.as_str(), context))
         .collect();
     if map.is_empty() {
         return Ok(None);
     }
     let path = cache.join("js-meta.json");
-    let text = serde_json::to_string(&serde_json::Value::Object(map)).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(&map).map_err(|e| e.to_string())?;
     crate::cache::replace(&path, &text)?;
     Ok(Some(path))
 }
@@ -603,6 +603,8 @@ pub fn coverage_artifacts(
     source: &[String],
 ) -> Result<(), String> {
     let mut converter = crucible_js::coverage::Converter::new(root, source);
+    // The same source files are named by many test files; hash each once.
+    let mut source_hashes: BTreeMap<String, String> = BTreeMap::new();
     for file in files {
         let raw = dir.join(format!("{}.v8.json", file.replace('/', "__")));
         let Ok(text) = std::fs::read_to_string(&raw) else {
@@ -631,8 +633,14 @@ pub fn coverage_artifacts(
         }
         let mut hashes = serde_json::Map::new();
         for path in named {
+            if let Some(hash) = source_hashes.get(&path) {
+                hashes.insert(path, Value::from(hash.as_str()));
+                continue;
+            }
             if let Ok(bytes) = std::fs::read(root.join(&path)) {
-                hashes.insert(path, crate::cache::sha256::hex(&bytes).into());
+                let hash = crate::cache::sha256::hex(&bytes);
+                hashes.insert(path.clone(), Value::from(hash.as_str()));
+                source_hashes.insert(path, hash);
             }
         }
         artifact["hashes"] = serde_json::Value::Object(hashes);

@@ -150,39 +150,57 @@ impl Merged {
         let mut edges: BTreeMap<String, Vec<String>> = object(&old["edges"])
             .map(|(test, files)| (test.clone(), texts(files)))
             .collect();
+        let mut seen: BTreeMap<String, BTreeSet<String>> = edges
+            .iter()
+            .map(|(test, files)| (test.clone(), files.iter().cloned().collect()))
+            .collect();
         let mut hashes: BTreeMap<String, String> = object(&old["hashes"])
             .filter_map(|(file, hash)| hash.as_str().map(|hash| (file.clone(), hash.to_owned())))
             .collect();
         for (id, by_file) in &self.tests {
             let test = id.split("::").next().unwrap_or(id).to_owned();
-            let known = edges.entry(test).or_default();
+            let known = edges.entry(test.clone()).or_default();
+            let known_set = seen.entry(test).or_default();
             for source in by_file.keys() {
-                if !known.contains(source) {
+                if known_set.insert(source.clone()) {
                     known.push(source.clone());
                 }
             }
         }
         edges.retain(|test, _| root.join(test).is_file());
-        hashes.extend(self.hashes.clone());
+        for (path, hash) in &self.hashes {
+            hashes.insert(path.clone(), hash.clone());
+        }
         replace(
             &path,
             &json!({ "version": 2, "edges": edges, "hashes": hashes }),
         )
     }
 
+    /// Every source file's covered lines, unioned across the tests that ran it.
+    fn covered_by_file(&self) -> BTreeMap<&str, BTreeSet<u64>> {
+        let mut covered: BTreeMap<&str, BTreeSet<u64>> = BTreeMap::new();
+        for by_file in self.tests.values() {
+            for (file, lines) in by_file {
+                covered
+                    .entry(file.as_str())
+                    .or_default()
+                    .extend(lines.iter().copied());
+            }
+        }
+        covered
+    }
+
     /// Total covered and executable lines, for --min.
     pub fn totals(&self) -> (usize, usize) {
+        let covered_by_file = self.covered_by_file();
         let mut covered = 0usize;
         let mut total = 0usize;
         for (file, executable) in &self.executable {
-            let hit: BTreeSet<u64> = self
-                .tests
-                .values()
-                .filter_map(|by_file| by_file.get(file))
-                .flat_map(|lines| lines.iter().copied())
-                .collect();
             total += executable.len();
-            covered += executable.iter().filter(|line| hit.contains(line)).count();
+            if let Some(hit) = covered_by_file.get(file.as_str()) {
+                covered += executable.iter().filter(|line| hit.contains(line)).count();
+            }
         }
         (covered, total)
     }
@@ -193,17 +211,9 @@ impl Merged {
         outputs: &BTreeMap<String, PathBuf>,
         _root: &Path,
     ) -> Result<(), String> {
+        let covered_by_file = self.covered_by_file();
+        let (hit, all) = self.totals();
         for (flag, path) in outputs {
-            let mut covered_by_file: BTreeMap<&str, BTreeSet<u64>> = BTreeMap::new();
-            for by_file in self.tests.values() {
-                for (file, lines) in by_file {
-                    covered_by_file
-                        .entry(file.as_str())
-                        .or_default()
-                        .extend(lines.iter().copied());
-                }
-            }
-            let (hit, all) = self.totals();
             let rate = if all == 0 {
                 0.0
             } else {
@@ -267,16 +277,7 @@ impl Merged {
         root: &Path,
         declared: &Declared,
     ) -> io::Result<bool> {
-        let ran: BTreeMap<&str, BTreeSet<u64>> = self
-            .tests
-            .values()
-            .flat_map(|by_file| by_file.iter())
-            .fold(BTreeMap::new(), |mut ran, (file, lines)| {
-                ran.entry(file.as_str())
-                    .or_insert_with(BTreeSet::new)
-                    .extend(lines.iter().copied());
-                ran
-            });
+        let ran = self.covered_by_file();
         let score = |file: &str| -> (usize, usize, Vec<u64>) {
             let executable = &self.executable[file];
             let covered = ran.get(file);
@@ -290,8 +291,10 @@ impl Merged {
 
         writeln!(out, "Coverage")?;
         let (mut covered, mut total) = (0, 0);
+        let mut scores: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
         for file in self.executable.keys() {
             let (hit, all, missed) = score(file);
+            scores.insert(file.as_str(), (hit, all));
             covered += hit;
             total += all;
             if !missed.is_empty() {
@@ -302,12 +305,11 @@ impl Merged {
         let mut holds = true;
         for (name, target) in &declared.coverage {
             let prefix = format!("{}/", target.path);
-            let (hit, all) = self
-                .executable
-                .keys()
-                .filter(|file| file.starts_with(&prefix))
-                .map(|file| score(file))
-                .fold((0, 0), |(h, a), (hit, all, _)| (h + hit, a + all));
+            let (hit, all) = scores
+                .iter()
+                .filter(|(file, _)| file.starts_with(&prefix))
+                .map(|(_, (hit, all))| (*hit, *all))
+                .fold((0, 0), |(h, a), (hit, all)| (h + hit, a + all));
             let floored = floored(hit, all);
             let verdict = if all == 0 {
                 holds = false;

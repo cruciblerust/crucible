@@ -138,15 +138,19 @@ pub fn measured(source: &SourceFile, structure: &dyn Structure) -> Vec<(Method, 
         .methods(&source.source)
         .into_iter()
         .filter_map(|method| {
-            let span: Vec<u64> = (method.start..=method.end)
-                .filter_map(|line| source.lines.get(&line).copied())
-                .collect();
-            if span.is_empty() {
+            let mut total = 0usize;
+            let mut executed = 0usize;
+            for line in method.start..=method.end {
+                if let Some(hits) = source.lines.get(&line) {
+                    total += 1;
+                    executed += usize::from(*hits > 0);
+                }
+            }
+            if total == 0 {
                 return None;
             }
-            let executed = span.iter().filter(|hits| **hits > 0).count();
-            let coverage = 100.0 * executed as f64 / span.len() as f64;
-            Some((method, coverage, executed > 0, executed == span.len()))
+            let coverage = 100.0 * executed as f64 / total as f64;
+            Some((method, coverage, executed > 0, executed == total))
         })
         .collect()
 }
@@ -216,12 +220,7 @@ fn metrics(counts: &Counts, keys: &[&str]) -> String {
 }
 
 pub fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    crate::escape::xml(value)
 }
 
 fn add(into: &mut Counts, from: &Counts) {
@@ -249,6 +248,9 @@ fn file(source: &SourceFile, open: bool, structure: &dyn Structure) -> (String, 
         *counts.entry("methods").or_default() += 1;
         *counts.entry("coveredmethods").or_default() += u64::from(whole);
 
+        if method_rows.contains_key(&method.start) {
+            continue;
+        }
         let row = if open {
             let signature = signature(&method, &method.name);
             format!(

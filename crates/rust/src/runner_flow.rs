@@ -67,19 +67,25 @@ pub(super) fn markdown_commands(
 
     let crates = markdown::crates(&metadata.stdout, &built.stdout);
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    // Canonicalize each manifest once, not once per Markdown file.
+    let crates_by_directory: std::collections::HashMap<PathBuf, &markdown::Crates> = crates
+        .iter()
+        .map(|(manifest, crates)| {
+            (
+                manifest
+                    .canonicalize()
+                    .unwrap_or_else(|_| manifest.to_path_buf()),
+                crates,
+            )
+        })
+        .collect();
 
     let commands = files
         .into_iter()
         .map(|(directory, file)| {
-            let package = crates
-                .iter()
-                .find(|(manifest, _)| {
-                    manifest
-                        .canonicalize()
-                        .unwrap_or_else(|_| manifest.to_path_buf())
-                        == directory
-                })
-                .map(|(_, crates)| crates.clone())
+            let package = crates_by_directory
+                .get(&directory)
+                .map(|crates| (*crates).clone())
                 .unwrap_or_default();
             // Named from the workspace root, so two packages' files never share
             // a name; run in the package's directory, as Cargo runs doctests.
@@ -160,10 +166,11 @@ pub(super) fn list_runners(
             runners::listed(&text)
         };
 
+        let configured = runners::Configured::new(metadata)?;
         for (directory, file) in files {
             let markdown = std::fs::read_to_string(file)?;
             let document = file.strip_prefix(&canonical).unwrap_or(file);
-            for runner in runners::for_package(metadata, directory)? {
+            for runner in configured.for_package(directory)? {
                 if !runner.stdin || runner.list.is_empty() {
                     continue;
                 }
@@ -184,7 +191,7 @@ pub(super) fn list_runners(
             .into_iter()
             .map(|(directory, _)| directory)
             .collect::<Vec<_>>();
-        for (directory, runner) in runners::report_sources(metadata, &canonical, &directories)? {
+        for (directory, runner) in configured.report_sources(&canonical, &directories)? {
             if !runner.list.is_empty() {
                 for (name, file) in list(&runner, &directory, None)? {
                     names.push(RunnerListed {
@@ -354,8 +361,9 @@ pub(super) fn run_runners(
     let folder = runner_folder();
 
     let outcome = (|| -> Result<()> {
+        let configured = runners::Configured::new(metadata)?;
         for (directory, file) in files {
-            let runners = runners::for_package(metadata, directory)?;
+            let runners = configured.for_package(directory)?;
             let markdown = std::fs::read_to_string(file)?;
             let document = file.strip_prefix(&canonical).unwrap_or(file);
 
@@ -398,7 +406,6 @@ pub(super) fn run_report_sources(
     tests_failed: bool,
     only: Option<&[String]>,
 ) -> (Option<usize>, Option<usize>) {
-    let started = Instant::now();
     if only.is_some_and(<[String]>::is_empty) {
         return (Some(0), Some(0));
     }
@@ -475,6 +482,7 @@ pub(super) fn run_report_sources(
             continue;
         }
         let folder = runner_folder();
+        let started = Instant::now();
         let mut totals = RunnerTotals::default();
         let outcome = fold_runner(
             &runner,

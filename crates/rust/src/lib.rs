@@ -610,7 +610,12 @@ fn run() -> Result<()> {
         let mut linked = Step::passed("laravel-rust", Some(0), 0);
         linked.detail = Some(framework::linked());
         report.steps.push(linked);
-        emit(&report, format, &cli.reports)?;
+        let doctor_plugins = if cli.reports.is_empty() {
+            std::collections::BTreeMap::new()
+        } else {
+            plugins::load(&root).unwrap_or_default()
+        };
+        emit(&report, format, &cli.reports, &root, &doctor_plugins)?;
         std::process::exit(report.exit_code());
     }
 
@@ -730,11 +735,11 @@ fn run() -> Result<()> {
     if cli.watch {
         if live {
             let report = tui::watch(&cli, &root, &config, capabilities, kind, fullscreen)?;
-            emit(&report, format, &cli.reports)?;
+            emit(&report, format, &cli.reports, &root, &plugins)?;
             std::process::exit(report.exit_code());
         }
 
-        return watch_loop(&cli, &root, &config, format);
+        return watch_loop(&cli, &root, &config, format, &plugins);
     }
 
     let log = event_log(&cli, &root, &config, sinks)?;
@@ -775,9 +780,9 @@ fn run() -> Result<()> {
     }
 
     if replaced {
-        write_reports(&report, &cli.reports)?;
+        write_reports(&report, &cli.reports, &root, &plugins)?;
     } else {
-        emit(&report, format, &cli.reports)?;
+        emit(&report, format, &cli.reports, &root, &plugins)?;
     }
     std::process::exit(report.exit_code());
 }
@@ -897,9 +902,15 @@ fn event_log(
     Ok(Some(std::sync::Arc::new(std::sync::Mutex::new(log))))
 }
 
-fn emit(report: &Report, format: Format, reports: &[ReportTarget]) -> Result<()> {
+fn emit(
+    report: &Report,
+    format: Format,
+    reports: &[ReportTarget],
+    root: &Path,
+    plugins: &std::collections::BTreeMap<String, plugins::Plugin>,
+) -> Result<()> {
     print!("{}", report.render(format));
-    write_reports(report, reports)
+    write_reports(report, reports, root, plugins)
 }
 
 /// Crucible's own report formats and views, as `extensions` lists them (D-050).
@@ -999,14 +1010,22 @@ fn extension_entries(
 /// when it is already there.
 fn run_init(root: &Path) -> Result<i32> {
     let path = root.join(config::FILE);
-    if path.exists() {
-        println!("A crucible.toml already exists in {}.", root.display());
-        return Ok(1);
+    let result = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, init::starter().as_bytes()));
+    match result {
+        Ok(()) => {
+            println!("Created {}.", path.display());
+            Ok(0)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            println!("A crucible.toml already exists in {}.", root.display());
+            Ok(1)
+        }
+        Err(error) => Err(error).with_context(|| format!("could not write {}", path.display())),
     }
-    std::fs::write(&path, init::starter())
-        .with_context(|| format!("could not write {}", path.display()))?;
-    println!("Created {}.", path.display());
-    Ok(0)
 }
 
 /// `cargo crucible extensions [--key NAME] [--format human|json]` (D-050).
@@ -1123,18 +1142,17 @@ fn report_plugins(
     Ok(())
 }
 
-fn write_reports(report: &Report, reports: &[ReportTarget]) -> Result<()> {
-    let root = std::env::current_dir()?;
-    let plugins = if reports.is_empty() {
-        std::collections::BTreeMap::new()
-    } else {
-        plugins::load(&root).unwrap_or_default()
-    };
-    report_plugins(reports, &plugins)?;
+fn write_reports(
+    report: &Report,
+    reports: &[ReportTarget],
+    root: &Path,
+    plugins: &std::collections::BTreeMap<String, plugins::Plugin>,
+) -> Result<()> {
+    report_plugins(reports, plugins)?;
 
     for target in reports {
-        if let Some(plugin) = plugins::named(&plugins, plugins::Kind::ReportFormat, &target.name) {
-            plugins::report(plugin, &root, &report.render(Format::Json), &target.path)?;
+        if let Some(plugin) = plugins::named(plugins, plugins::Kind::ReportFormat, &target.name) {
+            plugins::report(plugin, root, &report.render(Format::Json), &target.path)?;
             continue;
         }
         let Some(format) = target.format else {
@@ -1350,6 +1368,8 @@ fn catalog_tests(root: &Path, packages: &[String], config: &Config) -> Result<Ve
             "cargo",
             &[list.clone(), words(&["--ignored"])].concat(),
         )?;
+        let ignored: std::collections::BTreeSet<&str> =
+            ignored.iter().map(String::as_str).collect();
         for name in listed(root, "cargo", &list)? {
             let (file, line) = place(directory, &name).unzip();
             tests.push(catalog::Test {
@@ -1357,7 +1377,7 @@ fn catalog_tests(root: &Path, packages: &[String], config: &Config) -> Result<Ve
                 package: package.clone(),
                 target: catalog::Target::Doc,
                 marks: catalog::Marks {
-                    ignored: ignored.contains(&name).then(String::new),
+                    ignored: ignored.contains(name.as_str()).then(String::new),
                     ..catalog::Marks::default()
                 },
                 name,
@@ -2038,39 +2058,6 @@ fn run_ordered(
     seed: u64,
     options: TestOptions<'_>,
 ) -> Result<OrderedRun> {
-    let metadata = command::run(
-        root,
-        "cargo",
-        &["metadata", "--format-version", "1", "--no-deps"].map(str::to_string),
-    )?;
-    if !metadata.success() {
-        anyhow::bail!("{}", failure_detail(&metadata));
-    }
-    let metadata: serde_json::Value = serde_json::from_str(&metadata.stdout)?;
-    let target_directory = PathBuf::from(metadata["target_directory"].as_str().unwrap_or("target"));
-    let rustc = |args: &[&str]| -> Result<String> {
-        let output = command::run(
-            root,
-            "rustc",
-            &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(),
-        )?;
-        Ok(output.stdout)
-    };
-    let sysroot = PathBuf::from(rustc(&["--print", "sysroot"])?.trim());
-    let host = rustc(&["-vV"])?
-        .lines()
-        .find_map(|line| line.strip_prefix("host: ").map(str::to_string))
-        .unwrap_or_default();
-    let package = |name: &str| {
-        metadata["packages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|package| package["name"] == name)
-            .cloned()
-            .unwrap_or_default()
-    };
-
     let mut history = order::History::load(config.cache_directory());
     let tests = order::order(
         tests
@@ -2099,30 +2086,79 @@ fn run_ordered(
     };
     let mut flaky = Vec::new();
     let mut spent = Vec::new();
+    if tests.is_empty() {
+        history.save(config.cache_directory())?;
+        return Ok(OrderedRun {
+            output,
+            flaky,
+            spent,
+        });
+    }
+
+    let metadata = command::run(
+        root,
+        "cargo",
+        &["metadata", "--format-version", "1", "--no-deps"].map(str::to_string),
+    )?;
+    if !metadata.success() {
+        anyhow::bail!("{}", failure_detail(&metadata));
+    }
+    let metadata: serde_json::Value = serde_json::from_str(&metadata.stdout)?;
+    let target_directory = PathBuf::from(metadata["target_directory"].as_str().unwrap_or("target"));
+    let rustc = |args: &[&str]| -> Result<String> {
+        let output = command::run(
+            root,
+            "rustc",
+            &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(),
+        )?;
+        Ok(output.stdout)
+    };
+    let sysroot = PathBuf::from(rustc(&["--print", "sysroot"])?.trim());
+    let host = rustc(&["-vV"])?
+        .lines()
+        .find_map(|line| line.strip_prefix("host: ").map(str::to_string))
+        .unwrap_or_default();
+    let packages: std::collections::HashMap<&str, &serde_json::Value> = metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|package| Some((package["name"].as_str()?, package)))
+        .collect();
+    let no_package = serde_json::Value::Null;
+    let inherited = std::env::var_os(if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else if cfg!(windows) {
+        "PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    });
+    let mut environments: std::collections::HashMap<String, (PathBuf, Vec<(String, String)>)> =
+        std::collections::HashMap::new();
 
     'tests: for test in &tests {
         let Some(executable) = &test.executable else {
             continue;
         };
-        let package = package(&test.package);
-        let directory = package["manifest_path"]
-            .as_str()
-            .and_then(|manifest| Path::new(manifest).parent())
-            .unwrap_or(root)
-            .to_path_buf();
-        let env = ordered::cargo_env(
-            &package,
-            &target_directory,
-            &sysroot,
-            &host,
-            std::env::var_os(if cfg!(target_os = "macos") {
-                "DYLD_FALLBACK_LIBRARY_PATH"
-            } else if cfg!(windows) {
-                "PATH"
-            } else {
-                "LD_LIBRARY_PATH"
-            }),
-        );
+        let id = test.id();
+        let (directory, env) = environments.entry(test.package.clone()).or_insert_with(|| {
+            let package = packages
+                .get(test.package.as_str())
+                .copied()
+                .unwrap_or(&no_package);
+            let directory = package["manifest_path"]
+                .as_str()
+                .and_then(|manifest| Path::new(manifest).parent())
+                .unwrap_or(root)
+                .to_path_buf();
+            let env = ordered::cargo_env(
+                package,
+                &target_directory,
+                &sysroot,
+                &host,
+                inherited.clone(),
+            );
+            (directory, env)
+        });
         let args = ["--exact", &test.name].map(str::to_string);
 
         for _ in 0..cli.repeat.unwrap_or(1) {
@@ -2131,10 +2167,10 @@ fn run_ordered(
             let (ran, outcome, seconds) = loop {
                 let started = Instant::now();
                 let ran = command::run_with_env(
-                    &directory,
+                    directory,
                     &executable.display().to_string(),
                     &args,
-                    &env,
+                    env,
                 )?;
                 let seconds = started.elapsed().as_secs_f64();
                 attempts += seconds;
@@ -2155,12 +2191,12 @@ fn run_ordered(
             let passed_on_retry = attempt > 0 && outcome == order::Kept::Passed;
             // An ignored test ran nothing; the profile lists what ran (D-048).
             if outcome != order::Kept::Skipped {
-                spent.push((test.id(), attempts));
+                spent.push((id.clone(), attempts));
             }
             if passed_on_retry {
-                flaky.push(test.id());
+                flaky.push(id.clone());
             }
-            history.record(&test.id(), outcome, Some(seconds), passed_on_retry);
+            history.record(&id, outcome, Some(seconds), passed_on_retry);
             progress.send(Event::TestFinished {
                 name: test.name.clone(),
                 outcome: match outcome {
@@ -3059,7 +3095,13 @@ fn run_configured_checks(
     }
 }
 
-fn watch_loop(cli: &Cli, root: &Path, config: &Config, format: Format) -> Result<()> {
+fn watch_loop(
+    cli: &Cli,
+    root: &Path,
+    config: &Config,
+    format: Format,
+    plugins: &std::collections::BTreeMap<String, plugins::Plugin>,
+) -> Result<()> {
     if format == Format::Pdf {
         anyhow::bail!(
             "--watch does not stream PDF; use human, agent, json, markdown, junit, sarif or ndjson"
@@ -3076,7 +3118,7 @@ fn watch_loop(cli: &Cli, root: &Path, config: &Config, format: Format) -> Result
                 if !rendered.ends_with('\n') {
                     println!();
                 }
-                if let Err(error) = write_reports(&report, &cli.reports) {
+                if let Err(error) = write_reports(&report, &cli.reports, root, plugins) {
                     eprintln!("crucible: {error:#}");
                 }
             }

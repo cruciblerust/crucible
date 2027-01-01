@@ -763,6 +763,8 @@ fn extra_reports_are_written_and_parents_created() {
             format: Some(Format::Junit),
             path: path.clone(),
         }],
+        directory.path(),
+        &std::collections::BTreeMap::new(),
     )
     .expect("write");
 

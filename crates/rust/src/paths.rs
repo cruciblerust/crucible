@@ -101,6 +101,7 @@ pub fn instrument(source: &str, file: &str) -> Option<Instrumented> {
     starts.extend(source.match_indices('\n').map(|(at, _)| at + 1));
     let mut instrumenter = Instrumenter {
         source,
+        ascii: source.is_ascii(),
         starts,
         file,
         edits: Vec::new(),
@@ -138,6 +139,8 @@ struct Edit {
 
 struct Instrumenter<'s> {
     source: &'s str,
+    /// Whether byte and character columns agree, avoiding a per-edit scan.
+    ascii: bool,
     /// The byte offset each line starts at.
     starts: Vec<usize>,
     file: &'s str,
@@ -157,6 +160,12 @@ impl Instrumenter<'_> {
         let Some(&start) = self.starts.get(at.line.wrapping_sub(1)) else {
             return self.source.len();
         };
+        if self.ascii {
+            return start
+                .checked_add(at.column)
+                .filter(|offset| *offset <= self.source.len())
+                .unwrap_or(self.source.len());
+        }
         self.source[start..]
             .char_indices()
             .nth(at.column)
@@ -1193,10 +1202,9 @@ fn copy_tree(from: &Path, to: &Path, skip: &[PathBuf]) -> Result<()> {
         let kind = entry.file_type()?;
         if kind.is_dir() {
             let hidden = name.to_string_lossy().starts_with('.') && name != ".cargo";
-            let output = name == "target"
-                || skip
-                    .iter()
-                    .any(|skipped| path.canonicalize().is_ok_and(|path| &path == skipped));
+            // `from` starts at the canonical workspace root, so a descendant's
+            // path is canonical too; comparing it directly avoids a syscall per folder.
+            let output = name == "target" || skip.contains(&path);
             if !hidden && !output {
                 copy_tree(&path, &to.join(&name), skip)?;
             }
