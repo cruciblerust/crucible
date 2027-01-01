@@ -326,6 +326,9 @@ pub fn discover_with(
     _source: &[&str],
     scan: &[String],
 ) -> io::Result<Vec<String>> {
+    use crucible_rules::glob::Glob;
+
+    let scan_globs: Vec<Glob> = scan.iter().map(|pattern| Glob::new(pattern)).collect();
     let mut found = Vec::new();
     for path in paths {
         let path = if path.is_absolute() {
@@ -334,13 +337,11 @@ pub fn discover_with(
             root.join(path)
         };
         if path.is_dir() {
-            walk(root, &path, scan, &mut found)?;
+            walk(root, &path, &scan_globs, &mut found)?;
         } else if path.is_file() {
             let relative = relative_to(root, &path)?;
             if !path.extension().is_some_and(|extension| extension == "php")
-                || scan
-                    .iter()
-                    .any(|pattern| crucible_rules::glob::matches(pattern, &relative))
+                || scan_globs.iter().any(|pattern| pattern.is_match(&relative))
             {
                 found.push(path);
             }
@@ -352,13 +353,13 @@ pub fn discover_with(
         }
     }
     if !scan.is_empty() {
-        let mut by_prefix: std::collections::BTreeMap<String, Vec<String>> =
+        let mut by_prefix: std::collections::BTreeMap<String, Vec<Glob>> =
             std::collections::BTreeMap::new();
-        for pattern in scan {
+        for (pattern, glob) in scan.iter().zip(&scan_globs) {
             by_prefix
                 .entry(crucible_rules::glob::root_prefix(pattern))
                 .or_default()
-                .push(pattern.clone());
+                .push(glob.clone());
         }
         for (prefix, patterns) in by_prefix {
             let start = if prefix.is_empty() {
@@ -398,11 +399,21 @@ fn relative_to(root: &Path, path: &Path) -> io::Result<String> {
         })
 }
 
-fn scan_root(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>) -> io::Result<()> {
+fn scan_root(
+    root: &Path,
+    dir: &Path,
+    scan: &[crucible_rules::glob::Glob],
+    found: &mut Vec<PathBuf>,
+) -> io::Result<()> {
     walk_dir(root, dir, scan, true, false, true, found)
 }
 
-fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>) -> io::Result<()> {
+fn walk(
+    root: &Path,
+    dir: &Path,
+    scan: &[crucible_rules::glob::Glob],
+    found: &mut Vec<PathBuf>,
+) -> io::Result<()> {
     walk_dir(root, dir, scan, false, true, false, found)
 }
 
@@ -410,7 +421,7 @@ fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<PathBuf>) -> i
 fn walk_dir(
     root: &Path,
     dir: &Path,
-    scan: &[String],
+    scan: &[crucible_rules::glob::Glob],
     skip_heavy: bool,
     markdown: bool,
     ignore_unreadable: bool,
@@ -452,11 +463,15 @@ fn walk_dir(
     Ok(())
 }
 
-fn php_candidate(root: &Path, path: &Path, name: &str, scan: &[String]) -> bool {
+fn php_candidate(
+    root: &Path,
+    path: &Path,
+    name: &str,
+    scan: &[crucible_rules::glob::Glob],
+) -> bool {
     name.ends_with(".php")
         && scan.iter().any(|pattern| {
-            relative_to(root, path)
-                .is_ok_and(|relative| crucible_rules::glob::matches(pattern, &relative))
+            relative_to(root, path).is_ok_and(|relative| pattern.is_match(&relative))
         })
         && inline(&fs::read_to_string(path).unwrap_or_default())
 }

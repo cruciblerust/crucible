@@ -220,9 +220,10 @@ fn is_source(path: &str, source: &[String]) -> bool {
     if source.is_empty() {
         return !crate::is_test_file(path);
     }
-    source
-        .iter()
-        .any(|folder| path.starts_with(&format!("{}/", folder.trim_end_matches('/'))))
+    source.iter().any(|folder| {
+        path.strip_prefix(folder.trim_end_matches('/'))
+            .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
 fn ranges(value: &Value) -> Vec<Range> {

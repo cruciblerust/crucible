@@ -1,5 +1,23 @@
 # Crucible — Released
 
+## v1.8.1 — 2027-01-01
+
+`cargo-crucible` 1.8.1 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-ui`, `crucible-php`, `crucible-js` and `crucible-rust`, all 1.8.1.
+
+Changed:
+
+- Split the CLI and Rust orchestration entry points into focused modules (`args`, `commands`,
+  `worker`, `flow`, `runner_flow`) without changing CLI behavior or output.
+- Added a compiled `glob::Glob` matcher and a cached `frontmatter::ContextReader` so repeated
+  discovery, filtering and ancestor frontmatter reads avoid reparsing and redundant allocations.
+- Optimized Laravel analysis with a single views/template walk, parsed-file reuse for orphan
+  checks, a function-name index for route and template handlers, and incremental template target
+  line counting.
+- Reused compiled scan globs in PHP and JavaScript discovery, avoided per-folder allocations in
+  JavaScript coverage path matching, and removed full-document CRLF copies when Markdown input
+  already uses LF.
+
 ## v1.8.0 — 2026-12-30
 
 `cargo-crucible` 1.8.0 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,

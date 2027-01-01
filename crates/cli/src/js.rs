@@ -33,11 +33,30 @@ use crate::js_cache::JsResultCache;
 use crate::result_cache::CachedTest;
 use crate::select::Change;
 
-/// The JavaScript test files under `path`, relative to the root. Every
+/// The JavaScript test files under `paths`, relative to the root. Every
 /// `*.crucible.md` holding a `js`/`ts` fence is included; standalone script
 /// files are included only when a `[scan] js` glob matches them, and
 /// [`filter`] narrows the list to `[js] include`/`exclude`.
-pub fn collect(root: &Path, path: &Path, found: &mut Vec<String>, scan: &[String]) {
+pub fn collect_many(root: &Path, paths: &[PathBuf], found: &mut Vec<String>, scan: &[String]) {
+    let scan = compile_globs(scan);
+    for path in paths {
+        collect_with(root, path, found, &scan);
+    }
+}
+
+fn compile_globs(patterns: &[String]) -> Vec<crucible_rules::glob::Glob> {
+    patterns
+        .iter()
+        .map(|pattern| crucible_rules::glob::Glob::new(pattern))
+        .collect()
+}
+
+fn collect_with(
+    root: &Path,
+    path: &Path,
+    found: &mut Vec<String>,
+    scan: &[crucible_rules::glob::Glob],
+) {
     let absolute = root.join(path);
     if absolute.is_file() {
         let relative = relative(root, &absolute);
@@ -60,7 +79,7 @@ pub fn collect(root: &Path, path: &Path, found: &mut Vec<String>, scan: &[String
             continue;
         }
         if entry.is_dir() {
-            collect(root, &entry, found, scan);
+            collect_with(root, &entry, found, scan);
         } else {
             let relative = relative(root, &entry);
             if js_test_file(&entry, &relative, scan) {
@@ -70,7 +89,7 @@ pub fn collect(root: &Path, path: &Path, found: &mut Vec<String>, scan: &[String
     }
 }
 
-fn js_test_file(path: &Path, relative_name: &str, scan: &[String]) -> bool {
+fn js_test_file(path: &Path, relative_name: &str, scan: &[crucible_rules::glob::Glob]) -> bool {
     let name = relative_name.rsplit('/').next().unwrap_or(relative_name);
     if name.ends_with(".crucible.md") {
         return std::fs::read_to_string(path)
@@ -79,8 +98,7 @@ fn js_test_file(path: &Path, relative_name: &str, scan: &[String]) -> bool {
     if name.ends_with(".json") || !crucible_js::is_script(name) {
         return false;
     }
-    scan.iter()
-        .any(|pattern| crucible_rules::glob::matches(pattern, relative_name))
+    scan.iter().any(|pattern| pattern.is_match(relative_name))
 }
 
 /// Standalone scripts anywhere under `root` matching a `[scan] js` glob,
@@ -90,12 +108,12 @@ pub fn scan(root: &Path, scan: &[String], found: &mut Vec<String>) {
     if scan.is_empty() {
         return;
     }
-    let mut by_prefix: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut by_prefix: BTreeMap<String, Vec<crucible_rules::glob::Glob>> = BTreeMap::new();
     for pattern in scan {
         by_prefix
             .entry(crucible_rules::glob::root_prefix(pattern))
             .or_default()
-            .push(pattern.clone());
+            .push(crucible_rules::glob::Glob::new(pattern));
     }
     for (prefix, patterns) in by_prefix {
         let start = if prefix.is_empty() {
@@ -109,7 +127,7 @@ pub fn scan(root: &Path, scan: &[String], found: &mut Vec<String>) {
     }
 }
 
-fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<String>) {
+fn walk(root: &Path, dir: &Path, scan: &[crucible_rules::glob::Glob], found: &mut Vec<String>) {
     for entry in crate::paths::sorted_entries(dir) {
         let name = entry
             .file_name()
@@ -128,9 +146,7 @@ fn walk(root: &Path, dir: &Path, scan: &[String], found: &mut Vec<String>) {
             let name = relative.rsplit('/').next().unwrap_or(&relative);
             if !name.ends_with(".json")
                 && crucible_js::is_script(name)
-                && scan
-                    .iter()
-                    .any(|pattern| crucible_rules::glob::matches(pattern, &relative))
+                && scan.iter().any(|pattern| pattern.is_match(&relative))
             {
                 found.push(relative);
             }
@@ -245,21 +261,26 @@ pub fn impact(
 /// `exclude` patterns allow: the same globs apply to `*.crucible.md` documents
 /// and standalone script files.
 pub fn filter(files: &mut Vec<String>, test: &JsTest) {
+    use crucible_rules::glob::Glob;
+
+    let exclude: Vec<Glob> = test
+        .exclude
+        .iter()
+        .map(|pattern| Glob::new(pattern))
+        .collect();
+    let include: Option<Vec<Glob>> = test
+        .include
+        .as_ref()
+        .map(|patterns| patterns.iter().map(|pattern| Glob::new(pattern)).collect());
     files.retain(|file| {
         let normalized = file.replace('\\', "/");
         let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
-        if test
-            .exclude
-            .iter()
-            .any(|pattern| crucible_rules::glob::matches(pattern, normalized))
-        {
+        if exclude.iter().any(|pattern| pattern.is_match(normalized)) {
             return false;
         }
-        test.include.as_ref().is_none_or(|patterns| {
-            patterns
-                .iter()
-                .any(|pattern| crucible_rules::glob::matches(pattern, normalized))
-        })
+        include
+            .as_ref()
+            .is_none_or(|patterns| patterns.iter().any(|pattern| pattern.is_match(normalized)))
     });
 }
 
@@ -281,9 +302,10 @@ pub fn contexts(
     root: &Path,
     files: &[String],
 ) -> Result<BTreeMap<String, serde_json::Value>, String> {
+    let mut reader = crucible_rules::frontmatter::ContextReader::new(root);
     let mut map = BTreeMap::new();
     for file in files {
-        let context = crucible_rules::frontmatter::context_for(root, file)?;
+        let context = reader.context(file)?;
         map.insert(file.clone(), serde_json::Value::Object(context));
     }
     Ok(map)

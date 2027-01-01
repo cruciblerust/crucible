@@ -4,6 +4,7 @@
 //! The fences compile to line-preserving PHP under the cache and one PHPStan
 //! analysis decides them.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -366,7 +367,11 @@ fn slashed_relative(root: &Path, path: &Path) -> String {
 /// assertions and expected type-error lines inside them. None when the
 /// document has no `types` fence.
 fn compile_doc(markdown: &str) -> Option<(String, Vec<(u64, ExpectedKind)>)> {
-    let normalized = markdown.replace("\r\n", "\n");
+    let normalized: Cow<'_, str> = if markdown.contains("\r\n") {
+        Cow::Owned(markdown.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(markdown)
+    };
     let lines: Vec<&str> = normalized.lines().collect();
     let all = crucible_rules::frontmatter::fences(markdown);
     let types: Vec<_> = all

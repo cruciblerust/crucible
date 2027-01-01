@@ -55,6 +55,7 @@ pub fn analyze_with(root: &Path, config: Option<&crate::config::Config>) -> Resu
 
     let ignored = ignored_rules_with(&metadata, config)?;
     let mut index = Index::default();
+    let mut parsed_files = BTreeMap::new();
 
     for file in source_files(root)? {
         let source = fs::read_to_string(&file)
@@ -64,13 +65,20 @@ pub fn analyze_with(root: &Path, config: Option<&crate::config::Config>) -> Resu
         let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
         let module = module_for(root, &file);
         index.collect(&parsed, &relative, &module);
+        parsed_files.insert(file, parsed);
     }
 
+    let views = available_views(root)?;
     let mut findings = index.check();
-    findings.extend(template_route_findings(root, &index.functions)?);
-    findings.extend(template_target_findings(root)?);
-    findings.extend(missing_views(root, &index.views)?);
-    findings.extend(orphan_modules(root)?);
+    findings.extend(template_findings_with(
+        root,
+        views.as_ref(),
+        &index.functions,
+    )?);
+    if let Some(views) = views.as_ref() {
+        findings.extend(missing_views_against(views, &index.views));
+    }
+    findings.extend(orphan_modules_with(root, &parsed_files)?);
 
     let before = findings.len();
     findings.retain(|finding| !ignored.contains(finding.rule));
@@ -191,7 +199,7 @@ fn ignored_rules_with(
 
 fn validated(rules: BTreeSet<String>) -> Result<BTreeSet<String>> {
     for rule in &rules {
-        if !rule_names().contains(&rule.as_str()) {
+        if !RULES.iter().any(|(name, _)| *name == rule) {
             bail!(
                 "unknown Laravel rule `{rule}` in `crucible.laravel.ignore`; known rules: {}",
                 rule_names().join(", ")
@@ -231,7 +239,7 @@ fn collect_ignored(metadata: &serde_json::Value, rules: &mut BTreeSet<String>) -
         let Some(rule) = rule.as_str() else {
             bail!("`crucible.laravel.ignore` entries must be strings");
         };
-        rules.insert(rule.to_string());
+        rules.insert(rule.to_owned());
     }
 
     Ok(())
@@ -312,6 +320,8 @@ impl Index {
     fn check(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
         let mut seen_routes: BTreeMap<String, Vec<(String, PathBuf, usize)>> = BTreeMap::new();
+        let functions = FunctionIndex::new(&self.functions);
+        let mut routed = vec![false; self.functions.len()];
 
         for route in &self.routes {
             if let Some(uri) = &route.uri
@@ -344,18 +354,18 @@ impl Index {
                 }
             }
 
-            if let Some(handler) = &route.handler
-                && !self
-                    .functions
-                    .iter()
-                    .any(|function| handler_matches(handler, function))
-            {
-                findings.push(Finding {
-                    rule: "route-handler",
-                    file: route.file.clone(),
-                    line: route.line,
-                    message: format!("route handler `{handler}` is not a function in this project"),
-                });
+            if let Some(handler) = &route.handler {
+                let found = functions.for_each_match(handler, |index| routed[index] = true);
+                if !found {
+                    findings.push(Finding {
+                        rule: "route-handler",
+                        file: route.file.clone(),
+                        line: route.line,
+                        message: format!(
+                            "route handler `{handler}` is not a function in this project"
+                        ),
+                    });
+                }
             }
         }
 
@@ -402,7 +412,7 @@ impl Index {
             }
         }
 
-        for function in &self.functions {
+        for (index, function) in self.functions.iter().enumerate() {
             if !function.public
                 || !is_handler_module(&function.module)
                 || !is_standard_action(&function.name)
@@ -410,12 +420,7 @@ impl Index {
                 continue;
             }
 
-            let route_registered = self.routes.iter().any(|route| {
-                route
-                    .handler
-                    .as_deref()
-                    .is_some_and(|handler| handler_matches(handler, function))
-            });
+            let route_registered = routed[index];
             let resource_registered = self.resources.iter().any(|resource| {
                 function.module.ends_with(&resource.module)
                     && resource
@@ -785,30 +790,65 @@ fn normalize_uri(uri: &str) -> String {
 }
 
 fn handler_matches(handler: &str, function: &Function) -> bool {
-    let segments = handler
-        .split("::")
-        .filter(|segment| !matches!(*segment, "crate" | "self"))
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    let Some(name) = segments.last() else {
+    let mut segments = handler
+        .rsplit("::")
+        .filter(|segment| !matches!(*segment, "crate" | "self"));
+    let Some(name) = segments.next() else {
         return false;
     };
-
-    if function.name != *name {
+    if function.name != name {
         return false;
     }
+    let mut module = function.module.iter().rev();
+    segments.all(|segment| module.next().is_some_and(|part| part == segment))
+}
 
-    if segments.len() == 1 {
-        return true;
+/// Functions by name, so route and template handler checks look only at the
+/// functions whose name can match instead of scanning every function.
+struct FunctionIndex<'a> {
+    functions: &'a [Function],
+    by_name: BTreeMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> FunctionIndex<'a> {
+    fn new(functions: &'a [Function]) -> Self {
+        let mut by_name: BTreeMap<&'a str, Vec<usize>> = BTreeMap::new();
+        for (index, function) in functions.iter().enumerate() {
+            by_name
+                .entry(function.name.as_str())
+                .or_default()
+                .push(index);
+        }
+        Self { functions, by_name }
     }
 
-    function.module.ends_with(&segments[..segments.len() - 1])
+    fn for_each_match(&self, handler: &str, mut visit: impl FnMut(usize)) -> bool {
+        let name = handler
+            .split("::")
+            .filter(|segment| !matches!(*segment, "crate" | "self"))
+            .last();
+        let mut found = false;
+        if let Some(indices) = name.and_then(|name| self.by_name.get(name)) {
+            for &index in indices {
+                if handler_matches(handler, &self.functions[index]) {
+                    found = true;
+                    visit(index);
+                }
+            }
+        }
+        found
+    }
+
+    fn matches(&self, handler: &str) -> bool {
+        self.for_each_match(handler, |_| {})
+    }
 }
 
 #[derive(Default)]
 struct Views {
     stems: BTreeSet<String>,
     paths: BTreeSet<String>,
+    templates: Vec<PathBuf>,
 }
 
 impl Views {
@@ -828,6 +868,12 @@ fn available_views(root: &Path) -> Result<Option<Views>> {
 
     let mut views = Views::default();
     for file in files {
+        if matches!(
+            file.extension().and_then(|extension| extension.to_str()),
+            Some("html" | "jinja" | "md")
+        ) {
+            views.templates.push(file.clone());
+        }
         let Ok(relative) = file.strip_prefix(&directory) else {
             continue;
         };
@@ -843,12 +889,16 @@ fn available_views(root: &Path) -> Result<Option<Views>> {
     Ok(Some(views))
 }
 
+#[cfg(test)]
 fn missing_views(root: &Path, views: &[ViewRef]) -> Result<Vec<Finding>> {
     let Some(available) = available_views(root)? else {
         return Ok(Vec::new());
     };
+    Ok(missing_views_against(&available, views))
+}
 
-    Ok(views
+fn missing_views_against(available: &Views, views: &[ViewRef]) -> Vec<Finding> {
+    views
         .iter()
         .filter(|view| !view.name.contains("::"))
         .filter(|view| !available.contains(&view.name))
@@ -858,40 +908,32 @@ fn missing_views(root: &Path, views: &[ViewRef]) -> Result<Vec<Finding>> {
             line: view.line,
             message: format!("view `{}` is not a file under resources/views", view.name),
         })
-        .collect())
+        .collect()
 }
 
-/// Each template under `resources/views`, read, with its path from the root.
-fn each_template(
+/// Roadmap and target findings for every template under `resources/views`,
+/// reading each template once against the already-listed views.
+fn template_findings_with(
     root: &Path,
-    mut check: impl FnMut(&Path, &str, &mut Vec<Finding>),
+    available: Option<&Views>,
+    functions: &[Function],
 ) -> Result<Vec<Finding>> {
-    let views = root.join("resources/views");
+    let Some(available) = available else {
+        return Ok(Vec::new());
+    };
     let mut findings = Vec::new();
+    let functions = FunctionIndex::new(functions);
 
-    if views.is_dir() {
-        for file in template_files(&views)? {
-            let text = fs::read_to_string(&file)
-                .with_context(|| format!("could not read {}", file.display()))?;
-            let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
-            check(&relative, &text, &mut findings);
-        }
-    }
-
-    Ok(findings)
-}
-
-fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Finding>> {
-    each_template(root, |relative, text, findings| {
+    for file in &available.templates {
+        let text = fs::read_to_string(file)
+            .with_context(|| format!("could not read {}", file.display()))?;
+        let relative = file.strip_prefix(root).unwrap_or(file).to_path_buf();
         for (index, line) in text.lines().enumerate() {
             for name in route_names(line) {
-                if !functions
-                    .iter()
-                    .any(|function| handler_matches(&name, function))
-                {
+                if !functions.matches(&name) {
                     findings.push(Finding {
                         rule: "template-route",
-                        file: relative.to_path_buf(),
+                        file: relative.clone(),
                         line: index + 1,
                         message: format!(
                             "template route `{name}` is not a function in this project"
@@ -900,32 +942,26 @@ fn template_route_findings(root: &Path, functions: &[Function]) -> Result<Vec<Fi
                 }
             }
         }
-    })
-}
-
-fn template_target_findings(root: &Path) -> Result<Vec<Finding>> {
-    if !root.join("resources/views").is_dir() {
-        return Ok(Vec::new());
-    }
-
-    let Some(available) = available_views(root)? else {
-        return Ok(Vec::new());
-    };
-
-    each_template(root, |relative, text, findings| {
-        for (target, line) in template_targets(text) {
+        for (target, line) in template_targets(&text) {
             if target.contains("::") || available.contains(&target) {
                 continue;
             }
-
             findings.push(Finding {
                 rule: "template-target",
-                file: relative.to_path_buf(),
+                file: relative.clone(),
                 line,
                 message: format!("template `{target}` is not a file under resources/views"),
             });
         }
-    })
+    }
+
+    Ok(findings)
+}
+
+#[cfg(test)]
+fn template_findings(root: &Path, functions: &[Function]) -> Result<Vec<Finding>> {
+    let available = available_views(root)?;
+    template_findings_with(root, available.as_ref(), functions)
 }
 
 /// The literal `extends`, `include`, `import` and `from` targets in a
@@ -933,6 +969,8 @@ fn template_target_findings(root: &Path) -> Result<Vec<Finding>> {
 fn template_targets(text: &str) -> Vec<(String, usize)> {
     let mut targets = Vec::new();
     let mut cursor = 0;
+    let mut scanned = 0;
+    let mut line = 1;
 
     loop {
         let tag = text[cursor..]
@@ -948,6 +986,13 @@ fn template_targets(text: &str) -> Vec<(String, usize)> {
             (None, Some(comment)) => comment,
             (None, None) => break,
         };
+        if start > scanned {
+            line += text.as_bytes()[scanned..start]
+                .iter()
+                .filter(|byte| **byte == b'\n')
+                .count();
+            scanned = start;
+        }
 
         if is_comment {
             let Some(end) = text[start + 2..].find("#}") else {
@@ -962,7 +1007,6 @@ fn template_targets(text: &str) -> Vec<(String, usize)> {
         };
         let end = start + 2 + end_relative;
         let tag = text[start + 2..end].trim().trim_matches('-').trim();
-        let line = text[..start].bytes().filter(|byte| *byte == b'\n').count() + 1;
         cursor = end + 2;
 
         if tag == "raw" {
@@ -1007,18 +1051,6 @@ fn quoted_literal(text: &str) -> Option<String> {
     let rest = &text[quote.len_utf8()..];
     let end = rest.find(quote)?;
     Some(rest[..end].to_string())
-}
-
-fn template_files(directory: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    walk(directory, directory, &mut files)?;
-    files.retain(|path| {
-        matches!(
-            path.extension().and_then(|extension| extension.to_str()),
-            Some("html" | "jinja" | "md")
-        )
-    });
-    Ok(files)
 }
 
 fn route_names(line: &str) -> Vec<String> {
@@ -1157,7 +1189,15 @@ fn module_for(root: &Path, file: &Path) -> Vec<String> {
 /// A `.rs` file under `src/` that no `mod` declaration reaches. Rust skips it
 /// without a warning, which is exactly the class of bug the framework docs
 /// call out.
-pub fn orphan_modules(root: &Path) -> Result<Vec<Finding>> {
+#[cfg(test)]
+fn orphan_modules(root: &Path) -> Result<Vec<Finding>> {
+    orphan_modules_with(root, &BTreeMap::new())
+}
+
+fn orphan_modules_with(
+    root: &Path,
+    parsed_files: &BTreeMap<PathBuf, syn::File>,
+) -> Result<Vec<Finding>> {
     let src = root.join("src");
     if !src.is_dir() {
         return Ok(Vec::new());
@@ -1167,7 +1207,7 @@ pub fn orphan_modules(root: &Path) -> Result<Vec<Finding>> {
     for entry in ["lib.rs", "main.rs"] {
         let path = src.join(entry);
         if path.is_file() {
-            mark_module_file(&path, root, &mut reachable)?;
+            mark_module_file(&path, root, parsed_files, &mut reachable)?;
         }
     }
 
@@ -1176,7 +1216,16 @@ pub fn orphan_modules(root: &Path) -> Result<Vec<Finding>> {
     }
 
     let mut findings = Vec::new();
-    for file in rust_files(&src)? {
+    let files: Vec<PathBuf> = if parsed_files.is_empty() {
+        rust_files(&src)?
+    } else {
+        parsed_files
+            .keys()
+            .filter(|file| file.starts_with(&src))
+            .cloned()
+            .collect()
+    };
+    for file in files {
         let relative = file.strip_prefix(root).unwrap_or(&file);
 
         if relative.starts_with("src/bin")
@@ -1191,22 +1240,34 @@ pub fn orphan_modules(root: &Path) -> Result<Vec<Finding>> {
             rule: "orphan-module",
             file: relative.to_path_buf(),
             line: 1,
-            message: "no `mod` line reaches this file; Rust skips it without a warning".to_string(),
+            message: "no `mod` line reaches this file; Rust skips it without a warning".to_owned(),
         });
     }
 
     Ok(findings)
 }
 
-fn mark_module_file(path: &Path, root: &Path, reachable: &mut BTreeSet<PathBuf>) -> Result<()> {
+fn mark_module_file(
+    path: &Path,
+    root: &Path,
+    parsed_files: &BTreeMap<PathBuf, syn::File>,
+    reachable: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
     if !reachable.insert(path.to_path_buf()) {
         return Ok(());
     }
 
-    let source =
-        fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
-    let parsed =
-        syn::parse_file(&source).with_context(|| format!("could not parse {}", path.display()))?;
+    let owned;
+    let parsed = match parsed_files.get(path) {
+        Some(parsed) => parsed,
+        None => {
+            let source = fs::read_to_string(path)
+                .with_context(|| format!("could not read {}", path.display()))?;
+            owned = syn::parse_file(&source)
+                .with_context(|| format!("could not parse {}", path.display()))?;
+            &owned
+        }
+    };
 
     let parent = path.parent().unwrap_or(root);
     let stem = path
@@ -1219,13 +1280,14 @@ fn mark_module_file(path: &Path, root: &Path, reachable: &mut BTreeSet<PathBuf>)
         parent.join(stem)
     };
 
-    collect_modules(&parsed.items, &directory, root, reachable)
+    collect_modules(&parsed.items, &directory, root, parsed_files, reachable)
 }
 
 fn collect_modules(
     items: &[Item],
     directory: &Path,
     root: &Path,
+    parsed_files: &BTreeMap<PathBuf, syn::File>,
     reachable: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
     for item in items {
@@ -1236,14 +1298,20 @@ fn collect_modules(
         let name = module.ident.to_string();
 
         if let Some((_, inline)) = &module.content {
-            collect_modules(inline, &directory.join(&name), root, reachable)?;
+            collect_modules(
+                inline,
+                &directory.join(&name),
+                root,
+                parsed_files,
+                reachable,
+            )?;
             continue;
         }
 
         if let Some(path) = module_path_attribute(module, directory)
             && path.is_file()
         {
-            mark_module_file(&path, root, reachable)?;
+            mark_module_file(&path, root, parsed_files, reachable)?;
             continue;
         }
 
@@ -1251,9 +1319,9 @@ fn collect_modules(
         let nested = directory.join(&name).join("mod.rs");
 
         if flat.is_file() {
-            mark_module_file(&flat, root, reachable)?;
+            mark_module_file(&flat, root, parsed_files, reachable)?;
         } else if nested.is_file() {
-            mark_module_file(&nested, root, reachable)?;
+            mark_module_file(&nested, root, parsed_files, reachable)?;
         }
     }
 
@@ -2010,7 +2078,7 @@ laravel-rust = "0.2"
             ],
         );
 
-        let findings = template_target_findings(root).expect("targets");
+        let findings = template_findings(root, &[]).expect("targets");
         assert_eq!(1, findings.len());
         assert_eq!("template-target", findings[0].rule);
         assert_eq!(3, findings[0].line);
@@ -2048,7 +2116,7 @@ laravel-rust = "0.2"
             line: 1,
         }];
 
-        let findings = template_route_findings(root, &functions).expect("template routes");
+        let findings = template_findings(root, &functions).expect("template routes");
         assert_eq!(1, findings.len());
         assert_eq!("template-route", findings[0].rule);
         assert_eq!(2, findings[0].line);

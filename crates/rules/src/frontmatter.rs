@@ -4,7 +4,8 @@
 //! declarations and JS context; the Rust side for `CRUCIBLE_META_*` env.
 
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The YAML frontmatter block at the top of a Markdown file, if there is one.
@@ -392,7 +393,11 @@ pub fn legacy_declaration_keys(root: &Path) -> Vec<String> {
             }
         }
     }
-    let normalized = text.replace("\r\n", "\n");
+    let normalized: Cow<'_, str> = if text.contains("\r\n") {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(&text)
+    };
     let lines: Vec<&str> = normalized.lines().collect();
     for fence in fences(&text) {
         if fence.language != "json" || fence.start > lines.len() {
@@ -411,48 +416,85 @@ pub fn legacy_declaration_keys(root: &Path) -> Vec<String> {
     keys.into_iter().collect()
 }
 
+/// Reads the context of many files, parsing each ancestor scope frontmatter
+/// (`crucible.md`) once instead of once per file.
+pub struct ContextReader {
+    root: PathBuf,
+    scopes: HashMap<PathBuf, Option<Map<String, Value>>>,
+}
+
+impl ContextReader {
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            scopes: HashMap::new(),
+        }
+    }
+
+    /// The context `file` reads: ancestor scope frontmatter root first,
+    /// `vars` promoted to names of their own, as the PHP runner's
+    /// Context::values does.
+    pub fn context(&mut self, file: &str) -> Result<Map<String, Value>, String> {
+        let root = self.root.clone();
+        let mut meta = Map::new();
+        let root_scope = root.join("crucible.md");
+        if let Some(map) = self.scope(&root_scope)? {
+            merge_context(&mut meta, &map);
+        }
+        let file_dir = Path::new(file).parent().unwrap_or(Path::new(""));
+        let mut dir = PathBuf::new();
+        for part in file_dir.components() {
+            dir.push(part);
+            let scope = root.join(&dir).join("crucible.md");
+            if scope != root_scope
+                && let Some(map) = self.scope(&scope)?
+            {
+                merge_context(&mut meta, &map);
+            }
+        }
+        if !file.is_empty() {
+            let document = root.join(file);
+            if document.is_file() {
+                let map = read_frontmatter(&document)?;
+                if let Some(map) = map {
+                    merge_context(&mut meta, &map);
+                }
+            }
+        }
+        let vars = meta.remove("vars");
+        if let Some(Value::Object(vars)) = vars {
+            merge_context(&mut meta, &vars);
+        } else if let Some(other) = vars
+            && !other.is_null()
+        {
+            return Err("frontmatter `vars` is no mapping".to_owned());
+        }
+        Ok(meta)
+    }
+
+    fn scope(&mut self, path: &Path) -> Result<Option<Map<String, Value>>, String> {
+        if let Some(cached) = self.scopes.get(path) {
+            return Ok(cached.clone());
+        }
+        let map = if path.is_file() {
+            read_frontmatter(path)?
+        } else {
+            None
+        };
+        self.scopes.insert(path.to_path_buf(), map.clone());
+        Ok(map)
+    }
+}
+
+fn read_frontmatter(path: &Path) -> Result<Option<Map<String, Value>>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    frontmatter_values(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The context a file reads: ancestor scope frontmatter root first, `vars`
 /// promoted to names of their own, as the PHP runner's Context::values does.
 pub fn context_for(root: &Path, file: &str) -> Result<Map<String, Value>, String> {
-    let mut meta = Map::new();
-    let mut paths: Vec<std::path::PathBuf> = Vec::new();
-    let root_scope = root.join("crucible.md");
-    if root_scope.is_file() {
-        paths.push(root_scope);
-    }
-    let file_dir = Path::new(file).parent().unwrap_or(Path::new(""));
-    let mut dir = PathBuf::new();
-    for part in file_dir.components() {
-        dir.push(part);
-        let scope = root.join(&dir).join("crucible.md");
-        if scope.is_file() && scope != root.join("crucible.md") {
-            paths.push(scope);
-        }
-    }
-    if !file.is_empty() {
-        let document = root.join(file);
-        if document.is_file() {
-            paths.push(document);
-        }
-    }
-    for path in paths {
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if let Some(map) =
-            frontmatter_values(&text).map_err(|e| format!("{}: {e}", path.display()))?
-        {
-            merge_context(&mut meta, &map);
-        }
-    }
-    let vars = meta.remove("vars");
-    if let Some(Value::Object(vars)) = vars {
-        merge_context(&mut meta, &vars);
-    } else if let Some(other) = vars
-        && !other.is_null()
-    {
-        return Err("frontmatter `vars` is no mapping".to_owned());
-    }
-    Ok(meta)
+    ContextReader::new(root).context(file)
 }
 
 /// The environment variables a Rust test process reads for a merged context:
@@ -503,7 +545,11 @@ pub struct Fence {
 /// info string holds no backtick; a closing fence uses the same character at
 /// least as long. An unclosed fence runs to the end of the document.
 pub fn fences(markdown: &str) -> Vec<Fence> {
-    let normalized = markdown.replace("\r\n", "\n");
+    let normalized: Cow<'_, str> = if markdown.contains("\r\n") {
+        Cow::Owned(markdown.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(markdown)
+    };
     let lines: Vec<&str> = normalized.lines().collect();
     let mut found = Vec::new();
     let mut state: Option<(char, usize, usize, String, usize)> = None;

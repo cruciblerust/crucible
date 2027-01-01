@@ -1,7 +1,7 @@
 //! Glob patterns shared by discovery on every side: `*`, `**`, `?`, `[...]`,
 //! `{a,b}` and optional `?(...)`. Paths are compared with `/` separators.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
 
 /// The literal directory prefix a glob must start with, with its trailing
 /// `/`: `app/**/*.php` gives `app/`, `**/*.test.*` gives `""`. Discovery
@@ -19,20 +19,68 @@ pub fn root_prefix(pattern: &str) -> String {
 
 const MAX_GLOBS: usize = 256;
 
+/// A compiled glob pattern: brace and optional parts expanded and tokens
+/// built once, so matching many paths against one pattern costs no parsing.
+#[derive(Debug, Clone)]
+pub struct Glob {
+    alternatives: Vec<Vec<Token>>,
+    literal: Option<String>,
+}
+
+impl Glob {
+    /// Compiles `pattern`; patterns starting with `./` are normalized.
+    pub fn new(pattern: &str) -> Self {
+        let normalized = pattern.replace('\\', "/");
+        let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
+        let mut patterns = vec![normalized.to_owned()];
+        expand_braces(&mut patterns);
+        expand_optional(&mut patterns);
+        let alternatives: Vec<Vec<Token>> = patterns
+            .iter()
+            .take(MAX_GLOBS)
+            .map(|pattern| tokenize(pattern))
+            .collect();
+        let literal = match alternatives.as_slice() {
+            [tokens] => tokens
+                .iter()
+                .map(|token| match token {
+                    Token::Literal(ch) => Some(*ch),
+                    _ => None,
+                })
+                .collect::<Option<String>>(),
+            _ => None,
+        };
+        Self {
+            alternatives,
+            literal,
+        }
+    }
+
+    /// Whether the compiled pattern matches `text` (a path relative to the
+    /// project root, using `/` separators). A leading `./` is normalized.
+    pub fn is_match(&self, text: &str) -> bool {
+        let normalized: Cow<'_, str> = if text.contains('\\') {
+            Cow::Owned(text.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(text)
+        };
+        let text = normalized.strip_prefix("./").unwrap_or(&normalized);
+        if let Some(literal) = &self.literal {
+            return literal == text;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        self.alternatives
+            .iter()
+            .any(|tokens| matches_tokens(tokens, &chars))
+    }
+}
+
 /// Whether `pattern` matches `text` (a path relative to the project root,
 /// using `/` separators). Patterns starting with `./` are normalized.
+///
+/// Prefer [`Glob`] when matching more than one path against the same pattern.
 pub fn matches(pattern: &str, text: &str) -> bool {
-    let pattern = pattern.replace('\\', "/");
-    let pattern = pattern.strip_prefix("./").unwrap_or(&pattern).to_owned();
-    let text = text.replace('\\', "/");
-    let text = text.strip_prefix("./").unwrap_or(&text);
-    let mut patterns = vec![pattern];
-    expand_braces(&mut patterns);
-    expand_optional(&mut patterns);
-    patterns.iter().take(MAX_GLOBS).any(|pattern| {
-        let tokens = tokenize(pattern);
-        matches_tokens(&tokens, &text.chars().collect::<Vec<_>>())
-    })
+    Glob::new(pattern).is_match(text)
 }
 
 fn expand_braces(patterns: &mut Vec<String>) {
@@ -143,6 +191,7 @@ fn split_top(text: &str, separator: char) -> Vec<String> {
     parts
 }
 
+#[derive(Debug, Clone)]
 enum Token {
     Literal(char),
     AnyChar,
@@ -228,55 +277,69 @@ fn tokenize(pattern: &str) -> Vec<Token> {
 }
 
 fn matches_tokens(tokens: &[Token], text: &[char]) -> bool {
+    let width = text.len() + 1;
+    // 0 unknown, 1 false, 2 true.
+    let mut memo = vec![0u8; (tokens.len() + 1) * width];
+
     fn go(
         tokens: &[Token],
         text: &[char],
+        width: usize,
         ti: usize,
         tj: usize,
-        memo: &mut HashMap<(usize, usize), bool>,
+        memo: &mut [u8],
     ) -> bool {
-        if let Some(answer) = memo.get(&(ti, tj)) {
-            return *answer;
+        let cell = ti * width + tj;
+        match memo[cell] {
+            1 => return false,
+            2 => return true,
+            _ => {}
         }
         let answer = if ti == tokens.len() {
             tj == text.len()
         } else {
             match &tokens[ti] {
                 Token::Literal(ch) => {
-                    tj < text.len() && text[tj] == *ch && go(tokens, text, ti + 1, tj + 1, memo)
+                    tj < text.len()
+                        && text[tj] == *ch
+                        && go(tokens, text, width, ti + 1, tj + 1, memo)
                 }
                 Token::AnyChar => {
-                    tj < text.len() && text[tj] != '/' && go(tokens, text, ti + 1, tj + 1, memo)
+                    tj < text.len()
+                        && text[tj] != '/'
+                        && go(tokens, text, width, ti + 1, tj + 1, memo)
                 }
                 Token::AnyNonSlash => {
                     let mut end = tj;
                     while end < text.len() && text[end] != '/' {
                         end += 1;
                     }
-                    (tj..=end).any(|next| go(tokens, text, ti + 1, next, memo))
+                    (tj..=end).any(|next| go(tokens, text, width, ti + 1, next, memo))
                 }
                 Token::GlobStar => {
-                    (tj..=text.len()).any(|next| go(tokens, text, ti + 1, next, memo))
+                    (tj..=text.len()).any(|next| go(tokens, text, width, ti + 1, next, memo))
                 }
                 Token::GlobStarDir => {
-                    go(tokens, text, ti + 1, tj, memo)
-                        || (tj..text.len())
-                            .any(|end| text[end] == '/' && go(tokens, text, ti + 1, end + 1, memo))
+                    go(tokens, text, width, ti + 1, tj, memo)
+                        || (tj..text.len()).any(|end| {
+                            text[end] == '/' && go(tokens, text, width, ti + 1, end + 1, memo)
+                        })
                 }
                 Token::Class { negated, ranges } => {
                     tj < text.len() && {
                         let included = ranges
                             .iter()
                             .any(|(low, high)| text[tj] >= *low && text[tj] <= *high);
-                        (included != *negated) && go(tokens, text, ti + 1, tj + 1, memo)
+                        (included != *negated) && go(tokens, text, width, ti + 1, tj + 1, memo)
                     }
                 }
             }
         };
-        memo.insert((ti, tj), answer);
+        memo[cell] = if answer { 2 } else { 1 };
         answer
     }
-    go(tokens, text, 0, 0, &mut HashMap::new())
+
+    go(tokens, text, width, 0, 0, &mut memo)
 }
 
 #[cfg(test)]
@@ -301,5 +364,39 @@ mod tests {
         assert_eq!("", root_prefix("**/*.test.*"));
         assert_eq!("", root_prefix("*.php"));
         assert_eq!("src/", root_prefix("./src/{a,b}.php"));
+    }
+
+    #[test]
+    fn a_compiled_glob_matches_like_the_one_shot_function() {
+        let patterns = [
+            "tests/**/*.test.mjs",
+            "**/*.{test,spec}.{js,ts}",
+            "**/*.{test,spec}.?(c|m)[jt]s?(x)",
+            "tests/[!ab].mjs",
+            "./src/*.php",
+            "plain/path.txt",
+        ];
+        let paths = [
+            "tests/a.test.mjs",
+            "tests/deep/a.test.mjs",
+            "tests/a.spec.ts",
+            "tests/a.mjs",
+            "tests/c.mjs",
+            "src/lib.php",
+            "other/lib.php",
+            "plain/path.txt",
+            "./plain/path.txt",
+            "plain\\path.txt",
+        ];
+        for pattern in patterns {
+            let compiled = Glob::new(pattern);
+            for path in paths {
+                assert_eq!(
+                    matches(pattern, path),
+                    compiled.is_match(path),
+                    "{pattern} against {path}"
+                );
+            }
+        }
     }
 }
