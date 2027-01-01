@@ -10,10 +10,10 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-crucible-rules = { path = "../rules", version = "1.8.1" }
-crucible-events = { path = "../events", version = "1.8.1" }
-crucible-report = { path = "../report", version = "1.8.1" }
-crucible-ui = { path = "../ui", version = "1.8.1" }
+crucible-rules = { path = "../rules", version = "1.8.2" }
+crucible-events = { path = "../events", version = "1.8.2" }
+crucible-report = { path = "../report", version = "1.8.2" }
+crucible-ui = { path = "../ui", version = "1.8.2" }
 anyhow.workspace = true
 cargo_metadata.workspace = true
 clap.workspace = true

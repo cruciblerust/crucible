@@ -1,5 +1,40 @@
 # Crucible — Released
 
+## v1.8.2 — 2027-01-01
+
+`cargo-crucible` 1.8.2 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,
+`crucible-ui`, `crucible-php`, `crucible-js` and `crucible-rust`, all 1.8.2.
+
+Changed:
+
+- Shared one project snapshot between PHP result caching and PHPStan caching, cached JavaScript
+  coverage source hashes, computed coverage summaries once for all reports, and removed repeated
+  full-tree hashing and sorting work.
+- Reduced hot-path allocations in CLI workers and event consumption: borrowed worker output lines,
+  skipped unused cached-test collection, avoided event payload clones without a stream, and stored
+  finished tests only for live or profile output.
+- Parsed configured runner metadata once per run, reused runner environments in ordered runs,
+  cached history sort keys, and optimized catalog ignored-test and selector lookups.
+- Removed full-input copies in coverage XML SHA-1 hashing, avoided temporary coverage span vectors,
+  streamed Markdown fence discovery, cached frontmatter contexts, and skipped reading frontend
+  assets when no browser is declared.
+- Split CLI run phases into focused helpers (`write_report`, `emit_run_header`, `run_type_tests`,
+  `finish_test_summary`, `run_coverage_step`) and centralized command argument and cache-directory
+  resolution.
+- Consolidated XML escaping into one single-pass module and built TestDox sections and counts once
+  per render; centralized report outcome counting and status classification.
+
+Fixed:
+
+- The configured `cacheDirectory` is now honored by PHPStan wrappers, type tests, mutation
+  subcommands, and watch-mode tree stamping.
+- Extra reports and watch reports use the already-loaded `--config`-aware plugin map and project
+  root instead of reloading the default configuration from the current directory.
+- `migrate-config` recognizes JavaScript test files through the shared `crucible_js::is_test_file`
+  predicate, including `.spec.tsx` and `.test.cts`.
+- `--init` creates `crucible.toml` atomically instead of checking then writing.
+- Run report plugins are validated against the project configuration they came from.
+
 ## v1.8.1 — 2027-01-01
 
 `cargo-crucible` 1.8.1 and its seven libs, `crucible-rules`, `crucible-events`, `crucible-report`,

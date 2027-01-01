@@ -22,13 +22,13 @@ name = "cargo-crucible"
 path = "src/main.rs"
 
 [dependencies]
-crucible-rules = { path = "../rules", version = "1.8.1" }
-crucible-events = { path = "../events", version = "1.8.1" }
-crucible-php = { path = "../php", version = "1.8.1" }
-crucible-js = { path = "../js", version = "1.8.1" }
-crucible-report = { path = "../report", version = "1.8.1" }
-crucible-ui = { path = "../ui", version = "1.8.1" }
-crucible-rust = { path = "../rust", version = "1.8.1" }
+crucible-rules = { path = "../rules", version = "1.8.2" }
+crucible-events = { path = "../events", version = "1.8.2" }
+crucible-php = { path = "../php", version = "1.8.2" }
+crucible-js = { path = "../js", version = "1.8.2" }
+crucible-report = { path = "../report", version = "1.8.2" }
+crucible-ui = { path = "../ui", version = "1.8.2" }
+crucible-rust = { path = "../rust", version = "1.8.2" }
 serde_json.workspace = true
 toml.workspace = true
 cdp-lite = "0.3.3"
